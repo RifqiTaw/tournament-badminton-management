@@ -1,0 +1,480 @@
+import type {
+  CreateStagePlanRequest,
+  ExecuteDrawRequest,
+  GenerateBracketRequest,
+  ResetStageRequest,
+  UpdateBracketSlotRequest,
+  UpdateGroupMembershipsRequest,
+} from '@tournament/contracts';
+import {
+  bracketRoundKey,
+  bracketFromPersistence,
+  bracketRounds,
+  bracketSlots,
+  bracketToPersistence,
+  brackets,
+  groupMemberships,
+  groups,
+  matches,
+  matchFromPersistence,
+  matchSets,
+  stages,
+  teams,
+  tournamentCategories,
+  tournamentConfigurations,
+} from '@tournament/database';
+import {
+  activateBracket,
+  createSeededRng,
+  deriveSeed,
+  executeGroupDraw,
+  freezeStageConfiguration,
+  generateBracketStructure,
+  generateGroupFixtures,
+  matchSourceSlots,
+  placeParticipants,
+  recomputeBracket as rebuildBracket,
+  transitionStage,
+  type SeedPlacement,
+  type Team,
+  type TournamentConfiguration,
+} from '@tournament/domain';
+import { and, asc, count, eq, inArray, max, ne, sql } from 'drizzle-orm';
+
+import type { ApplicationContext, Principal } from './context.js';
+import { toIsoStringOrNull } from './context.js';
+import { fail, unwrapDomain } from './errors.js';
+import { writeAudit } from './persistence.js';
+import type { StandingsService } from './standings-service.js';
+
+function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
+  return {
+    version: row.version,
+    format: row.format,
+    groupStage: row.groupStage as TournamentConfiguration['groupStage'],
+    qualification: row.qualification as TournamentConfiguration['qualification'],
+    knockout: row.knockout as TournamentConfiguration['knockout'],
+    scoring: row.scoring as TournamentConfiguration['scoring'],
+    standings: row.standings as TournamentConfiguration['standings'],
+    draw: row.draw as TournamentConfiguration['draw'],
+  };
+}
+
+function stageDto(row: typeof stages.$inferSelect, admin = true) {
+  const base = {
+    id: row.id,
+    categoryId: row.categoryId,
+    sequence: row.sequence,
+    name: row.name,
+    type: row.type,
+    status: row.status,
+    activatedAt: toIsoStringOrNull(row.activatedAt),
+    completedAt: toIsoStringOrNull(row.completedAt),
+  };
+  return admin ? { ...base, configSnapshot: row.configSnapshot as TournamentConfiguration | null } : base;
+}
+
+export function createStageService(context: ApplicationContext, standings: StandingsService) {
+  async function loadStage(id: string) {
+    const row = await context.db.query.stages.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
+    if (row === undefined) fail('NOT_FOUND', 'Stage was not found', { id });
+    return row;
+  }
+
+  async function loadCategory(id: string) {
+    const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
+    if (row === undefined) fail('NOT_FOUND', 'Category was not found', { id });
+    return row;
+  }
+
+  async function loadConfiguration(categoryId: string) {
+    const rows = await context.db.select().from(tournamentConfigurations).where(and(eq(tournamentConfigurations.categoryId, categoryId), eq(tournamentConfigurations.isCurrent, true))).limit(1);
+    const row = rows[0];
+    if (row === undefined) fail('NOT_FOUND', 'Category configuration was not found');
+    return configurationFromRow(row);
+  }
+
+  async function draw(stageId: string, input: ExecuteDrawRequest) {
+    const stage = await loadStage(stageId);
+    if (stage.type !== 'GROUP') fail('INVALID_DRAW', 'Only a group stage can execute a group draw');
+    const [category, configuration, teamRows] = await Promise.all([
+      loadCategory(stage.categoryId),
+      loadConfiguration(stage.categoryId),
+      context.db.select().from(teams).where(and(eq(teams.categoryId, stage.categoryId), eq(teams.status, 'ACTIVE'))).orderBy(asc(teams.seed), asc(teams.displayName)),
+    ]);
+    const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
+    if (tournament === undefined) fail('NOT_FOUND', 'Tournament was not found');
+    const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
+    const domainTeams: Team[] = teamRows.map((team) => ({
+      id: team.id,
+      displayName: team.displayName,
+      status: team.status,
+      ...(team.seed === null ? {} : { seed: team.seed }),
+      ...(team.clubName === null ? {} : { clubName: team.clubName }),
+    }));
+    const result = unwrapDomain(executeGroupDraw({
+      teams: domainTeams,
+      groupStage: configuration.groupStage,
+      draw: configuration.draw,
+      rng: createSeededRng(seed),
+      ...(input.manualPlacement === undefined ? {} : { manualPlacement: new Map(Object.entries(input.manualPlacement)) }),
+    }));
+    return { stage, category, configuration, result: { ...result, seed } };
+  }
+
+  async function bracketPlan(stageId: string, input: GenerateBracketRequest) {
+    const stage = await loadStage(stageId);
+    if (stage.type !== 'KNOCKOUT') fail('INVALID_BRACKET_STATE', 'Only a knockout stage can have a bracket');
+    const configuration = stage.configSnapshot === null
+      ? await loadConfiguration(stage.categoryId)
+      : stage.configSnapshot as TournamentConfiguration;
+    const qualification = await standings.qualification(stage.categoryId);
+    if (qualification.status === 'BLOCKED') fail(qualification.reason, qualification.message, qualification.blockedBy);
+    const sizing = await import('@tournament/domain').then(({ calculateBracketSize }) => unwrapDomain(calculateBracketSize(qualification.qualifiers.length, configuration.knockout.bracketSizePolicy)));
+    const strategy = input.seedingStrategy ?? configuration.knockout.seedingStrategy;
+    const category = await loadCategory(stage.categoryId);
+    const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
+    if (tournament === undefined) fail('NOT_FOUND', 'Tournament was not found');
+    const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
+    const placements = unwrapDomain(placeParticipants({
+      qualifiers: qualification.qualifiers,
+      size: sizing.size,
+      strategy,
+      rng: createSeededRng(seed),
+      ...(input.manualPlacement === undefined ? {} : { manualPlacement: new Map(Object.entries(input.manualPlacement).map(([slot, teamId]) => [Number(slot), teamId])) }),
+    }));
+    const structure = unwrapDomain(generateBracketStructure(sizing.size, { thirdPlaceMatch: configuration.knockout.thirdPlaceMatch }));
+    const bracket = unwrapDomain(activateBracket(structure, placements.placements));
+    return { stage, category, configuration, sizing, strategy, placements, bracket };
+  }
+
+  return {
+    async listStages(categoryId: string, admin = true) {
+      await loadCategory(categoryId);
+      const rows = await context.db.select().from(stages).where(eq(stages.categoryId, categoryId)).orderBy(asc(stages.sequence));
+      return rows.map((row) => stageDto(row, admin));
+    },
+
+    async createStagePlan(categoryId: string, input: CreateStagePlanRequest) {
+      await loadCategory(categoryId);
+      const existing = await context.db.select().from(stages).where(eq(stages.categoryId, categoryId)).orderBy(asc(stages.sequence));
+      if (existing.length > 0) return existing.map((row) => stageDto(row));
+      const configuration = await loadConfiguration(categoryId);
+      const plan = input.stages ?? [
+        ...(configuration.groupStage.enabled ? [{ sequence: 1, name: 'Group Stage', type: 'GROUP' as const }] : []),
+        ...(configuration.knockout.enabled ? [{ sequence: configuration.groupStage.enabled ? 2 : 1, name: 'Knockout Stage', type: 'KNOCKOUT' as const }] : []),
+      ];
+      if (plan.length === 0) fail('INVALID_CONFIGURATION', 'Configuration does not enable any stages');
+      const rows = await context.db.insert(stages).values(plan.map((stage) => ({ id: context.id(), categoryId, ...stage }))).returning();
+      await context.realtime.categoryChanged(categoryId);
+      return rows.sort((left, right) => left.sequence - right.sequence).map((row) => stageDto(row));
+    },
+
+    async previewDraw(stageId: string, input: ExecuteDrawRequest) {
+      return (await draw(stageId, input)).result;
+    },
+
+    async activate(stageId: string, input: ExecuteDrawRequest, actor: Principal, requestId?: string) {
+      const target = await loadStage(stageId);
+      if (target.type === 'KNOCKOUT') {
+        const [configuration, category] = await Promise.all([
+          loadConfiguration(target.categoryId),
+          loadCategory(target.categoryId),
+        ]);
+        const result = await context.db.transaction(async (transaction) => {
+          const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
+          const before = locked[0];
+          if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+          const previous = await transaction.select().from(stages).where(and(eq(stages.categoryId, before.categoryId), eq(stages.sequence, before.sequence - 1))).limit(1);
+          const status = unwrapDomain(transitionStage(before.status, { type: 'activate' }, {
+            previousStageComplete: previous.length === 0 || previous[0]?.status === 'COMPLETED',
+            configurationValid: true,
+            allMatchesTerminal: false,
+            hasCompletedMatches: false,
+          }));
+          const snapshot = freezeStageConfiguration(configuration);
+          const changed = await transaction.update(stages).set({ status, configSnapshot: snapshot, activatedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
+          const after = changed[0];
+          if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+          await transaction.update(tournamentCategories).set({ status: 'KNOCKOUT_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
+          await writeAudit(context, transaction, actor, { action: 'ACTIVATE', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
+          return { stage: stageDto(after), draw: null };
+        });
+        await context.realtime.categoryChanged(target.categoryId);
+        return result;
+      }
+      const planned = await draw(stageId, input);
+      const result = await context.db.transaction(async (transaction) => {
+        const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
+        const before = locked[0];
+        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        const previous = await transaction.select().from(stages).where(and(eq(stages.categoryId, before.categoryId), eq(stages.sequence, before.sequence - 1))).limit(1);
+        const status = unwrapDomain(transitionStage(before.status, { type: 'activate' }, {
+          previousStageComplete: previous.length === 0 || previous[0]?.status === 'COMPLETED',
+          configurationValid: true,
+          allMatchesTerminal: false,
+          hasCompletedMatches: false,
+        }));
+        const snapshot = freezeStageConfiguration(planned.configuration);
+        const changed = await transaction.update(stages).set({ status, configSnapshot: snapshot, activatedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
+        const after = changed[0];
+        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+
+        let matchNumber = 1;
+        for (const drawnGroup of planned.result.groups) {
+          const groupId = context.id();
+          await transaction.insert(groups).values({ id: groupId, stageId, categoryId: before.categoryId, name: drawnGroup.name, displayOrder: drawnGroup.displayOrder });
+          const memberships = drawnGroup.members.map((member) => ({ id: context.id(), groupId, teamId: member.teamId, stageId, categoryId: before.categoryId, position: member.position, assignmentMethod: member.assignmentMethod, assignedBy: actor.id }));
+          await transaction.insert(groupMemberships).values(memberships);
+          const fixtures = unwrapDomain(generateGroupFixtures(groupId, memberships.map((member) => ({ groupId, teamId: member.teamId, position: member.position, assignmentMethod: member.assignmentMethod })), { matchesPerOpponent: snapshot.groupStage.matchesPerOpponent }));
+          if (fixtures.length > 0) {
+            await transaction.insert(matches).values(fixtures.map((fixture) => ({
+              id: context.id(),
+              tournamentId: planned.category.tournamentId,
+              categoryId: before.categoryId,
+              stageId,
+              groupId,
+              roundNumber: fixture.roundNumber,
+              roundLabel: `Round ${fixture.roundNumber}`,
+              matchNumber: matchNumber++,
+              homeTeamId: fixture.homeTeamId,
+              awayTeamId: fixture.awayTeamId,
+              scoringRulesSnapshot: snapshot.scoring,
+            })));
+          }
+        }
+        await transaction.update(tournamentCategories).set({ status: 'GROUP_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
+        await writeAudit(context, transaction, actor, { action: 'ACTIVATE', entityType: 'STAGE', entityId: stageId, tournamentId: planned.category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
+        return { stage: stageDto(after), draw: planned.result };
+      });
+      await context.realtime.categoryChanged(target.categoryId);
+      return result;
+    },
+
+    async complete(stageId: string, actor: Principal, requestId?: string) {
+      const target = await loadStage(stageId);
+      const result = await context.db.transaction(async (transaction) => {
+        const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
+        const before = locked[0];
+        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        const matchRows = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.stageId, stageId));
+        const status = unwrapDomain(transitionStage(before.status, { type: 'complete' }, {
+          previousStageComplete: true,
+          configurationValid: true,
+          allMatchesTerminal: matchRows.every((match) => match.status === 'COMPLETED' || match.status === 'CANCELLED'),
+          hasCompletedMatches: matchRows.some((match) => match.status === 'COMPLETED'),
+        }));
+        const changed = await transaction.update(stages).set({ status, completedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
+        const after = changed[0];
+        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+        const category = await loadCategory(before.categoryId);
+        const laterStages = await transaction.select({ id: stages.id }).from(stages).where(and(eq(stages.categoryId, before.categoryId), sql`${stages.sequence} > ${before.sequence}`)).limit(1);
+        if (laterStages.length === 0) {
+          await transaction.update(tournamentCategories).set({ status: 'COMPLETED', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
+        }
+        await writeAudit(context, transaction, actor, { action: 'COMPLETE', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
+        return stageDto(after);
+      });
+      await context.realtime.categoryChanged(target.categoryId);
+      return result;
+    },
+
+    async reset(stageId: string, input: ResetStageRequest, actor: Principal, requestId?: string) {
+      const target = await loadStage(stageId);
+      const result = await context.db.transaction(async (transaction) => {
+        const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
+        const before = locked[0];
+        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        const matchRows = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.stageId, stageId));
+        const status = unwrapDomain(transitionStage(before.status, { type: 'reset', reason: input.reason, force: input.force }, {
+          previousStageComplete: true,
+          configurationValid: true,
+          allMatchesTerminal: matchRows.every((match) => match.status === 'COMPLETED' || match.status === 'CANCELLED'),
+          hasCompletedMatches: matchRows.some((match) => match.status === 'COMPLETED'),
+        }));
+        await transaction.delete(matches).where(eq(matches.stageId, stageId));
+        await transaction.delete(groups).where(eq(groups.stageId, stageId));
+        await transaction.delete(brackets).where(eq(brackets.stageId, stageId));
+        const changed = await transaction.update(stages).set({ status, configSnapshot: null, activatedAt: null, completedAt: null, updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
+        const after = changed[0];
+        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+        const category = await loadCategory(before.categoryId);
+        await writeAudit(context, transaction, actor, { action: 'RESET', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, reason: input.reason, requestId });
+        return stageDto(after);
+      });
+      await context.realtime.categoryChanged(target.categoryId);
+      return result;
+    },
+
+    async groups(stageId: string) {
+      await loadStage(stageId);
+      const groupRows = await context.db.select().from(groups).where(eq(groups.stageId, stageId)).orderBy(asc(groups.displayOrder));
+      const memberships = groupRows.length === 0 ? [] : await context.db.select().from(groupMemberships).where(inArray(groupMemberships.groupId, groupRows.map((group) => group.id))).orderBy(asc(groupMemberships.position));
+      return groupRows.map((group) => ({
+        id: group.id,
+        stageId: group.stageId,
+        name: group.name,
+        displayOrder: group.displayOrder,
+        status: group.status,
+        memberships: memberships.filter((membership) => membership.groupId === group.id).map((membership) => ({ teamId: membership.teamId, position: membership.position, assignmentMethod: membership.assignmentMethod })),
+      }));
+    },
+
+    async updateMemberships(groupId: string, input: UpdateGroupMembershipsRequest, actor: Principal, requestId?: string) {
+      const group = await context.db.query.groups.findFirst({ where: (table, operators) => operators.eq(table.id, groupId) });
+      if (group === undefined) fail('NOT_FOUND', 'Group was not found');
+      const played = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.groupId, groupId), ne(matches.status, 'SCHEDULED')));
+      if ((played[0]?.value ?? 0) > 0) fail('INVALID_STATE_TRANSITION', 'Memberships cannot change after group play starts');
+      const [category, stage] = await Promise.all([loadCategory(group.categoryId), loadStage(group.stageId)]);
+      const configuration = stage.configSnapshot === null ? await loadConfiguration(group.categoryId) : stage.configSnapshot as TournamentConfiguration;
+      await context.db.transaction(async (transaction) => {
+        await transaction.delete(matches).where(eq(matches.groupId, groupId));
+        await transaction.delete(groupMemberships).where(eq(groupMemberships.groupId, groupId));
+        const replacementMemberships = input.memberships.map((membership) => ({ id: context.id(), groupId, stageId: group.stageId, categoryId: group.categoryId, teamId: membership.teamId, position: membership.position, assignmentMethod: 'REPLACEMENT' as const, assignedBy: actor.id }));
+        await transaction.insert(groupMemberships).values(replacementMemberships);
+        const fixtures = unwrapDomain(generateGroupFixtures(groupId, replacementMemberships.map((membership) => ({ groupId, teamId: membership.teamId, position: membership.position, assignmentMethod: membership.assignmentMethod })), { matchesPerOpponent: configuration.groupStage.matchesPerOpponent }));
+        const highest = await transaction.select({ value: max(matches.matchNumber) }).from(matches).where(eq(matches.categoryId, group.categoryId));
+        let matchNumber = (highest[0]?.value ?? 0) + 1;
+        if (fixtures.length > 0) await transaction.insert(matches).values(fixtures.map((fixture) => ({
+          id: context.id(), tournamentId: category.tournamentId, categoryId: group.categoryId, stageId: group.stageId, groupId,
+          roundNumber: fixture.roundNumber, roundLabel: `Round ${fixture.roundNumber}`, matchNumber: matchNumber++,
+          homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, scoringRulesSnapshot: configuration.scoring,
+        })));
+        await writeAudit(context, transaction, actor, { action: 'UPDATE_MEMBERSHIPS', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: input.memberships, reason: input.reason, requestId });
+      });
+      await context.realtime.categoryChanged(group.categoryId);
+      return this.groups(group.stageId);
+    },
+
+    async previewBracket(stageId: string, input: GenerateBracketRequest) {
+      const planned = await bracketPlan(stageId, input);
+      const firstRound = planned.bracket.slots.filter((slot) => slot.section === 'MAIN' && slot.roundNumber === 1).sort((left, right) => left.slotIndex - right.slotIndex);
+      return {
+        size: planned.sizing.size,
+        roundCount: planned.sizing.roundCount,
+        byeCount: planned.sizing.byeCount,
+        firstRoundPairings: Array.from({ length: firstRound.length / 2 }, (_, index) => ({
+          slotIndexA: firstRound[index * 2]?.slotIndex ?? index * 2 + 1,
+          slotIndexB: firstRound[index * 2 + 1]?.slotIndex ?? index * 2 + 2,
+          teamIdA: firstRound[index * 2]?.teamId ?? null,
+          teamIdB: firstRound[index * 2 + 1]?.teamId ?? null,
+        })),
+        warnings: planned.placements.warnings,
+      };
+    },
+
+    async generateBracket(stageId: string, input: GenerateBracketRequest, actor: Principal, requestId?: string) {
+      const planned = await bracketPlan(stageId, input);
+      if (planned.stage.status !== 'ACTIVE') fail('INVALID_BRACKET_STATE', 'The knockout stage must be active before generating its bracket');
+      const existing = await context.db.select({ id: brackets.id }).from(brackets).where(eq(brackets.stageId, stageId)).limit(1);
+      if (existing.length > 0) fail('DRAW_ALREADY_EXECUTED', 'A bracket already exists for this stage');
+      const bracketId = context.id();
+      const roundIds = new Map(planned.bracket.rounds.map((round) => [bracketRoundKey(round), context.id()]));
+      const slotIds = new Map(planned.bracket.slots.map((slot) => [slot.id, context.id()]));
+      const records = bracketToPersistence(planned.bracket, { bracketId, stageId, categoryId: planned.stage.categoryId, seedingStrategy: planned.strategy, roundIds, slotIds });
+      await context.db.transaction(async (transaction) => {
+        await transaction.insert(brackets).values(records.bracket);
+        await transaction.insert(bracketRounds).values([...records.rounds]);
+        await transaction.insert(bracketSlots).values([...records.slots]);
+        let matchNumber = 1;
+        const matchRows: Array<typeof matches.$inferInsert> = [];
+        for (let roundNumber = 1; roundNumber <= planned.bracket.roundCount; roundNumber += 1) {
+          const sourceIds = matchSourceSlots(planned.bracket, roundNumber);
+          for (const structuralSourceId of sourceIds) {
+            const source = planned.bracket.slots.find((slot) => slot.id === structuralSourceId);
+            const opponent = planned.bracket.slots.find((slot) => slot.section === source?.section && slot.roundNumber === roundNumber && slot.slotIndex === (source?.slotIndex ?? 0) + 1);
+            if (source === undefined || opponent === undefined) continue;
+            if (roundNumber === 1 && (source.teamId === null || opponent.teamId === null)) continue;
+            matchRows.push({
+              id: context.id(),
+              tournamentId: planned.category.tournamentId,
+              categoryId: planned.stage.categoryId,
+              stageId,
+              bracketId,
+              bracketSlotId: slotIds.get(structuralSourceId),
+              roundNumber,
+              roundLabel: planned.bracket.rounds.find((round) => round.section === source.section && round.roundNumber === roundNumber)?.name ?? `Round ${roundNumber}`,
+              matchNumber: matchNumber++,
+              homeTeamId: source.teamId,
+              awayTeamId: opponent.teamId,
+              scoringRulesSnapshot: planned.configuration.scoring,
+            });
+          }
+        }
+        if (matchRows.length > 0) await transaction.insert(matches).values(matchRows);
+        await transaction.update(tournamentCategories).set({ status: 'KNOCKOUT_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, planned.stage.categoryId));
+        await writeAudit(context, transaction, actor, { action: 'GENERATE_BRACKET', entityType: 'BRACKET', entityId: bracketId, tournamentId: planned.category.tournamentId, categoryId: planned.stage.categoryId, afterState: { size: planned.bracket.size, strategy: planned.strategy }, requestId });
+      });
+      await context.realtime.categoryChanged(planned.stage.categoryId);
+      return standings.bracket(planned.stage.categoryId);
+    },
+
+    async updateBracketSlot(id: string, input: UpdateBracketSlotRequest, actor: Principal, requestId?: string) {
+      const rows = await context.db.select({ slot: bracketSlots, bracket: brackets }).from(bracketSlots).innerJoin(brackets, eq(bracketSlots.bracketId, brackets.id)).where(eq(bracketSlots.id, id)).limit(1);
+      const found = rows[0];
+      if (found === undefined) fail('NOT_FOUND', 'Bracket slot was not found');
+      if (found.bracket.seedingStrategy !== 'MANUAL') fail('INVALID_BRACKET_STATE', 'Only MANUAL brackets allow slot assignment');
+      const played = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.bracketId, found.bracket.id), ne(matches.status, 'SCHEDULED')));
+      if ((played[0]?.value ?? 0) > 0) fail('DOWNSTREAM_MATCHES_PLAYED', 'Bracket slots cannot change after play starts');
+      const category = await loadCategory(found.bracket.categoryId);
+      await context.db.transaction(async (transaction) => {
+        await transaction.update(bracketSlots).set({ teamId: input.teamId }).where(eq(bracketSlots.id, id));
+        await writeAudit(context, transaction, actor, { action: 'UPDATE_SLOT', entityType: 'BRACKET_SLOT', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: found.slot, afterState: { ...found.slot, teamId: input.teamId }, reason: input.reason, requestId });
+      });
+      await context.realtime.categoryChanged(category.id);
+      return standings.bracket(category.id);
+    },
+
+    async recomputeBracket(id: string, reason: string | undefined, actor: Principal, requestId?: string) {
+      const bracketRows = await context.db.select().from(brackets).where(eq(brackets.id, id)).limit(1);
+      const bracketRow = bracketRows[0];
+      if (bracketRow === undefined) fail('NOT_FOUND', 'Bracket was not found');
+      const [roundRows, slotRows, matchRows] = await Promise.all([
+        context.db.select().from(bracketRounds).where(eq(bracketRounds.bracketId, id)),
+        context.db.select().from(bracketSlots).where(eq(bracketSlots.bracketId, id)),
+        context.db.select().from(matches).where(eq(matches.bracketId, id)).orderBy(asc(matches.roundNumber), asc(matches.matchNumber)),
+      ]);
+      const setRows = matchRows.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, matchRows.map((match) => match.id)));
+      const persisted = bracketFromPersistence(bracketRow, roundRows, slotRows);
+      const empty = unwrapDomain(generateBracketStructure(bracketRow.size, { thirdPlaceMatch: bracketRow.thirdPlaceMatch }));
+      const firstRound = persisted.slots.filter((slot) => slot.section === 'MAIN' && slot.roundNumber === 1);
+      const placements: SeedPlacement[] = Array.from({ length: bracketRow.size }, (_, index) => {
+        const slot = firstRound.find((candidate) => candidate.slotIndex === index + 1);
+        return {
+          slotIndex: index + 1,
+          seedNumber: slot?.seedNumber ?? null,
+          qualifier: slot?.teamId === null || slot?.teamId === undefined ? null : {
+            teamId: slot.teamId,
+            groupId: bracketRow.categoryId,
+            groupRank: slot.seedNumber ?? index + 1,
+            seed: slot.seedNumber ?? index + 1,
+            viaBestThird: false,
+          },
+        };
+      });
+      const activated = unwrapDomain(activateBracket(empty, placements));
+      const structuralByUuid = new Map(slotRows.map((slot) => [slot.id, slot.structuralKey]));
+      const recomputed = unwrapDomain(rebuildBracket(
+        activated,
+        placements,
+        matchRows.map((match) => {
+          const structural = match.bracketSlotId === null ? undefined : structuralByUuid.get(match.bracketSlotId);
+          if (structural === undefined) fail('INVALID_BRACKET_STATE', 'Match points to an unknown bracket slot');
+          return { match: matchFromPersistence(match, setRows.filter((set) => set.matchId === match.id), structural), sourceSlotId: structural };
+        }),
+      ));
+      const category = await loadCategory(bracketRow.categoryId);
+      await context.db.transaction(async (transaction) => {
+        for (const slot of recomputed.slots) {
+          const databaseSlot = slotRows.find((row) => row.structuralKey === slot.id);
+          if (databaseSlot !== undefined) await transaction.update(bracketSlots).set({ teamId: slot.teamId }).where(eq(bracketSlots.id, databaseSlot.id));
+        }
+        await writeAudit(context, transaction, actor, { action: 'RECOMPUTE', entityType: 'BRACKET', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: persisted, afterState: recomputed, reason, requestId });
+      });
+      await context.realtime.categoryChanged(category.id);
+      return standings.bracket(category.id);
+    },
+  };
+}
+
+export type StageService = ReturnType<typeof createStageService>;

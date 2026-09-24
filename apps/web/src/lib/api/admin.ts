@@ -1,0 +1,139 @@
+import {
+  adminCategoryDetailSchema,
+  adminMatchDetailSchema,
+  adminStageSchema,
+  adminTeamSchema,
+  adminTournamentDetailSchema,
+  bracketPreviewSchema,
+  bracketViewSchema,
+  categoryStandingsSchema,
+  configurationValidationResultSchema,
+  courtSchema,
+  drawResultSchema,
+  groupSchema,
+  matchSummarySchema,
+  playerAdminSchema,
+  qualificationResultSchema,
+  registrationSchema,
+  stageSchema,
+  teamSchema,
+  tournamentConfigurationSchema,
+  tournamentSummarySchema,
+  userSchema,
+  withdrawalPlanSchema,
+  type AssignScorerRequest,
+  type AutoScheduleRequest,
+  type CancelTournamentRequest,
+  type CreateCategoryRequest,
+  type CreateCourtRequest,
+  type CreatePlayerRequest,
+  type CreateRegistrationRequest,
+  type CreateStagePlanRequest,
+  type CreateTournamentRequest,
+  type ExecuteDrawRequest,
+  type GenerateBracketRequest,
+  type ListMatchesQuery,
+  type ListRegistrationsQuery,
+  type RecordTieBreakRequest,
+  type ScheduleMatchRequest,
+  type SearchPlayersQuery,
+  type TournamentConfiguration,
+  type UpdateCategoryRequest,
+  type UpdateCourtRequest,
+  type UpdatePlayerRequest,
+  type UpdateTeamRequest,
+  type UpdateTournamentRequest,
+} from '@tournament/contracts';
+import { z } from 'zod';
+
+import type { ApiClient } from './client';
+
+const deletedSchema = z.object({ deleted: z.literal(true) });
+const stageActivationSchema = z.object({ stage: adminStageSchema, draw: drawResultSchema.nullable() });
+
+function queryString(values: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) if (value !== undefined && value !== '') query.set(key, String(value));
+  const suffix = query.toString();
+  return suffix === '' ? '' : `?${suffix}`;
+}
+
+function idempotentHeaders(): HeadersInit {
+  return { 'Idempotency-Key': crypto.randomUUID() };
+}
+
+export const adminApi = {
+  tournaments: {
+    list: (api: ApiClient, query: { status?: string; q?: string } = {}) => api.collection(`/admin/tournaments${queryString(query)}`, tournamentSummarySchema, { auth: true }),
+    get: async (api: ApiClient, id: string) => (await api.request(`/admin/tournaments/${id}`, adminTournamentDetailSchema, { auth: true })).data,
+    create: async (api: ApiClient, body: CreateTournamentRequest) => (await api.request('/admin/tournaments', adminTournamentDetailSchema, { method: 'POST', body, auth: true })).data,
+    update: async (api: ApiClient, id: string, body: UpdateTournamentRequest) => (await api.request(`/admin/tournaments/${id}`, adminTournamentDetailSchema, { method: 'PATCH', body, auth: true })).data,
+    remove: (api: ApiClient, id: string) => api.request(`/admin/tournaments/${id}`, deletedSchema, { method: 'DELETE', auth: true }),
+    transition: async (api: ApiClient, id: string, action: 'publish' | 'close-registration' | 'start' | 'complete', body?: never) => (await api.request(`/admin/tournaments/${id}/${action}`, adminTournamentDetailSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true })).data,
+    cancel: async (api: ApiClient, id: string, body: CancelTournamentRequest) => (await api.request(`/admin/tournaments/${id}/cancel`, adminTournamentDetailSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true })).data,
+    reopen: async (api: ApiClient, id: string, body: CancelTournamentRequest) => (await api.request(`/admin/tournaments/${id}/reopen`, adminTournamentDetailSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true })).data,
+  },
+  categories: {
+    list: (api: ApiClient, tournamentId: string) => api.collection(`/admin/tournaments/${tournamentId}/categories`, adminCategoryDetailSchema, { auth: true }),
+    get: async (api: ApiClient, id: string) => (await api.request(`/admin/categories/${id}`, adminCategoryDetailSchema, { auth: true })).data,
+    create: async (api: ApiClient, tournamentId: string, body: CreateCategoryRequest) => (await api.request(`/admin/tournaments/${tournamentId}/categories`, adminCategoryDetailSchema, { method: 'POST', body, auth: true })).data,
+    update: async (api: ApiClient, id: string, body: UpdateCategoryRequest) => (await api.request(`/admin/categories/${id}`, adminCategoryDetailSchema, { method: 'PATCH', body, auth: true })).data,
+    configuration: async (api: ApiClient, id: string) => (await api.request(`/admin/categories/${id}/configuration`, tournamentConfigurationSchema, { auth: true })).data,
+    validate: async (api: ApiClient, id: string, configuration: TournamentConfiguration, teamCount?: number) => (await api.request(`/admin/categories/${id}/validate`, configurationValidationResultSchema, { method: 'POST', body: { configuration, teamCount }, auth: true })).data,
+    saveConfiguration: async (api: ApiClient, id: string, configuration: TournamentConfiguration) => (await api.request(`/admin/categories/${id}/configuration`, tournamentConfigurationSchema, { method: 'PUT', body: { configuration }, headers: idempotentHeaders(), auth: true })).data,
+    overrideConfiguration: async (api: ApiClient, id: string, configuration: TournamentConfiguration, reason: string) => (await api.request(`/admin/categories/${id}/configuration/override`, tournamentConfigurationSchema, { method: 'POST', body: { configuration, reason }, headers: idempotentHeaders(), auth: true })).data,
+  },
+  players: {
+    list: (api: ApiClient, query: SearchPlayersQuery = {}) => api.collection(`/admin/players${queryString(query)}`, playerAdminSchema, { auth: true }),
+    create: async (api: ApiClient, body: CreatePlayerRequest) => (await api.request('/admin/players', playerAdminSchema, { method: 'POST', body, auth: true })).data,
+    update: async (api: ApiClient, id: string, body: UpdatePlayerRequest) => (await api.request(`/admin/players/${id}`, playerAdminSchema, { method: 'PATCH', body, auth: true })).data,
+  },
+  registrations: {
+    list: (api: ApiClient, categoryId: string, query: ListRegistrationsQuery = {}) => api.collection(`/admin/categories/${categoryId}/registrations${queryString(query)}`, registrationSchema, { auth: true }),
+    create: async (api: ApiClient, categoryId: string, body: CreateRegistrationRequest) => (await api.request(`/admin/categories/${categoryId}/registrations`, registrationSchema, { method: 'POST', body, auth: true })).data,
+    confirm: async (api: ApiClient, id: string, teamDisplayName?: string) => (await api.request(`/admin/registrations/${id}/confirm`, registrationSchema, { method: 'POST', body: teamDisplayName ? { teamDisplayName } : {}, headers: idempotentHeaders(), auth: true })).data,
+    waitlist: async (api: ApiClient, id: string) => (await api.request(`/admin/registrations/${id}/waitlist`, registrationSchema, { method: 'POST', auth: true })).data,
+    reject: async (api: ApiClient, id: string, reason: string) => (await api.request(`/admin/registrations/${id}/reject`, registrationSchema, { method: 'POST', body: { reason }, auth: true })).data,
+    cancel: async (api: ApiClient, id: string) => (await api.request(`/admin/registrations/${id}`, registrationSchema, { method: 'DELETE', auth: true })).data,
+  },
+  teams: {
+    list: (api: ApiClient, categoryId: string) => api.collection(`/admin/categories/${categoryId}/teams`, adminTeamSchema, { auth: true }),
+    update: async (api: ApiClient, id: string, body: UpdateTeamRequest) => (await api.request(`/admin/teams/${id}`, adminTeamSchema, { method: 'PATCH', body, auth: true })).data,
+    withdraw: async (api: ApiClient, id: string, reason: string, disqualify = false) => (await api.request(`/admin/teams/${id}/${disqualify ? 'disqualify' : 'withdraw'}`, withdrawalPlanSchema, { method: 'POST', body: { reason }, headers: idempotentHeaders(), auth: true })).data,
+  },
+  stages: {
+    list: (api: ApiClient, categoryId: string) => api.collection(`/admin/categories/${categoryId}/stages`, adminStageSchema, { auth: true }),
+    createPlan: (api: ApiClient, categoryId: string, body: CreateStagePlanRequest = {}) => api.collection(`/admin/categories/${categoryId}/stages`, adminStageSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true }),
+    previewDraw: async (api: ApiClient, stageId: string, body: ExecuteDrawRequest = {}) => (await api.request(`/admin/stages/${stageId}/preview-draw`, drawResultSchema, { method: 'POST', body, auth: true })).data,
+    activate: async (api: ApiClient, stageId: string, body: ExecuteDrawRequest = {}) => (await api.request(`/admin/stages/${stageId}/activate`, stageActivationSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true })).data,
+    complete: async (api: ApiClient, stageId: string) => (await api.request(`/admin/stages/${stageId}/complete`, stageSchema, { method: 'POST', headers: idempotentHeaders(), auth: true })).data,
+    groups: (api: ApiClient, stageId: string) => api.collection(`/admin/stages/${stageId}/groups`, groupSchema, { auth: true }),
+    previewBracket: async (api: ApiClient, stageId: string, body: GenerateBracketRequest = {}) => (await api.request(`/admin/stages/${stageId}/bracket/preview`, bracketPreviewSchema, { method: 'POST', body, auth: true })).data,
+    generateBracket: async (api: ApiClient, stageId: string, body: GenerateBracketRequest = {}) => (await api.request(`/admin/stages/${stageId}/bracket/generate`, bracketViewSchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true })).data,
+  },
+  competition: {
+    standings: async (api: ApiClient, categoryId: string) => (await api.request(`/public/categories/${categoryId}/standings`, categoryStandingsSchema)).data,
+    qualification: async (api: ApiClient, categoryId: string) => (await api.request(`/admin/categories/${categoryId}/qualification`, qualificationResultSchema, { auth: true })).data,
+    tieBreak: (api: ApiClient, groupId: string, body: RecordTieBreakRequest) => api.request(`/admin/groups/${groupId}/tie-break`, z.unknown(), { method: 'POST', body, headers: idempotentHeaders(), auth: true }),
+    bracket: async (api: ApiClient, categoryId: string) => (await api.request(`/public/categories/${categoryId}/bracket`, bracketViewSchema)).data,
+  },
+  courts: {
+    list: (api: ApiClient, tournamentId: string) => api.collection(`/admin/tournaments/${tournamentId}/courts`, courtSchema, { auth: true }),
+    create: async (api: ApiClient, tournamentId: string, body: CreateCourtRequest) => (await api.request(`/admin/tournaments/${tournamentId}/courts`, courtSchema, { method: 'POST', body, auth: true })).data,
+    update: async (api: ApiClient, id: string, body: UpdateCourtRequest) => (await api.request(`/admin/courts/${id}`, courtSchema, { method: 'PATCH', body, auth: true })).data,
+    remove: (api: ApiClient, id: string) => api.request(`/admin/courts/${id}`, deletedSchema, { method: 'DELETE', auth: true }),
+  },
+  matches: {
+    list: (api: ApiClient, query: ListMatchesQuery = {}) => api.collection(`/admin/matches${queryString(query)}`, matchSummarySchema, { auth: true }),
+    get: async (api: ApiClient, id: string) => (await api.request(`/admin/matches/${id}`, adminMatchDetailSchema, { auth: true })).data,
+    schedule: async (api: ApiClient, id: string, body: ScheduleMatchRequest) => (await api.request(`/admin/matches/${id}/schedule`, adminMatchDetailSchema, { method: 'PATCH', body, auth: true })).data,
+    assignScorer: async (api: ApiClient, id: string, body: AssignScorerRequest) => (await api.request(`/admin/matches/${id}/assign-scorer`, adminMatchDetailSchema, { method: 'POST', body, auth: true })).data,
+    autoSchedule: (api: ApiClient, categoryId: string, body: AutoScheduleRequest) => api.collection(`/admin/categories/${categoryId}/schedule/auto`, matchSummarySchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true }),
+  },
+  users: {
+    list: (api: ApiClient) => api.collection('/admin/users', userSchema, { auth: true }),
+  },
+} as const;
+
+export type AdminApi = typeof adminApi;
+void teamSchema;

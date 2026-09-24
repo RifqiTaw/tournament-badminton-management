@@ -1,0 +1,42 @@
+import {
+  bracketViewSchema,
+  categoryDetailSchema,
+  categoryStandingsSchema,
+  groupSchema,
+  matchDetailSchema,
+  matchSummarySchema,
+  stageSchema,
+  teamSchema,
+  tournamentDetailSchema,
+  tournamentSummarySchema,
+} from '@tournament/contracts';
+
+import type { ApiClient } from './client';
+import { apiEndpoints } from './endpoints';
+
+export async function listPublicTournaments(client: ApiClient) {
+  return client.collection(apiEndpoints.public.tournaments, tournamentSummarySchema, {
+    method: 'GET',
+  });
+}
+
+export async function getPublicTournament(client: ApiClient, slug: string) {
+  return client.request(apiEndpoints.public.tournament(slug), tournamentDetailSchema, {
+    method: 'GET',
+  });
+}
+
+export const publicApi = {
+  tournaments: listPublicTournaments,
+  tournament: async (client: ApiClient, slug: string) => (await getPublicTournament(client, slug)).data,
+  categories: (client: ApiClient, slug: string) => client.collection(apiEndpoints.public.categories(slug), categoryDetailSchema),
+  schedule: (client: ApiClient, slug: string) => client.collection(apiEndpoints.public.schedule(slug), matchSummarySchema),
+  category: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.category(id), categoryDetailSchema)).data,
+  teams: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryTeams(id), teamSchema),
+  stages: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryStages(id), stageSchema),
+  groups: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryGroups(id), groupSchema),
+  standings: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.categoryStandings(id), categoryStandingsSchema)).data,
+  matches: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryMatches(id), matchSummarySchema),
+  bracket: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.categoryBracket(id), bracketViewSchema)).data,
+  match: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.match(id), matchDetailSchema)).data,
+} as const;

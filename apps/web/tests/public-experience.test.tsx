@@ -1,0 +1,118 @@
+import type { BracketView as BracketViewData, CategoryDetail, CategoryStandings, Group, MatchDetail, MatchSummary, Stage, Team, TournamentDetail, TournamentSummary } from '@tournament/contracts';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { BracketView, CategoryCards, CategoryHeader, CategoryOverview, GroupsView, MatchDetailView, PublicMatches, StandingsView, TournamentList, TournamentOverview } from '@/components/public/public-views';
+import { ErrorState, LoadingState } from '@/components/ui/states';
+
+const tournament: TournamentDetail = {
+  id: 'event-1', slug: 'city-open', name: 'City Open', status: 'IN_PROGRESS', startDate: '2026-10-01', endDate: '2026-10-03', venue: 'Sports Hall', organizerName: 'Association', timezone: 'Asia/Makassar', description: 'Annual city championship', publishedAt: '2026-09-01T00:00:00.000Z', categoryCount: 1,
+  courts: [{ id: 'court-1', name: 'Court 1', displayOrder: 0, status: 'AVAILABLE' }],
+};
+const category: CategoryDetail = {
+  id: 'category-1', tournamentId: tournament.id, name: 'Open Singles', code: 'OS', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', status: 'GROUP_STAGE', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
+  formatSummary: { scoring: 'Best of 3 to 21', groupStage: '1 group of 2', knockout: 'Bracket of 2' },
+};
+const player = (id: string, fullName: string) => ({ id, fullName, displayName: null, club: null, city: null, country: null });
+const teams: Team[] = [
+  { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: 'North Club', members: [{ position: 1, player: player('player-a', 'Alice') }] },
+  { id: 'team-b', categoryId: category.id, displayName: 'Bravo', status: 'ACTIVE', seed: 2, clubName: 'South Club', members: [{ position: 1, player: player('player-b', 'Bob') }] },
+];
+const scheduled: MatchSummary = { id: 'match-upcoming', categoryId: category.id, stageId: 'stage-1', groupId: 'group-1', bracketSlotId: null, roundNumber: 1, roundLabel: 'Round 1', homeTeamId: 'team-a', awayTeamId: 'team-b', courtId: 'court-1', scheduledAt: '2026-10-01T09:00:00.000Z', status: 'SCHEDULED', resultType: null, winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 0 };
+const completed: MatchSummary = { ...scheduled, id: 'match-completed', status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, awaySetsWon: 0, revision: 6 };
+const matchDetail: MatchDetail = { ...completed, sets: [{ setNumber: 1, homeScore: 21, awayScore: 12, status: 'COMPLETED', winner: 'HOME' }, { setNumber: 2, homeScore: 21, awayScore: 17, status: 'COMPLETED', winner: 'HOME' }], walkoverAgainstTeamId: null, retiredTeamId: null, startedAt: '2026-10-01T09:00:00.000Z', completedAt: '2026-10-01T09:35:00.000Z', scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' } };
+
+describe('public tournament experience', () => {
+  it('renders tournament discovery and its empty state', () => {
+    const { rerender } = render(<TournamentList tournaments={[tournament satisfies TournamentSummary]} />);
+    expect(screen.getByText('City Open')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'View tournament' })).toHaveAttribute('href', '/tournaments/city-open');
+    rerender(<TournamentList tournaments={[]} />);
+    expect(screen.getByText('No published tournaments')).toBeInTheDocument();
+  });
+
+  it('shows public tournament detail and categories', () => {
+    const { unmount } = render(<TournamentOverview tournament={tournament} categories={[category]} />);
+    expect(screen.getByText('Sports Hall')).toBeInTheDocument();
+    expect(screen.getByText('Asia/Makassar')).toBeInTheDocument();
+    unmount();
+    render(<CategoryCards slug={tournament.slug} categories={[category]} />);
+    expect(screen.getByText('Best of 3 to 21')).toBeInTheDocument();
+  });
+
+  it('provides category navigation and server-provided stage status', () => {
+    const stages: Stage[] = [{ id: 'stage-1', categoryId: category.id, sequence: 1, name: 'Group Stage', type: 'GROUP', status: 'ACTIVE', activatedAt: null, completedAt: null }];
+    render(<><CategoryHeader tournament={tournament} category={category} active="overview" /><CategoryOverview category={category} teams={teams} stages={stages} /></>);
+    expect(screen.getByRole('link', { name: 'standings' })).toHaveAttribute('href', '/tournaments/city-open/category/category-1/standings');
+    expect(screen.getByText('ACTIVE')).toBeInTheDocument();
+    expect(screen.getByText('Alice · North Club')).toBeInTheDocument();
+  });
+
+  it('renders group participants and their fixtures', () => {
+    const groups: Group[] = [{ id: 'group-1', stageId: 'stage-1', name: 'Group A', displayOrder: 0, status: 'IN_PROGRESS', memberships: [{ teamId: 'team-a', position: 1, assignmentMethod: 'SEEDED' }, { teamId: 'team-b', position: 2, assignmentMethod: 'RANDOM' }] }];
+    render(<GroupsView groups={groups} teams={teams} matches={[scheduled]} slug={tournament.slug} />);
+    expect(screen.getByText('Group A')).toBeInTheDocument();
+    expect(screen.getAllByText('Alpha').length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'Match details' })).toBeInTheDocument();
+  });
+
+  it('renders API standings, qualification indicators, and unresolved ties', () => {
+    const standings: CategoryStandings = { categoryId: category.id, computedAt: null, tables: [{ groupId: 'group-1', groupName: 'Group A', isComplete: true, rows: [{ teamId: 'team-a', rank: 1, played: 1, wins: 1, losses: 0, setsWon: 2, setsLost: 0, setDifference: 2, pointsFor: 42, pointsAgainst: 20, pointDifference: 22, matchPoints: 2, walkoversAgainst: 0, isTied: true, tieGroupId: 'tie-1', qualificationStatus: 'TIE_UNRESOLVED', teamStatus: 'ACTIVE' }, { teamId: 'team-b', rank: 1, played: 1, wins: 0, losses: 1, setsWon: 0, setsLost: 2, setDifference: -2, pointsFor: 20, pointsAgainst: 42, pointDifference: -22, matchPoints: 0, walkoversAgainst: 0, isTied: true, tieGroupId: 'tie-1', qualificationStatus: 'TIE_UNRESOLVED', teamStatus: 'ACTIVE' }], unresolvedTies: [{ tieGroupId: 'tie-1', teamIds: ['team-a', 'team-b'], rank: 1, blocksQualification: true }] }] };
+    render(<StandingsView standings={standings} teams={teams} />);
+    expect(screen.getAllByText('TIE UNRESOLVED')).toHaveLength(2);
+    expect(screen.getByText(/qualification is blocked/i)).toBeInTheDocument();
+  });
+
+  it('separates upcoming matches from completed results', () => {
+    const { rerender } = render(<PublicMatches matches={[scheduled, completed]} teams={teams} courts={tournament.courts} slug={tournament.slug} mode="upcoming" />);
+    expect(screen.getByText('SCHEDULED')).toBeInTheDocument();
+    expect(screen.queryByText('Winner: Alpha.')).not.toBeInTheDocument();
+    rerender(<PublicMatches matches={[scheduled, completed]} teams={teams} courts={tournament.courts} slug={tournament.slug} mode="completed" />);
+    expect(screen.getByText('Winner: Alpha.')).toBeInTheDocument();
+  });
+
+  it('shows completed set scores from public match detail', () => {
+    render(<MatchDetailView match={matchDetail} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByText('Winner: Alpha.')).toBeInTheDocument();
+    expect(screen.getByText('Set 2')).toBeInTheDocument();
+    expect(screen.getByText('17')).toBeInTheDocument();
+  });
+
+  it('renders walkover and retirement without inventing rally scores', () => {
+    const walkover: MatchDetail = { ...matchDetail, resultType: 'WALKOVER', winnerTeamId: 'team-a', walkoverAgainstTeamId: 'team-b', sets: [] };
+    const { unmount } = render(<MatchDetailView match={walkover} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByText(/Bravo conceded/)).toBeInTheDocument();
+    expect(screen.getByText(/No rally scores/)).toBeInTheDocument();
+    unmount();
+    const retirement: MatchDetail = { ...matchDetail, resultType: 'RETIREMENT', winnerTeamId: 'team-a', retiredTeamId: 'team-b', sets: [{ setNumber: 1, homeScore: 8, awayScore: 6, status: 'COMPLETED', winner: null }] };
+    render(<MatchDetailView match={retirement} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByText(/Bravo retired/)).toBeInTheDocument();
+    expect(screen.getByText('8')).toBeInTheDocument();
+  });
+
+  it('renders server-provided bracket rounds, progression, and byes', () => {
+    const view: BracketViewData = { categoryId: category.id, championTeamId: 'team-a', bracket: { id: 'bracket-1', stageId: 'stage-2', size: 2, roundCount: 1, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false, rounds: [{ roundNumber: 1, name: 'Final', section: 'MAIN', slotCount: 2, hasMatches: true }, { roundNumber: 2, name: 'Champion', section: 'MAIN', slotCount: 1, hasMatches: false }], slots: [{ id: 'database-slot-1', roundNumber: 1, slotIndex: 1, section: 'MAIN', teamId: 'team-a', sourceType: 'QUALIFIER', sourceRef: { group: 'A', rank: 1 }, feedsIntoSlotId: 'database-slot-3', isBye: false, seedNumber: 1 }, { id: 'database-slot-2', roundNumber: 1, slotIndex: 2, section: 'MAIN', teamId: null, sourceType: 'BYE', sourceRef: null, feedsIntoSlotId: 'database-slot-3', isBye: true, seedNumber: null }, { id: 'database-slot-3', roundNumber: 2, slotIndex: 1, section: 'MAIN', teamId: 'team-a', sourceType: 'WINNER_OF', sourceRef: { from: 'database-slot-1' }, feedsIntoSlotId: null, isBye: false, seedNumber: null }] }, matches: [{ ...completed, bracketSlotId: 'database-slot-1' }] };
+    render(<BracketView view={view} teams={teams} slug={tournament.slug} />);
+    expect(screen.getAllByText('Champion').length).toBeGreaterThan(0);
+    expect(screen.getByText('Bye')).toBeInTheDocument();
+    expect(screen.getAllByText('Advances to Round 2 · Slot 1')).toHaveLength(2);
+  });
+
+  it('renders a third-place bracket section when supplied by the API', () => {
+    const view: BracketViewData = { categoryId: category.id, championTeamId: null, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 4, roundCount: 2, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: true, rounds: [{ roundNumber: 2, name: 'Third Place', section: 'THIRD_PLACE', slotCount: 2, hasMatches: true }], slots: [{ id: 'tp-1', roundNumber: 2, slotIndex: 1, section: 'THIRD_PLACE', teamId: 'team-a', sourceType: 'LOSER_OF', sourceRef: null, feedsIntoSlotId: null, isBye: false, seedNumber: null }] }, matches: [] };
+    render(<BracketView view={view} teams={teams} slug={tournament.slug} />);
+    expect(screen.getByText('Third-place bracket')).toBeInTheDocument();
+    expect(screen.getByText('Third Place')).toBeInTheDocument();
+  });
+
+  it('renders loading, error, and bracket-empty states', () => {
+    const { unmount } = render(<LoadingState label="Loading public tournament…" />);
+    expect(screen.getByText('Loading public tournament…')).toBeInTheDocument();
+    unmount();
+    const second = render(<ErrorState title="Tournament unavailable" description="Try again." />);
+    expect(screen.getByText('Tournament unavailable')).toBeInTheDocument();
+    second.unmount();
+    render(<BracketView view={null} teams={teams} slug={tournament.slug} />);
+    expect(screen.getByText('Bracket not available')).toBeInTheDocument();
+  });
+});

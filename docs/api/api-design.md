@@ -1,0 +1,411 @@
+# API Design
+
+> Status: Draft v1 — **structure and contracts only**
+> No routes, handlers, or middleware have been implemented in this phase.
+
+---
+
+## 1. Principles
+
+1. **Versioned** — everything lives under `/api/v1`. A breaking change means `/api/v2`.
+2. **Resource-oriented, with explicit action endpoints where a state transition is not a CRUD
+   operation.** Starting a match is not `PATCH { status: "IN_PROGRESS" }`; it is
+   `POST /matches/:id/start`. Named actions carry guards, authorisation and audit semantics that a
+   generic field update cannot.
+3. **Three audiences, three surfaces** — `/public`, `/admin`, `/scorer`. The path segment states
+   the intended reader, so authorisation and response shape are obvious at a glance.
+4. **Validated once** — request and response schemas come from `packages/contracts` and are shared
+   with the frontend.
+5. **Thin handlers** — authenticate, authorise, validate, call one use case, map the result. No
+   tournament rules in a route file, ever.
+
+---
+
+## 2. Surface Map
+
+```
+/api/v1
+├── /auth                      login, refresh, logout, me
+│
+├── /public                    UNAUTHENTICATED, read-only, cacheable
+│   └── /tournaments
+│        ├── /:slug
+│        ├── /:slug/categories
+│        ├── /:slug/schedule
+│        ├── /:slug/live
+│        └── /categories/:categoryId
+│             ├── /standings
+│             ├── /bracket
+│             ├── /matches
+│             ├── /teams
+│             └── /champion
+│
+├── /admin                     ROLE: ADMIN
+│   ├── /tournaments
+│   ├── /categories
+│   ├── /configurations
+│   ├── /players
+│   ├── /registrations
+│   ├── /teams
+│   ├── /stages
+│   ├── /groups
+│   ├── /brackets
+│   ├── /matches
+│   ├── /courts
+│   ├── /users
+│   └── /audit
+│
+└── /scorer                    ROLE: SCORER (or ADMIN)
+    └── /matches
+         ├── /assigned
+         └── /:id/...
+```
+
+---
+
+## 3. Authentication & Authorisation
+
+### Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| `POST` | `/api/v1/auth/login` | email + password → access token (short-lived) + refresh token (httpOnly cookie) |
+| `POST` | `/api/v1/auth/refresh` | rotate the access token |
+| `POST` | `/api/v1/auth/logout` | invalidate the refresh token |
+| `GET` | `/api/v1/auth/me` | current user, role, and scorer assignments |
+
+### Rules
+
+- `/public/**` requires no authentication and must never return PII (contact details, payment
+  status, audit data).
+- `/admin/**` requires `role = ADMIN`.
+- `/scorer/**` requires `role = SCORER` or `ADMIN`, **and** authority over the specific match —
+  either `assignedScorerId = user.id` or an active `ScorerAssignment` covering that match's court.
+- Authorisation failures return `403` with a stable code; they never leak whether an entity exists
+  (a `404` is returned for entities outside the caller's scope).
+
+---
+
+## 4. Public API
+
+Read-only, unauthenticated, and the only surface that should be CDN-cached.
+
+| Method | Path | Returns |
+|---|---|---|
+| `GET` | `/public/tournaments` | published tournaments (paginated) |
+| `GET` | `/public/tournaments/:slug` | tournament detail, categories, courts, status |
+| `GET` | `/public/tournaments/:slug/categories` | categories with status and progress |
+| `GET` | `/public/tournaments/:slug/schedule` | matches; filters `?date=&courtId=&categoryId=&status=` |
+| `GET` | `/public/tournaments/:slug/live` | currently `IN_PROGRESS` matches with live set scores |
+| `GET` | `/public/categories/:categoryId` | category detail with its effective format summary |
+| `GET` | `/public/categories/:categoryId/teams` | teams and their players (**names only**) |
+| `GET` | `/public/categories/:categoryId/groups` | groups with memberships |
+| `GET` | `/public/categories/:categoryId/standings` | standings for every group in the category |
+| `GET` | `/public/categories/:categoryId/matches` | all matches; filter `?stage=&groupId=&round=` |
+| `GET` | `/public/categories/:categoryId/bracket` | full bracket: rounds, slots, matches, results |
+| `GET` | `/public/categories/:categoryId/champion` | champion, runner-up, third place (404 until decided) |
+| `GET` | `/public/matches/:id` | match detail with sets |
+
+### Caching
+
+| Resource | Policy |
+|---|---|
+| Completed tournament data | `Cache-Control: public, max-age=3600` |
+| Standings, bracket (in progress) | `max-age=10, stale-while-revalidate=30` |
+| Live matches | `no-store` — this is what the socket is for |
+| Schedule | `max-age=30` |
+
+### Public Projection Rules
+
+Public responses are built by explicit projection functions, not by serialising entities. They
+**never** include: contact email or phone, payment status, internal notes, audit entries, scorer
+identities, or raw configuration documents. A summarised, human-readable rule description
+(`"Best of 3 to 21, win by 2, max 30"`) is exposed instead of the config JSON.
+
+---
+
+## 5. Admin API
+
+### 5.1 Tournaments
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/tournaments` | all, including drafts |
+| `POST` | `/admin/tournaments` | create |
+| `GET` | `/admin/tournaments/:id` | detail |
+| `PATCH` | `/admin/tournaments/:id` | update mutable fields |
+| `DELETE` | `/admin/tournaments/:id` | only while `DRAFT` |
+| `POST` | `/admin/tournaments/:id/publish` | → `REGISTRATION_OPEN` |
+| `POST` | `/admin/tournaments/:id/close-registration` | → `REGISTRATION_CLOSED` |
+| `POST` | `/admin/tournaments/:id/start` | → `IN_PROGRESS` |
+| `POST` | `/admin/tournaments/:id/complete` | → `COMPLETED` (guards: all categories complete) |
+| `POST` | `/admin/tournaments/:id/cancel` | body: `{ reason }` |
+| `POST` | `/admin/tournaments/:id/reopen` | body: `{ reason }` — audited, sets `hasBeenReopened` |
+
+### 5.2 Categories
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` / `POST` | `/admin/tournaments/:id/categories` | list / create |
+| `GET` / `PATCH` / `DELETE` | `/admin/categories/:id` | delete only while `DRAFT` |
+| `POST` | `/admin/categories/:id/validate` | run Tier 1 + Tier 2 validation, return warnings and errors **without mutating anything** |
+
+`validate` exists so the admin UI can show "this configuration will produce 4 groups of 4, 8
+qualifiers, a bracket of 8, 0 byes" before anything is committed.
+
+### 5.3 Configuration
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/categories/:id/configuration` | effective configuration |
+| `PUT` | `/admin/categories/:id/configuration` | replace; rejected if locked |
+| `GET` | `/admin/categories/:id/configuration/versions` | version history |
+| `POST` | `/admin/categories/:id/configuration/override` | body: `{ config, reason }` — forces a change to a locked config; audited; triggers recomputation |
+| `GET` | `/admin/configuration/defaults` | the default example configuration, as a starting template |
+
+### 5.4 Players & Registrations
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/players` | search: `?q=&club=` |
+| `POST` / `PATCH` | `/admin/players`, `/admin/players/:id` | create / update |
+| `GET` | `/admin/categories/:id/registrations` | filter `?status=` |
+| `POST` | `/admin/categories/:id/registrations` | create (admin enters on behalf of players) |
+| `POST` | `/admin/registrations/:id/confirm` | → `CONFIRMED`, materializes a `Team` |
+| `POST` | `/admin/registrations/:id/reject` | body: `{ reason }` |
+| `POST` | `/admin/registrations/:id/waitlist` | → `WAITLISTED` |
+| `DELETE` | `/admin/registrations/:id` | cancel; refused if the team has played |
+
+### 5.5 Teams
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/categories/:id/teams` | |
+| `PATCH` | `/admin/teams/:id` | display name, seed, club |
+| `POST` | `/admin/teams/:id/withdraw` | body: `{ reason }` — applies the withdrawal policy |
+| `POST` | `/admin/teams/:id/disqualify` | body: `{ reason }` |
+| `POST` | `/admin/categories/:id/teams/seeds` | bulk seed assignment |
+
+### 5.6 Stages, Draw & Structure
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/categories/:id/stages` | |
+| `POST` | `/admin/categories/:id/stages` | create the stage plan from the configuration |
+| `POST` | `/admin/stages/:id/preview-draw` | **dry run** — returns the groups that would be produced, without persisting |
+| `POST` | `/admin/stages/:id/activate` | freeze config, run the draw, generate structure and matches |
+| `POST` | `/admin/stages/:id/complete` | guards: all matches terminal |
+| `POST` | `/admin/stages/:id/reset` | body: `{ reason, force? }` — destructive, audited |
+| `GET` | `/admin/stages/:id/groups` | |
+| `PATCH` | `/admin/groups/:groupId/memberships` | manual placement / replacement |
+| `POST` | `/admin/groups/:groupId/tie-break` | record a `TieBreakDecision` |
+| `POST` | `/admin/categories/:id/standings/recompute` | force a rebuild of the snapshot |
+
+### 5.7 Qualification & Bracket
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/categories/:id/qualification` | current qualifiers, or a structured `blocked` reason |
+| `POST` | `/admin/stages/:id/bracket/preview` | dry run: size, byes, first-round pairings |
+| `POST` | `/admin/stages/:id/bracket/generate` | create the bracket and seed it |
+| `PATCH` | `/admin/bracket-slots/:id` | manual slot assignment (`MANUAL` seeding only) |
+| `POST` | `/admin/brackets/:id/recompute` | rebuild propagation from match results |
+
+### 5.8 Matches (admin)
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/matches` | filters: `?tournamentId=&categoryId=&status=&courtId=&date=` |
+| `GET` | `/admin/matches/:id` | full detail including sets; point events are not stored in V1 |
+| `PATCH` | `/admin/matches/:id/schedule` | `{ courtId, scheduledAt }` |
+| `POST` | `/admin/matches/:id/assign-scorer` | `{ userId }` |
+| `POST` | `/admin/matches/:id/cancel` | `{ reason }` |
+| `POST` | `/admin/matches/:id/correct` | `{ sets, resultType, winnerTeamId, reason }` — **reason required** |
+| `POST` | `/admin/matches/:id/reopen` | `{ reason }` — back to `IN_PROGRESS` |
+| `POST` | `/admin/categories/:id/schedule/auto` | bulk auto-assign courts and times |
+
+### 5.9 Courts, Users, Audit
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` / `POST` | `/admin/tournaments/:id/courts` | |
+| `PATCH` / `DELETE` | `/admin/courts/:id` | delete refused while referenced by a non-terminal match |
+| `GET` / `POST` | `/admin/users` | scorer and admin accounts |
+| `POST` | `/admin/users/:id/assignments` | scorer assignment (court / category scoped) |
+| `GET` | `/admin/audit` | filters: `?tournamentId=&entityType=&entityId=&actorId=&from=&to=` |
+
+---
+
+## 6. Scorer API
+
+Deliberately small. A scorer's device should need nothing else.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/scorer/matches/assigned` | matches assigned to this user, `?status=` |
+| `GET` | `/scorer/matches/:id` | full match state including sets and the scoring rules snapshot |
+| `POST` | `/scorer/matches/:id/start` | `SCHEDULED`/`READY` → `IN_PROGRESS` |
+| `POST` | `/scorer/matches/:id/sets` | start the next set |
+| `PATCH` | `/scorer/matches/:id/sets/:setNumber` | `{ homeScore, awayScore, expectedRevision }` |
+| `POST` | `/scorer/matches/:id/sets/:setNumber/point` | `{ team: 'HOME' \| 'AWAY', expectedRevision }` — increment by one |
+| `POST` | `/scorer/matches/:id/sets/:setNumber/undo` | approximate undo: decrements the leading side in V1; use the set-score PATCH for an exact correction |
+| `POST` | `/scorer/matches/:id/sets/:setNumber/complete` | validates the set-win condition |
+| `POST` | `/scorer/matches/:id/complete` | usually automatic; explicit endpoint for safety |
+| `POST` | `/scorer/matches/:id/walkover` | `{ walkoverAgainstTeamId, reason }` |
+| `POST` | `/scorer/matches/:id/retire` | `{ retiredTeamId, reason }` |
+
+**Note on `/sets/:n/point` vs `PATCH /sets/:n`.** The point endpoint is the primary scoring
+interaction: one tap, one increment, naturally idempotent under `expectedRevision`. The `PATCH`
+endpoint exists for correcting a score to an arbitrary value. Both funnel into the same use case.
+
+**Sets are completed explicitly, matches complete implicitly.** When `completeSet` results in a team
+reaching `setsToWin`, the same transaction completes the match. The scorer is never asked whether
+the match is over — that is the engine's decision.
+
+---
+
+## 7. Request / Response Conventions
+
+### Success
+
+```json
+{
+  "data": { },
+  "meta": { "requestId": "req_01J...", "timestamp": "2026-09-20T09:15:00Z" }
+}
+```
+
+### Collection
+
+```json
+{
+  "data": [ ],
+  "meta": {
+    "requestId": "req_01J...",
+    "pagination": { "page": 1, "pageSize": 50, "total": 128, "totalPages": 3 }
+  }
+}
+```
+
+### Error
+
+```json
+{
+  "error": {
+    "code": "SET_NOT_WON",
+    "message": "Set score 21-20 does not satisfy the win-by-2 requirement",
+    "details": { "homeScore": 21, "awayScore": 20, "winBy": 2 }
+  },
+  "meta": { "requestId": "req_01J..." }
+}
+```
+
+`code` is stable and machine-readable; the frontend branches on it and never on `message`.
+
+### Status Codes
+
+| Code | Use |
+|---|---|
+| 200 | successful read or action |
+| 201 | resource created |
+| 200 | successful delete acknowledgement (inside the normal success envelope) |
+| 400 | malformed request / schema validation failure |
+| 401 | missing or invalid credentials |
+| 403 | authenticated but not permitted |
+| 404 | not found, or not visible to this caller |
+| 409 | state conflict: illegal transition, stale revision, locked configuration, downstream matches played |
+| 422 | domain rule violation (e.g. `SET_NOT_WON`, `UNRESOLVED_TIE_BLOCKS_QUALIFICATION`) |
+| 429 | rate limited |
+| 500 | unexpected |
+
+The 409 / 422 split: **409 means "not now"** (the state forbids it), **422 means "not like that"**
+(the payload violates a rule).
+
+### Error Code Catalogue
+
+The exhaustive catalogue and HTTP mapping live in `packages/contracts`. It includes every domain
+error code plus transport/application codes for validation, authentication, authorization,
+concurrency, scheduling conflicts, rate limiting, and unexpected failures. The build fails if the
+domain and contract catalogues drift.
+
+---
+
+## 8. Idempotency & Concurrency
+
+- Scorer mutations accept `expectedRevision`; a mismatch returns `409 STALE_REVISION` **with the
+  current match state in `details`**, so the client can resynchronise without a second request.
+- Correction and structural endpoints accept an `Idempotency-Key` header; a repeated key within the
+  retention window returns the original result rather than re-applying the change.
+- All `POST` action endpoints are designed to be safe to retry after a network failure.
+
+---
+
+## 9. Socket.IO Contract
+
+**Deferred after Phase 3.** This section is the planned post-commit realtime contract; the current
+API does not start Socket.IO or publish these events. HTTP reads remain authoritative.
+
+Transport: WebSocket, same origin as the API, JWT passed in the connection handshake for admin rooms.
+
+### Client → Server
+
+| Event | Payload | Notes |
+|---|---|---|
+| `subscribe` | `{ room: "tournament:{id}" \| "category:{id}" \| "match:{id}" }` | authorised on join |
+| `unsubscribe` | `{ room }` | |
+
+**There are no data-mutating client events.** Scoring is HTTP-only ([ADR-010](../architecture/decisions.md#adr-010)).
+
+### Server → Client
+
+| Event | Payload |
+|---|---|
+| `match.ready` | `{ matchId, categoryId, homeTeamId, awayTeamId, courtId, revision }` |
+| `match.started` | `{ matchId, categoryId, courtId, startedAt, revision }` |
+| `set.updated` | `{ matchId, setNumber, homeScore, awayScore, revision }` |
+| `set.completed` | `{ matchId, setNumber, winnerTeamId, homeScore, awayScore, revision }` |
+| `match.completed` | `{ matchId, winnerTeamId, resultType, homeSetsWon, awaySetsWon, revision }` |
+| `match.corrected` | `{ matchId, revision }` — clients refetch |
+| `standings.updated` | `{ categoryId, groupId, computedAt }` — clients refetch the table |
+| `bracket.updated` | `{ categoryId, bracketId, affectedSlotIds }` |
+| `stage.completed` | `{ categoryId, stageId }` |
+| `category.completed` | `{ categoryId, championTeamId }` |
+
+Design note: **small events, some carrying data, some only a signal.** Score events carry their data
+because they are frequent and the payload is tiny. Standings and bracket events carry only a signal
+because their payloads are large and a refetch hits a cached projection anyway.
+
+### Client Reconciliation Rule
+
+```
+on connect / reconnect  -> fetch current state over HTTP, then subscribe
+on event                -> if revision <= local: ignore
+                           if revision == local + 1: apply
+                           if revision >  local + 1: refetch (a gap means a missed event)
+```
+
+---
+
+## 10. Rate Limiting & Security
+
+| Surface | Limit |
+|---|---|
+| `/auth/login` | 5 per minute per IP, with exponential backoff |
+| `/public/**` | 120 per minute per IP |
+| `/scorer/**` | 300 per minute per user (rapid point entry is normal) |
+| `/admin/**` | 120 per minute per user |
+
+Also applied: CORS restricted to known frontend origins; `helmet` security headers; body size limits;
+argon2id password hashing; access tokens short-lived with refresh tokens in httpOnly, SameSite=Strict
+cookies; every request tagged with a `requestId` that is echoed into responses and the audit log.
+
+---
+
+## 11. What Is Explicitly Not in V1
+
+- Public write endpoints of any kind (no self-registration)
+- Webhooks or outbound integrations
+- File upload (player photos, club logos)
+- CSV / PDF export
+- A GraphQL surface
+- Public API keys or third-party access

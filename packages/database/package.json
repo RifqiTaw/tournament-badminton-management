@@ -1,0 +1,41 @@
+{
+  "name": "@tournament/database",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PostgreSQL persistence, Drizzle schema, migrations, and domain mappers.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "migrations"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src tests drizzle.config.ts",
+    "test": "vitest run",
+    "test:integration": "vitest run tests/integration",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "drizzle-kit migrate",
+    "db:migrate:test": "tsx src/migrate-test.ts",
+    "db:seed": "tsx src/seed.ts"
+  },
+  "dependencies": {
+    "@tournament/domain": "*",
+    "drizzle-orm": "^0.45.3",
+    "postgres": "^3.4.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.18.6",
+    "drizzle-kit": "^0.31.4",
+    "tsx": "^4.20.6"
+  },
+  "sideEffects": false
+}
