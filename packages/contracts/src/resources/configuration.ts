@@ -1,0 +1,238 @@
+import { z } from 'zod';
+import { countSchema, positiveIntSchema, reasonSchema } from '../common/primitives.js';
+import { tournamentFormatSchema } from '../enums.js';
+
+/**
+ * The tournament configuration contract (tournament-rules.md §2).
+ *
+ * This mirrors the engine's `TournamentConfiguration`. It validates **shape and
+ * range** only — whether a configuration is *coherent* for a given team count is a
+ * domain question, answered by the engine's `validateAgainstTeamCount`, and is not
+ * duplicated here.
+ *
+ * The one cross-field rule kept at this layer is the walkover/standings contradiction
+ * (scoring-rules.md §5.1), because rejecting it needs no tournament state and a
+ * client can be told about it immediately.
+ */
+
+export const groupSizePolicySchema = z.enum(['STRICT', 'BALANCED_REMAINDER']);
+export const fixtureOrderingMethodSchema = z.enum(['CIRCLE', 'MANUAL']);
+export const drawMethodSchema = z.enum(['RANDOM_SEEDED', 'RANDOM_PURE', 'MANUAL']);
+export const bracketSizePolicySchema = z.enum([
+  'NEXT_POWER_OF_TWO',
+  'EXACT',
+  'PRELIMINARY_ROUND',
+]);
+export const byePolicySchema = z.enum(['TOP_SEEDS', 'RANDOM', 'MANUAL']);
+export const seedingStrategySchema = z.enum([
+  'CROSS_GROUP',
+  'STANDARD_SEEDED',
+  'RANDOM',
+  'MANUAL',
+]);
+export const unresolvedTiePolicySchema = z.enum(['MANUAL_DECISION', 'DRAW_LOT_RECORDED']);
+export const walkoverPolicySchema = z.enum([
+  'CREDIT_MINIMUM_WIN',
+  'CREDIT_FULL_SCORE',
+  'NO_CREDIT',
+]);
+export const retirementPolicySchema = z.enum([
+  'KEEP_PLAYED_SETS',
+  'AWARD_REMAINING_SETS',
+  'TREAT_AS_WALKOVER',
+]);
+
+/** The registered tie breakers (standings-and-tiebreakers.md §4). */
+export const tieBreakerIdSchema = z.enum([
+  'HEAD_TO_HEAD',
+  'WINS',
+  'MATCH_POINTS',
+  'SET_DIFFERENCE',
+  'SETS_WON',
+  'SET_RATIO',
+  'POINT_DIFFERENCE',
+  'POINTS_FOR',
+  'POINT_RATIO',
+  'HEAD_TO_HEAD_SET_DIFF',
+  'HEAD_TO_HEAD_POINT_DIFF',
+  'FEWEST_WALKOVERS_AGAINST',
+  'SEED',
+  'RANDOM_SEEDED',
+]);
+export type TieBreakerId = z.infer<typeof tieBreakerIdSchema>;
+
+/** The rules that decide a single set. */
+export const setRulesSchema = z.object({
+  pointsToWin: positiveIntSchema,
+  winBy: positiveIntSchema,
+  maxPoints: z.number().int().min(1).nullable(),
+});
+
+export const scoringRulesSchema = setRulesSchema
+  .extend({
+    bestOf: positiveIntSchema.refine((value) => value % 2 === 1, {
+      message: 'bestOf must be odd',
+    }),
+    decidingSetRules: setRulesSchema.nullable(),
+    walkoverPolicy: walkoverPolicySchema,
+    retirementPolicy: retirementPolicySchema,
+  })
+  .refine(
+    (rules) => rules.maxPoints === null || rules.maxPoints >= rules.pointsToWin,
+    { message: 'maxPoints must be greater than or equal to pointsToWin', path: ['maxPoints'] },
+  )
+  .refine(
+    (rules) =>
+      rules.decidingSetRules === null ||
+      rules.decidingSetRules.maxPoints === null ||
+      rules.decidingSetRules.maxPoints >= rules.decidingSetRules.pointsToWin,
+    {
+      message: 'decidingSetRules.maxPoints must be greater than or equal to its pointsToWin',
+      path: ['decidingSetRules', 'maxPoints'],
+    },
+  );
+export type ScoringRules = z.infer<typeof scoringRulesSchema>;
+
+export const groupStageConfigurationSchema = z.object({
+  enabled: z.boolean(),
+  groupCount: positiveIntSchema,
+  teamsPerGroup: z.number().int().min(2),
+  matchesPerOpponent: positiveIntSchema,
+  groupSizePolicy: groupSizePolicySchema,
+  orderingMethod: fixtureOrderingMethodSchema,
+});
+
+export const qualificationConfigurationSchema = z
+  .object({
+    topNPerGroup: positiveIntSchema,
+    includeBestThirds: z.boolean(),
+    bestThirdCount: countSchema,
+    bestThirdComparison: z
+      .array(tieBreakerIdSchema)
+      .refine((ids) => !ids.includes('HEAD_TO_HEAD'), {
+        message: 'HEAD_TO_HEAD is never valid across groups',
+      }),
+    normaliseAcrossUnequalGroups: z.boolean(),
+  })
+  .refine(
+    (config) => (config.includeBestThirds ? config.bestThirdCount >= 1 : config.bestThirdCount === 0),
+    {
+      message:
+        'bestThirdCount must be at least 1 when includeBestThirds is true, and 0 when it is false',
+      path: ['bestThirdCount'],
+    },
+  );
+
+export const knockoutConfigurationSchema = z.object({
+  enabled: z.boolean(),
+  bracketSizePolicy: bracketSizePolicySchema,
+  byePolicy: byePolicySchema,
+  seedingStrategy: seedingStrategySchema,
+  thirdPlaceMatch: z.boolean(),
+});
+
+export const standingsRulesSchema = z.object({
+  pointsPerWin: z.number().int(),
+  pointsPerLoss: z.number().int(),
+  tieBreakers: z
+    .array(tieBreakerIdSchema)
+    .min(1, 'At least one tie breaker must be configured')
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Tie breakers must not contain duplicates',
+    }),
+  countWalkoverPoints: z.boolean(),
+  countRetirementPoints: z.boolean(),
+  unresolvedTiePolicy: unresolvedTiePolicySchema,
+});
+
+export const drawConfigurationSchema = z.object({
+  method: drawMethodSchema,
+  useSeeds: z.boolean(),
+  seedCount: countSchema,
+  separateSameClub: z.boolean(),
+});
+
+export const tournamentConfigurationSchema = z
+  .object({
+    version: positiveIntSchema,
+    format: tournamentFormatSchema,
+    groupStage: groupStageConfigurationSchema,
+    qualification: qualificationConfigurationSchema,
+    knockout: knockoutConfigurationSchema,
+    scoring: scoringRulesSchema,
+    standings: standingsRulesSchema,
+    draw: drawConfigurationSchema,
+  })
+  .refine(
+    (config) =>
+      !(
+        config.scoring.walkoverPolicy === 'CREDIT_FULL_SCORE' &&
+        !config.standings.countWalkoverPoints
+      ),
+    {
+      message:
+        'walkoverPolicy CREDIT_FULL_SCORE credits synthetic points, so countWalkoverPoints must be true',
+      path: ['standings', 'countWalkoverPoints'],
+    },
+  )
+  .refine(
+    (config) => config.format !== 'SINGLE_ELIMINATION' || !config.groupStage.enabled,
+    {
+      message: 'SINGLE_ELIMINATION requires groupStage.enabled to be false',
+      path: ['groupStage', 'enabled'],
+    },
+  )
+  .refine(
+    (config) => config.format !== 'GROUP_KNOCKOUT' || config.groupStage.enabled,
+    {
+      message: 'GROUP_KNOCKOUT requires groupStage.enabled to be true',
+      path: ['groupStage', 'enabled'],
+    },
+  );
+export type TournamentConfiguration = z.infer<typeof tournamentConfigurationSchema>;
+
+/** `PUT /admin/categories/:id/configuration` */
+export const replaceConfigurationRequestSchema = z.object({
+  configuration: tournamentConfigurationSchema,
+});
+export type ReplaceConfigurationRequest = z.infer<typeof replaceConfigurationRequestSchema>;
+
+/** `POST /admin/categories/:id/configuration/override` — forces a locked change. */
+export const overrideConfigurationRequestSchema = z.object({
+  configuration: tournamentConfigurationSchema,
+  reason: reasonSchema,
+});
+export type OverrideConfigurationRequest = z.infer<typeof overrideConfigurationRequestSchema>;
+
+/**
+ * The concrete plan a configuration produces for a team count.
+ *
+ * Returned by `POST /admin/categories/:id/validate`, and what the admin UI shows as a
+ * preview before anything is committed.
+ */
+export const configurationPlanSchema = z.object({
+  groupSizes: z.array(countSchema),
+  totalQualifiers: countSchema,
+  bracketSize: countSchema,
+  byeCount: countSchema,
+  matchesPerGroup: z.array(countSchema),
+  totalGroupMatches: countSchema,
+  totalKnockoutMatches: countSchema,
+});
+export type ConfigurationPlan = z.infer<typeof configurationPlanSchema>;
+
+export const validationIssueSchema = z.object({
+  field: z.string(),
+  message: z.string(),
+});
+
+/** `POST /admin/categories/:id/validate` response. */
+export const configurationValidationResultSchema = z.object({
+  valid: z.boolean(),
+  plan: configurationPlanSchema.nullable(),
+  errors: z.array(validationIssueSchema),
+  warnings: z.array(validationIssueSchema),
+});
+export type ConfigurationValidationResult = z.infer<
+  typeof configurationValidationResultSchema
+>;

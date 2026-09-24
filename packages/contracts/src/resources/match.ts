@@ -1,0 +1,303 @@
+import { z } from 'zod';
+import {
+  countSchema,
+  entityIdSchema,
+  isoDateSchema,
+  isoDateTimeSchema,
+  nonEmptyTextSchema,
+  positiveIntSchema,
+  reasonSchema,
+  revisionSchema,
+} from '../common/primitives.js';
+import {
+  matchResultTypeSchema,
+  matchStatusSchema,
+  setStatusSchema,
+  sideSchema,
+} from '../enums.js';
+import { scoringRulesSchema } from './configuration.js';
+
+/**
+ * Match, scoring and result resources (api-design.md §5.8 and §6).
+ *
+ * Score *values* are validated for shape only — non-negative integers. Whether
+ * `21-20` is a legal completed set depends on the match's own frozen scoring rules,
+ * and that judgement belongs to the engine, not to the wire contract. Duplicating it
+ * here would create two sources of truth for the same rule.
+ */
+
+export const matchSetSchema = z.object({
+  setNumber: positiveIntSchema,
+  homeScore: countSchema,
+  awayScore: countSchema,
+  status: setStatusSchema,
+  /** Null for a set completed without being won — the interrupted set of a retirement. */
+  winner: sideSchema.nullable(),
+});
+export type MatchSet = z.infer<typeof matchSetSchema>;
+
+export const matchSummarySchema = z.object({
+  id: entityIdSchema,
+  categoryId: entityIdSchema,
+  stageId: entityIdSchema,
+  groupId: entityIdSchema.nullable(),
+  bracketSlotId: entityIdSchema.nullable(),
+  roundNumber: positiveIntSchema,
+  roundLabel: nonEmptyTextSchema,
+  homeTeamId: entityIdSchema.nullable(),
+  awayTeamId: entityIdSchema.nullable(),
+  courtId: entityIdSchema.nullable(),
+  scheduledAt: isoDateTimeSchema.nullable(),
+  status: matchStatusSchema,
+  resultType: matchResultTypeSchema.nullable(),
+  winnerTeamId: entityIdSchema.nullable(),
+  homeSetsWon: countSchema,
+  awaySetsWon: countSchema,
+  revision: revisionSchema,
+});
+export type MatchSummary = z.infer<typeof matchSummarySchema>;
+
+export const matchDetailSchema = matchSummarySchema.extend({
+  sets: z.array(matchSetSchema),
+  walkoverAgainstTeamId: entityIdSchema.nullable(),
+  retiredTeamId: entityIdSchema.nullable(),
+  startedAt: isoDateTimeSchema.nullable(),
+  completedAt: isoDateTimeSchema.nullable(),
+  /** Frozen at match creation; the rules this match is scored under (ADR-004). */
+  scoringRules: scoringRulesSchema,
+});
+export type MatchDetail = z.infer<typeof matchDetailSchema>;
+
+/** The scorer's view adds nothing secret — it is the same detail projection. */
+export const scorerMatchContextSchema = z.object({
+  tournament: z.object({
+    id: entityIdSchema,
+    name: nonEmptyTextSchema,
+    slug: nonEmptyTextSchema,
+  }),
+  category: z.object({
+    id: entityIdSchema,
+    name: nonEmptyTextSchema,
+    code: nonEmptyTextSchema,
+  }),
+  court: z.object({ id: entityIdSchema, name: nonEmptyTextSchema }).nullable(),
+  homeTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
+  awayTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
+});
+export type ScorerMatchContext = z.infer<typeof scorerMatchContextSchema>;
+
+/** Read model used by the scorer's assigned-match list. */
+export const scorerMatchSummarySchema = matchSummarySchema.extend({
+  context: scorerMatchContextSchema,
+});
+export type ScorerMatchSummary = z.infer<typeof scorerMatchSummarySchema>;
+
+/** Scorer detail plus the small, read-only display projection needed courtside. */
+export const scorerMatchSchema = matchDetailSchema.extend({
+  context: scorerMatchContextSchema,
+});
+export type ScorerMatch = z.infer<typeof scorerMatchSchema>;
+
+export const adminMatchDetailSchema = matchDetailSchema.extend({
+  assignedScorerId: entityIdSchema.nullable(),
+});
+export type AdminMatchDetail = z.infer<typeof adminMatchDetailSchema>;
+
+// ---------------------------------------------------------------------------
+// Concurrency
+// ---------------------------------------------------------------------------
+
+/**
+ * Optimistic concurrency (api-design.md §8).
+ *
+ * Optional so that a first-time client can act without one; supplying it is how a
+ * scorer device detects that another device has moved the match on.
+ */
+export const revisionGuardSchema = z.object({
+  expectedRevision: revisionSchema.optional(),
+});
+
+// ---------------------------------------------------------------------------
+// Scorer commands (api-design.md §6)
+// ---------------------------------------------------------------------------
+
+/** `POST /scorer/matches/:id/start` */
+export const startMatchRequestSchema = revisionGuardSchema;
+export type StartMatchRequest = z.infer<typeof startMatchRequestSchema>;
+
+/** `POST /scorer/matches/:id/sets` — start the next set. */
+export const startSetRequestSchema = revisionGuardSchema;
+export type StartSetRequest = z.infer<typeof startSetRequestSchema>;
+
+/** `PATCH /scorer/matches/:id/sets/:setNumber` — correct a live score to a value. */
+export const updateSetScoreRequestSchema = revisionGuardSchema.extend({
+  homeScore: countSchema,
+  awayScore: countSchema,
+});
+export type UpdateSetScoreRequest = z.infer<typeof updateSetScoreRequestSchema>;
+
+/** `POST /scorer/matches/:id/sets/:setNumber/point` — the primary scoring interaction. */
+export const recordPointRequestSchema = revisionGuardSchema.extend({
+  team: sideSchema,
+});
+export type RecordPointRequest = z.infer<typeof recordPointRequestSchema>;
+
+/**
+ * `POST /scorer/matches/:id/sets/:setNumber/undo`
+ *
+ * Known V1 limitation: without point-by-point history the engine decrements the
+ * leading side, so undo is approximate. `PATCH .../sets/:n` is the exact recourse
+ * (tournament-lifecycle.md §8.4).
+ */
+export const undoLastPointRequestSchema = revisionGuardSchema;
+export type UndoLastPointRequest = z.infer<typeof undoLastPointRequestSchema>;
+
+/** `POST /scorer/matches/:id/sets/:setNumber/complete` */
+export const completeSetRequestSchema = revisionGuardSchema;
+export type CompleteSetRequest = z.infer<typeof completeSetRequestSchema>;
+
+/** `POST /scorer/matches/:id/complete` */
+export const completeMatchRequestSchema = revisionGuardSchema;
+export type CompleteMatchRequest = z.infer<typeof completeMatchRequestSchema>;
+
+/** `POST /scorer/matches/:id/walkover` */
+export const reportWalkoverRequestSchema = revisionGuardSchema.extend({
+  walkoverAgainstTeamId: entityIdSchema,
+  reason: reasonSchema.optional(),
+});
+export type ReportWalkoverRequest = z.infer<typeof reportWalkoverRequestSchema>;
+
+/** `POST /scorer/matches/:id/retire` */
+export const reportRetirementRequestSchema = revisionGuardSchema.extend({
+  retiredTeamId: entityIdSchema,
+  reason: reasonSchema.optional(),
+});
+export type ReportRetirementRequest = z.infer<typeof reportRetirementRequestSchema>;
+
+/** Path parameters for the set-scoped scorer endpoints. */
+export const matchSetParamsSchema = z.object({
+  id: entityIdSchema,
+  setNumber: z.coerce.number().int().min(1),
+});
+export type MatchSetParams = z.infer<typeof matchSetParamsSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin commands (api-design.md §5.8)
+// ---------------------------------------------------------------------------
+
+/** `PATCH /admin/matches/:id/schedule` */
+export const scheduleMatchRequestSchema = z
+  .object({
+    courtId: entityIdSchema.nullable().optional(),
+    scheduledAt: isoDateTimeSchema.nullable().optional(),
+  })
+  .refine((body) => Object.keys(body).length > 0, {
+    message: 'At least one field must be supplied',
+  });
+export type ScheduleMatchRequest = z.infer<typeof scheduleMatchRequestSchema>;
+
+/** `POST /admin/matches/:id/assign-scorer` */
+export const assignScorerRequestSchema = z.object({
+  userId: entityIdSchema.nullable(),
+});
+export type AssignScorerRequest = z.infer<typeof assignScorerRequestSchema>;
+
+/** `POST /admin/matches/:id/cancel` */
+export const cancelMatchRequestSchema = z.object({ reason: reasonSchema });
+export type CancelMatchRequest = z.infer<typeof cancelMatchRequestSchema>;
+
+/** `POST /admin/matches/:id/reopen` */
+export const reopenMatchRequestSchema = z.object({ reason: reasonSchema });
+export type ReopenMatchRequest = z.infer<typeof reopenMatchRequestSchema>;
+
+/**
+ * `POST /admin/matches/:id/correct` — Tier 2 correction.
+ *
+ * The reason is mandatory. Set numbers must be contiguous from 1, which is a shape
+ * rule the contract can enforce; whether the scores themselves are legal is
+ * revalidated by the engine against the match's frozen rules.
+ *
+ * `winnerTeamId` is accepted for the client's intent but the engine computes the
+ * winner and rejects a disagreement — it is never treated as an override.
+ */
+export const correctMatchRequestSchema = z
+  .object({
+    sets: z
+      .array(
+        z.object({
+          setNumber: positiveIntSchema,
+          homeScore: countSchema,
+          awayScore: countSchema,
+        }),
+      )
+      .refine(
+        (sets) => {
+          const numbers = sets.map((set) => set.setNumber).sort((a, b) => a - b);
+          return numbers.every((number, index) => number === index + 1);
+        },
+        { message: 'Set numbers must be contiguous starting at 1' },
+      ),
+    resultType: matchResultTypeSchema,
+    winnerTeamId: entityIdSchema.nullable().optional(),
+    walkoverAgainstTeamId: entityIdSchema.optional(),
+    retiredTeamId: entityIdSchema.optional(),
+    reason: reasonSchema,
+  })
+  .refine(
+    (body) => body.resultType !== 'WALKOVER' || body.walkoverAgainstTeamId !== undefined,
+    {
+      message: 'A walkover correction must name the forfeiting team',
+      path: ['walkoverAgainstTeamId'],
+    },
+  )
+  .refine(
+    (body) =>
+      (body.resultType !== 'RETIREMENT' && body.resultType !== 'DISQUALIFICATION') ||
+      body.retiredTeamId !== undefined,
+    {
+      message: 'A retirement or disqualification correction must name the affected team',
+      path: ['retiredTeamId'],
+    },
+  );
+export type CorrectMatchRequest = z.infer<typeof correctMatchRequestSchema>;
+
+/** `POST /admin/categories/:id/schedule/auto` */
+export const autoScheduleRequestSchema = z.object({
+  startAt: isoDateTimeSchema,
+  matchDurationMinutes: positiveIntSchema.max(600),
+  bufferMinutes: countSchema.max(600).default(0),
+  courtIds: z.array(entityIdSchema).min(1),
+});
+export type AutoScheduleRequest = z.infer<typeof autoScheduleRequestSchema>;
+
+// ---------------------------------------------------------------------------
+// Queries
+// ---------------------------------------------------------------------------
+
+/** `GET /admin/matches` */
+export const listMatchesQuerySchema = z.object({
+  tournamentId: entityIdSchema.optional(),
+  categoryId: entityIdSchema.optional(),
+  stageId: entityIdSchema.optional(),
+  groupId: entityIdSchema.optional(),
+  courtId: entityIdSchema.optional(),
+  status: matchStatusSchema.optional(),
+  round: z.coerce.number().int().min(1).optional(),
+  date: isoDateSchema.optional(),
+});
+export type ListMatchesQuery = z.infer<typeof listMatchesQuerySchema>;
+
+/** `GET /public/tournaments/:slug/schedule` */
+export const scheduleQuerySchema = z.object({
+  date: isoDateSchema.optional(),
+  courtId: entityIdSchema.optional(),
+  categoryId: entityIdSchema.optional(),
+  status: matchStatusSchema.optional(),
+});
+export type ScheduleQuery = z.infer<typeof scheduleQuerySchema>;
+
+/** `GET /scorer/matches/assigned?status=` */
+export const assignedMatchesQuerySchema = z.object({
+  status: matchStatusSchema.optional(),
+});
+export type AssignedMatchesQuery = z.infer<typeof assignedMatchesQuerySchema>;

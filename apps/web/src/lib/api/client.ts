@@ -1,0 +1,166 @@
+import {
+  collectionResponse,
+  errorResponseSchema,
+  successResponse,
+  type ApiError,
+  type CollectionMeta,
+  type ResponseMeta,
+} from '@tournament/contracts';
+import type { z } from 'zod';
+
+type Fetcher = typeof fetch;
+
+export interface ApiClientOptions {
+  baseUrl: string;
+  fetcher?: Fetcher;
+  getAccessToken?: () => string | null;
+  timeoutMs?: number;
+}
+
+export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
+  body?: unknown;
+  auth?: boolean;
+}
+
+export interface ApiSuccess<T> {
+  data: T;
+  meta: ResponseMeta;
+}
+
+export interface ApiCollection<T> {
+  data: T[];
+  meta: CollectionMeta;
+}
+
+export class ApiClientError extends Error {
+  readonly status: number;
+  readonly code: ApiError['code'];
+  readonly details: ApiError['details'];
+  readonly requestId: string;
+
+  constructor(status: number, error: ApiError, requestId: string) {
+    super(error.message);
+    this.name = 'ApiClientError';
+    this.status = status;
+    this.code = error.code;
+    this.details = error.details;
+    this.requestId = requestId;
+  }
+}
+
+export class ApiContractError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiContractError';
+  }
+}
+
+export class ApiNetworkError extends Error {
+  readonly code: 'NETWORK' | 'TIMEOUT';
+
+  constructor(code: 'NETWORK' | 'TIMEOUT', message: string) {
+    super(message);
+    this.name = 'ApiNetworkError';
+    this.code = code;
+  }
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, '');
+}
+
+async function decodeJson(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new ApiContractError(`API returned non-JSON content (${response.status})`);
+  }
+}
+
+export class ApiClient {
+  private readonly baseUrl: string;
+  private readonly fetcher: Fetcher;
+  private readonly getAccessToken: () => string | null;
+  private readonly timeoutMs: number;
+
+  constructor(options: ApiClientOptions) {
+    this.baseUrl = normalizeBaseUrl(options.baseUrl);
+    this.fetcher = options.fetcher ?? fetch;
+    this.getAccessToken = options.getAccessToken ?? (() => null);
+    this.timeoutMs = options.timeoutMs ?? 15_000;
+  }
+
+  async request<T>(
+    path: string,
+    dataSchema: z.ZodType<T>,
+    options: ApiRequestOptions = {},
+  ): Promise<ApiSuccess<T>> {
+    const payload = await this.send(path, options);
+    const parsed = successResponse(dataSchema).safeParse(payload);
+    if (!parsed.success) {
+      throw new ApiContractError(`API response failed contract validation: ${parsed.error.message}`);
+    }
+    return parsed.data;
+  }
+
+  async collection<T>(
+    path: string,
+    itemSchema: z.ZodType<T>,
+    options: ApiRequestOptions = {},
+  ): Promise<ApiCollection<T>> {
+    const payload = await this.send(path, options);
+    const parsed = collectionResponse(itemSchema).safeParse(payload);
+    if (!parsed.success) {
+      throw new ApiContractError(`API collection failed contract validation: ${parsed.error.message}`);
+    }
+    return parsed.data;
+  }
+
+  private async send(path: string, options: ApiRequestOptions): Promise<unknown> {
+    const { auth = false, body, headers: initialHeaders, ...init } = options;
+    const headers = new Headers(initialHeaders);
+    headers.set('Accept', 'application/json');
+    if (body !== undefined) headers.set('Content-Type', 'application/json');
+    if (auth) {
+      const token = this.getAccessToken();
+      if (token !== null) headers.set('Authorization', `Bearer ${token}`);
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort('timeout'), this.timeoutMs);
+    const sourceSignal = init.signal;
+    const abortFromSource = () => controller.abort(sourceSignal?.reason);
+    if (sourceSignal?.aborted) abortFromSource();
+    else sourceSignal?.addEventListener('abort', abortFromSource, { once: true });
+    let response: Response;
+    try {
+      response = await this.fetcher(`${this.baseUrl}${path}`, {
+        ...init,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'include',
+        headers,
+        signal: controller.signal,
+      });
+    } catch (cause) {
+      if (controller.signal.aborted && !sourceSignal?.aborted) {
+        throw new ApiNetworkError('TIMEOUT', 'The request timed out. Check the connection and retry.');
+      }
+      if (cause instanceof Error && cause.name === 'AbortError') throw cause;
+      throw new ApiNetworkError('NETWORK', 'The API could not be reached. Check the connection and retry.');
+    } finally {
+      clearTimeout(timeout);
+      sourceSignal?.removeEventListener('abort', abortFromSource);
+    }
+    const payload = await decodeJson(response);
+
+    if (!response.ok) {
+      const parsed = errorResponseSchema.safeParse(payload);
+      if (!parsed.success) {
+        throw new ApiContractError(`API error response failed contract validation (${response.status})`);
+      }
+      throw new ApiClientError(response.status, parsed.data.error, parsed.data.meta.requestId);
+    }
+
+    return payload;
+  }
+}

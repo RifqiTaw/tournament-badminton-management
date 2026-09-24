@@ -1,0 +1,153 @@
+import { createServer, type Server as HttpServer } from 'node:http';
+
+import type { RealtimeSubscription, RealtimeSubscriptionAck } from '@tournament/contracts';
+import { io as createClient, type Socket } from 'socket.io-client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import type { AuthService } from '../src/application/auth-service.js';
+import type { ApplicationContext } from '../src/application/context.js';
+import { createTournamentService } from '../src/application/tournament-service.js';
+import type { ApiConfig } from '../src/config.js';
+import { createRealtimeServer, createSocketRealtimePublisher, type RealtimeServer } from '../src/realtime/server.js';
+
+const config: ApiConfig = {
+  NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
+  JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters', ACCESS_TOKEN_TTL_SECONDS: 900,
+  REFRESH_TOKEN_TTL_SECONDS: 3600, CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false,
+};
+
+const tournamentRows = new Map([
+  ['published', { id: 'published', publishedAt: '2026-09-24T10:00:00.000Z' }],
+  ['private', { id: 'private', publishedAt: null }],
+]);
+const categoryRows = new Map([
+  ['category-1', { id: 'category-1', tournamentId: 'published' }],
+  ['category-2', { id: 'category-2', tournamentId: 'published' }],
+]);
+const matchRows = new Map([
+  ['match-1', { id: 'match-1', tournamentId: 'published', categoryId: 'category-1', courtId: null, assignedScorerId: null, revision: 7 }],
+  ['match-2', { id: 'match-2', tournamentId: 'published', categoryId: 'category-2', courtId: null, assignedScorerId: null, revision: 1 }],
+]);
+
+function context(): ApplicationContext {
+  const db = {
+    query: {
+      tournaments: { findFirst: vi.fn(() => {
+        const ownerId = matchRows.get(currentLookupId)?.tournamentId ?? categoryRows.get(currentLookupId)?.tournamentId ?? currentLookupId;
+        return Promise.resolve(tournamentRows.get(ownerId));
+      }) },
+      tournamentCategories: { findFirst: vi.fn(() => Promise.resolve(categoryRows.get(currentLookupId))) },
+      matches: { findFirst: vi.fn(() => Promise.resolve(matchRows.get(currentLookupId))) },
+    },
+  };
+  return {
+    config,
+    db: db as unknown as ApplicationContext['db'],
+    id: () => 'id',
+    now: () => new Date('2026-09-24T10:00:00.000Z'),
+    realtime: { tournamentChanged: async () => undefined, categoryChanged: async () => undefined, matchChanged: async () => undefined },
+  };
+}
+
+let currentLookupId = '';
+let httpServer: HttpServer | undefined;
+let ioServer: RealtimeServer | undefined;
+const clients: Socket[] = [];
+
+async function runtime() {
+  const application = context();
+  const auth = {
+    authenticate: vi.fn(async (token: string) => {
+      if (token !== 'admin-token') throw new Error('UNAUTHORIZED');
+      return { id: 'admin-1', email: 'admin@example.test', role: 'ADMIN' as const };
+    }),
+  } as unknown as AuthService;
+  httpServer = createServer();
+  ioServer = createRealtimeServer(application, auth);
+  ioServer.attach(httpServer);
+  await new Promise<void>((resolve) => httpServer!.listen(0, '127.0.0.1', resolve));
+  const address = httpServer.address();
+  if (address === null || typeof address === 'string') throw new Error('Test server did not bind');
+  return { application, url: `http://127.0.0.1:${address.port}` };
+}
+
+function connect(url: string, accessToken?: string): Promise<Socket> {
+  const client = createClient(url, { path: config.SOCKET_PATH, forceNew: true, reconnection: false, auth: accessToken === undefined ? {} : { accessToken } });
+  clients.push(client);
+  return new Promise((resolve, reject) => {
+    client.once('connect', () => resolve(client));
+    client.once('connect_error', reject);
+  });
+}
+
+function subscribe(client: Socket, subscription: RealtimeSubscription): Promise<RealtimeSubscriptionAck> {
+  return new Promise((resolve) => client.emit('room:subscribe', subscription, resolve));
+}
+
+afterEach(async () => {
+  for (const client of clients.splice(0)) client.disconnect();
+  ioServer?.close();
+  if (httpServer?.listening) await new Promise<void>((resolve) => httpServer!.close(() => resolve()));
+  ioServer = undefined;
+  httpServer = undefined;
+  currentLookupId = '';
+});
+
+describe('realtime server', () => {
+  it('allows anonymous subscriptions only for published tournaments', async () => {
+    const { url } = await runtime();
+    const client = await connect(url);
+    currentLookupId = 'published';
+    await expect(subscribe(client, { scope: 'TOURNAMENT', id: 'published' })).resolves.toEqual({ ok: true });
+    currentLookupId = 'private';
+    await expect(subscribe(client, { scope: 'TOURNAMENT', id: 'private' })).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+  });
+
+  it('authenticates protected clients and rejects invalid supplied tokens', async () => {
+    const { url } = await runtime();
+    const admin = await connect(url, 'admin-token');
+    currentLookupId = 'private';
+    await expect(subscribe(admin, { scope: 'TOURNAMENT', id: 'private' })).resolves.toEqual({ ok: true });
+    await expect(connect(url, 'bad-token')).rejects.toThrow('UNAUTHORIZED');
+  });
+
+  it('isolates rooms and publishes committed match identity with revision', async () => {
+    const { application, url } = await runtime();
+    const first = await connect(url);
+    const second = await connect(url);
+    currentLookupId = 'match-1';
+    await subscribe(first, { scope: 'MATCH', id: 'match-1' });
+    currentLookupId = 'match-2';
+    await subscribe(second, { scope: 'MATCH', id: 'match-2' });
+    const received = vi.fn();
+    const isolated = vi.fn();
+    first.on('resource:changed', received);
+    second.on('resource:changed', isolated);
+    currentLookupId = 'match-1';
+    await createSocketRealtimePublisher(ioServer!, application).matchChanged('match-1');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(received).toHaveBeenCalledWith(expect.objectContaining({ matchId: 'match-1', revision: 7 }));
+    expect(isolated).not.toHaveBeenCalled();
+  });
+});
+
+describe('post-commit publication', () => {
+  it('does not publish when the transaction rolls back', async () => {
+    const tournamentChanged = vi.fn(async () => undefined);
+    const application = {
+      ...context(),
+      db: { transaction: vi.fn(async () => { throw new Error('rolled back'); }) } as unknown as ApplicationContext['db'],
+      realtime: {
+        tournamentChanged,
+        categoryChanged: vi.fn(async () => undefined),
+        matchChanged: vi.fn(async () => undefined),
+      },
+    };
+    const service = createTournamentService(application);
+    await expect(service.createTournament(
+      { name: 'Rollback Open', slug: 'rollback-open', timezone: 'Asia/Makassar' },
+      { id: 'admin-1', email: 'admin@example.test', role: 'ADMIN' },
+    )).rejects.toThrow('rolled back');
+    expect(tournamentChanged).not.toHaveBeenCalled();
+  });
+});

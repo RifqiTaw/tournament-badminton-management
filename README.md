@@ -3,9 +3,10 @@
 A **configurable** tournament management system for badminton events — group stages, round robin,
 standings, qualification, knockout brackets, and live scoring.
 
-> **Project status: Phase 0 — Design & Documentation.**
-> No application code exists yet. This repository currently contains documentation only.
-> See the [development roadmap](docs/development/development-roadmap.md) for what comes next.
+> **Project status: Phase 3 — Application layer and Express API complete.**
+> The pure domain engine, shared contracts, PostgreSQL/Drizzle persistence, transactional use cases,
+> authentication/RBAC, and `/api/v1` public/admin/scorer surfaces are implemented. See
+> [current-status.md](docs/development/current-status.md) for the handoff summary.
 
 ---
 
@@ -86,7 +87,7 @@ Next.js (web)  ->  Express (API)  ->  Application layer  ->  Tournament Engine (
                                             |
                                             +-------------->  PostgreSQL (Drizzle)
                                             |
-                                            +-------------->  Socket.IO (broadcast after commit)
+                                            +-------------->  Socket.IO (planned after Phase 3)
 ```
 
 Strict boundaries:
@@ -97,7 +98,8 @@ Strict boundaries:
   both the engine and persistence.
 - **The API** handles auth, validation, and HTTP mapping. It contains no tournament rules.
 - **The frontend** renders what the API returns. It computes no standings, decides no set winners.
-- **Realtime** is broadcast-only, published after commit. PostgreSQL is the sole source of truth.
+- **Realtime** remains deferred; when added it will be broadcast-only and post-commit. PostgreSQL is
+  the sole source of truth.
 
 Full detail: [architecture.md](docs/architecture/architecture.md).
 
@@ -116,7 +118,8 @@ Full detail: [architecture.md](docs/architecture/architecture.md).
 | Local database | Docker PostgreSQL |
 | Deployment (later) | Vercel (web) + Railway (API, Socket.IO, PostgreSQL) |
 
-**None of this is installed yet.** Phase 0 is documentation only.
+The domain, contracts, database, application/API, and authentication layers are installed. Frontend
+and realtime delivery remain future phases.
 
 ---
 
@@ -201,7 +204,8 @@ tournament-badminton-management/
 
 ## Getting Started
 
-There is nothing to install or run yet.
+Install dependencies with `npm install`. Local PostgreSQL runs through `docker compose up -d
+postgres` on port `5434`; then run `npm run db:migrate` and `npm run db:seed`.
 
 **Read in this order:**
 
@@ -210,7 +214,7 @@ There is nothing to install or run yet.
 3. [architecture.md](docs/architecture/architecture.md) — how the layers fit together
 4. [development-roadmap.md](docs/development/development-roadmap.md) — what gets built next
 
-**Next milestone:** Phase 1 — build the pure tournament engine, proven by running two entirely
-different tournament configurations end to end with no database and no server.
+**Next milestone:** Phase 3 — application orchestration and the Express API, keeping transaction
+ownership outside repositories and tournament rules inside the domain engine.
 #   t o u r n a m e n t - b a d m i n t o n - m a n a g e m e n t  
  
