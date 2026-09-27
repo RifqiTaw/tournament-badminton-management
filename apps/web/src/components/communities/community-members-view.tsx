@@ -2,7 +2,8 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createInvitationRequestSchema, type CommunityRole, type CreateInvitationRequest } from '@tournament/contracts';
-import { Check, Copy } from 'lucide-react';
+import { Check, Copy, LayoutDashboard } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 
@@ -23,9 +24,15 @@ import { communitiesApi } from '@/lib/api/communities';
 const roleOptions: CommunityRole[] = ['OWNER', 'ADMIN', 'MEMBER'];
 
 export function CommunityMembersView({ communityId }: { communityId: string }) {
-  const { api, communities, communitiesStatus } = useAuth();
+  const { api, communities, communitiesStatus, currentCommunityId, setCurrentCommunityId } = useAuth();
+  const router = useRouter();
   const community = communities.find((item) => item.id === communityId);
   const canManage = community?.role === 'OWNER' || community?.role === 'ADMIN';
+
+  function goToDashboard() {
+    if (communityId !== currentCommunityId) setCurrentCommunityId(communityId);
+    router.push('/admin');
+  }
   const emptyInvitations = { data: [] as Awaited<ReturnType<typeof communitiesApi.invitations.list>>['data'], meta: { requestId: 'local', pagination: { page: 1, pageSize: 1, total: 0, totalPages: 0 } } };
   const resource = useAdminResource(async () => {
     const [members, invitations] = await Promise.all([communitiesApi.members.list(api, communityId), canManage ? communitiesApi.invitations.list(api, communityId) : Promise.resolve(emptyInvitations)]);
@@ -53,7 +60,7 @@ export function CommunityMembersView({ communityId }: { communityId: string }) {
     if (result) await resource.reload();
   }
 
-  return <><PageHeading eyebrow="Community" title={community?.name ?? 'Members'} description="Members and their roles. Owners and admins can invite new members and manage roles." />
+  return <><PageHeading eyebrow="Community" title={community?.name ?? 'Members'} description="Members and their roles. Owners and admins can invite new members and manage roles." action={<Button onClick={goToDashboard}><LayoutDashboard className="size-4" />Go to dashboard</Button>} />
     <div className="space-y-6">
       <Card><CardHeader><CardTitle>Members</CardTitle><CardDescription>{resource.data.members.length} member{resource.data.members.length === 1 ? '' : 's'}</CardDescription></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Email</TableHead><TableHead>Role</TableHead>{canManage && <TableHead />}</TableRow></TableHeader><TableBody>{resource.data.members.map((member) => <TableRow key={member.membershipId}><TableCell className="font-semibold">{member.fullName}</TableCell><TableCell className="text-slate-500">{member.email}</TableCell><TableCell>{canManage ? <select className={selectClassName} value={member.role} disabled={mutation.pending} onChange={(event) => void changeRole(member.membershipId, event.target.value as CommunityRole)}>{roleOptions.map((role) => <option key={role} value={role}>{role}</option>)}</select> : <Badge variant="outline">{member.role}</Badge>}</TableCell>{canManage && <TableCell><Button size="sm" variant="ghost" disabled={mutation.pending} onClick={() => void removeMember(member.membershipId)}>Remove</Button></TableCell>}</TableRow>)}</TableBody></Table><div className="mt-4"><Feedback error={mutation.error} success={mutation.success} /></div></CardContent></Card>
 

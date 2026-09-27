@@ -118,11 +118,7 @@ export function CommunitiesView() {
                 <CardDescription>{community.slug}</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap gap-2">
-                <Button
-                  size="sm"
-                  onClick={() => switchTo(community.id)}
-                  >
-                  {/* disabled={community.id !== currentCommunityId} */}
+                <Button size="sm" onClick={() => switchTo(community.id)}>
                   {community.id === currentCommunityId
                     ? "Current workspace"
                     : "Switch to this"}

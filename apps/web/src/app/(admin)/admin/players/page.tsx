@@ -1,3 +1,5 @@
-import { PlayersView } from '@/components/admin/players-view';
+import { PlayersView } from "@/components/admin/players-view";
 
-export default function AdminPlayersPage() { return <PlayersView />; }
+export default function AdminPlayersPage() {
+  return <PlayersView />;
+}
