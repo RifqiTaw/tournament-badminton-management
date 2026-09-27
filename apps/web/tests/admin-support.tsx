@@ -1,4 +1,4 @@
-import type { AdminCategoryDetail, AdminTournamentDetail, TournamentConfiguration, User } from '@tournament/contracts';
+import type { AdminCategoryDetail, AdminTournamentDetail, MyCommunity, TournamentConfiguration, User } from '@tournament/contracts';
 import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 
@@ -6,9 +6,11 @@ import { AuthProvider } from '@/components/auth/auth-provider';
 import { RealtimeProvider } from '@/components/realtime/realtime-provider';
 
 export const adminUser: User = {
-  id: 'admin-1', email: 'admin@example.com', fullName: 'Admin User', role: 'ADMIN', isActive: true,
+  id: 'admin-1', email: 'admin@example.com', fullName: 'Admin User', isActive: true,
   lastLoginAt: null, createdAt: '2026-09-24T10:00:00.000Z', updatedAt: '2026-09-24T10:00:00.000Z',
 };
+
+export const adminCommunity: MyCommunity = { id: 'community-1', name: 'Test Community', slug: 'test-community', createdAt: '2026-09-24T10:00:00.000Z', role: 'OWNER' };
 
 export const configuration: TournamentConfiguration = {
   version: 1,
@@ -31,11 +33,11 @@ export const category: AdminCategoryDetail = {
 export const tournament: AdminTournamentDetail = {
   id: 'tournament-1', slug: 'city-open', name: 'City Open', status: 'DRAFT', startDate: '2026-10-01', endDate: '2026-10-03',
   venue: 'Sports Hall', organizerName: 'Association', timezone: 'Asia/Makassar', description: 'Annual event', publishedAt: null,
-  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1',
+  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1', communityId: adminCommunity.id,
 };
 
 export function renderAsAdmin(ui: ReactElement) {
-  return render(<AuthProvider initialSession={{ accessToken: 'token', user: adminUser }}><RealtimeProvider>{ui}</RealtimeProvider></AuthProvider>);
+  return render(<AuthProvider initialSession={{ accessToken: 'token', user: adminUser, communities: [adminCommunity], assignments: [] }}><RealtimeProvider>{ui}</RealtimeProvider></AuthProvider>);
 }
 
 export function collection<T>(data: T[]) {

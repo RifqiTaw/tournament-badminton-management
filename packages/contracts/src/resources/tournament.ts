@@ -84,11 +84,14 @@ export const adminTournamentDetailSchema = tournamentDetailSchema.extend({
   drawSeed: drawSeedSchema,
   hasBeenReopened: z.boolean(),
   createdBy: entityIdSchema.nullable(),
+  communityId: entityIdSchema,
 });
 export type AdminTournamentDetail = z.infer<typeof adminTournamentDetailSchema>;
 
 export const createTournamentRequestSchema = z
   .object({
+    /** Verified against the caller's own membership before creation (MC-6) — never trusted at face value. */
+    communityId: entityIdSchema,
     name: nonEmptyTextSchema.max(200),
     slug: slugSchema,
     description: z.string().max(4000).optional(),
@@ -143,9 +146,15 @@ export type CancelTournamentRequest = z.infer<typeof cancelTournamentRequestSche
 export const reopenTournamentRequestSchema = z.object({ reason: reasonSchema });
 export type ReopenTournamentRequest = z.infer<typeof reopenTournamentRequestSchema>;
 
-/** Query for `GET /public/tournaments` and `GET /admin/tournaments`. */
+/**
+ * Query for `GET /public/tournaments` and `GET /admin/tournaments`. `communityId` is
+ * ignored by the public listing (which spans every community, published only) and
+ * required by the admin listing, where it also gates access via tenant-authorization
+ * middleware — never trust-on-read for an admin-only field.
+ */
 export const listTournamentsQuerySchema = z.object({
   status: tournamentStatusSchema.optional(),
   q: z.string().max(200).optional(),
+  communityId: entityIdSchema.optional(),
 });
 export type ListTournamentsQuery = z.infer<typeof listTournamentsQuerySchema>;

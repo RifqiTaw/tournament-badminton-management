@@ -1,51 +1,29 @@
-import type { CreateScorerAssignmentRequest, CreateUserRequest } from '@tournament/contracts';
-import { scorerAssignments, users } from '@tournament/database';
-import argon2 from 'argon2';
-import { asc, eq } from 'drizzle-orm';
+import type { CreateScorerAssignmentRequest } from '@tournament/contracts';
+import { communityMemberships, scorerAssignments } from '@tournament/database';
+import { and, eq } from 'drizzle-orm';
 
 import type { ApplicationContext } from './context.js';
 import { toIsoString } from './context.js';
 import { fail } from './errors.js';
 
-function userDto(row: typeof users.$inferSelect) {
-  return {
-    id: row.id,
-    email: row.email,
-    fullName: row.fullName,
-    role: row.role,
-    isActive: row.isActive,
-    lastLoginAt: row.lastLoginAt === null ? null : toIsoString(row.lastLoginAt),
-    createdAt: toIsoString(row.createdAt),
-    updatedAt: toIsoString(row.updatedAt),
-  };
-}
-
 export function createUserService(context: ApplicationContext) {
   return {
-    async list() {
-      const rows = await context.db.select().from(users).orderBy(asc(users.fullName));
-      return rows.map(userDto);
-    },
-
-    async create(input: CreateUserRequest) {
-      const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
-      const rows = await context.db.insert(users).values({
-        id: context.id(),
-        email: input.email.toLowerCase(),
-        passwordHash,
-        fullName: input.fullName,
-        role: input.role,
-        isActive: input.isActive ?? true,
-      }).returning();
-      const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'User insert returned no row');
-      return userDto(row);
-    },
-
-    async assign(userId: string, input: CreateScorerAssignmentRequest) {
+    /**
+     * A scorer is an authenticated user with a `ScorerAssignment` — never a global
+     * role (MC-7). `communityId` is the assignment's own tournament's community,
+     * already resolved and verified by the caller's tenant-authorization middleware;
+     * the target user must also belong to it, or the assignment would hand scoring
+     * authority to someone outside the tenant.
+     */
+    async assign(userId: string, input: CreateScorerAssignmentRequest, communityId: string) {
       const user = await context.db.query.users.findFirst({ where: (table, operators) => operators.eq(table.id, userId) });
       if (user === undefined) fail('NOT_FOUND', 'User was not found');
-      if (user.role !== 'SCORER') fail('INVALID_TEAM_STATE', 'Only scorer users can receive scorer assignments');
+      const membership = await context.db
+        .select({ id: communityMemberships.id })
+        .from(communityMemberships)
+        .where(and(eq(communityMemberships.userId, userId), eq(communityMemberships.communityId, communityId)))
+        .limit(1);
+      if (membership.length === 0) fail('VALIDATION_FAILED', 'The target user is not a member of this community');
       const rows = await context.db.insert(scorerAssignments).values({
         id: context.id(),
         userId,

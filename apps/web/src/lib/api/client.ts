@@ -85,7 +85,7 @@ export class ApiClient {
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
-    this.fetcher = options.fetcher ?? fetch;
+    this.fetcher = options.fetcher ?? fetch.bind(globalThis);
     this.getAccessToken = options.getAccessToken ?? (() => null);
     this.timeoutMs = options.timeoutMs ?? 15_000;
   }

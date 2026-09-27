@@ -1,4 +1,13 @@
-const LOCAL_DATABASE_URL = 'postgresql://tournament:tournament@localhost:5434/tournament';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { config as loadDotenv } from 'dotenv';
+
+// The monorepo keeps a single .env at the repo root; npm workspace scripts (and
+// drizzle-kit, invoked directly) run with the workspace package as cwd, so the
+// default dotenv lookup never finds it. Resolve the path explicitly instead.
+loadDotenv({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env') });
+
+const LOCAL_DATABASE_URL = 'postgresql://tournament:tournament@localhost:5436/tournament';
 
 export function databaseUrl(environment: NodeJS.ProcessEnv = process.env): string {
   const value = environment.DATABASE_URL ?? LOCAL_DATABASE_URL;

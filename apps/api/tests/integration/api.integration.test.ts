@@ -4,6 +4,8 @@ import {
   bracketRounds,
   bracketSlots,
   brackets,
+  communities,
+  communityMemberships,
   courts,
   createDatabase,
   groupMemberships,
@@ -38,6 +40,7 @@ const config: ApiConfig = {
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters',
   ACCESS_TOKEN_TTL_SECONDS: 900,
   REFRESH_TOKEN_TTL_SECONDS: 3600,
+  COMMUNITY_INVITATION_TTL_SECONDS: 604_800,
   CORS_ORIGIN: 'http://localhost:3000',
   SOCKET_PATH: '/socket.io',
   COOKIE_SECURE: false,
@@ -56,16 +59,35 @@ async function resetDatabase(): Promise<void> {
   `);
 }
 
-async function seedUser(role: 'ADMIN' | 'SCORER', email: string, password = 'correct horse battery staple') {
+/** Identity only — no role, no community (matches the post-MC-6 `users` table). */
+async function seedUser(email: string, password = 'correct horse battery staple') {
   const id = randomUUID();
   await connection.db.insert(users).values({
     id,
     email,
     passwordHash: await argon2.hash(password, { type: argon2.argon2id }),
-    fullName: `${role} User`,
-    role,
+    fullName: `User ${id}`,
   });
   return { id, email, password };
+}
+
+/** A bare tenant to hang a directly-inserted `tournaments` row off of. */
+async function seedCommunity() {
+  const id = randomUUID();
+  await connection.db.insert(communities).values({ id, name: `Community ${id}`, slug: `community-${id}` });
+  return { id };
+}
+
+async function grantMembership(communityId: string, userId: string, role: 'OWNER' | 'ADMIN' | 'MEMBER') {
+  await connection.db.insert(communityMemberships).values({ id: randomUUID(), communityId, userId, role });
+}
+
+/** The common fixture: a user who holds `role` in their own freshly created community. */
+async function seedMember(role: 'OWNER' | 'ADMIN' | 'MEMBER', email: string, password = 'correct horse battery staple') {
+  const user = await seedUser(email, password);
+  const community = await seedCommunity();
+  await grantMembership(community.id, user.id, role);
+  return { ...user, communityId: community.id };
 }
 
 async function login(email: string, password: string) {
@@ -103,13 +125,18 @@ beforeEach(async () => {
 afterAll(() => connection.client.end());
 
 describe('authentication and authorization', () => {
-  it('rotates refresh sessions and denies scorer access to admin routes', async () => {
-    const admin = await seedUser('ADMIN', 'admin@example.test');
-    const scorer = await seedUser('SCORER', 'scorer@example.test');
+  it('rotates refresh sessions and denies a foreign community member access to admin routes', async () => {
+    const admin = await seedMember('ADMIN', 'admin@example.test');
+    // A user with no membership at all in `admin`'s community — there is no global
+    // SCORER/ADMIN role any more (MC-6/MC-7), so denial has to come from tenancy.
+    const outsider = await seedUser('outsider@example.test');
     const adminLogin = await login(admin.email, admin.password);
-    const scorerLogin = await login(scorer.email, scorer.password);
+    const outsiderLogin = await login(outsider.email, outsider.password);
 
-    const forbidden = await request(app).get('/api/v1/admin/tournaments').set(bearer(scorerLogin.token));
+    const forbidden = await request(app)
+      .get('/api/v1/admin/tournaments')
+      .query({ communityId: admin.communityId })
+      .set(bearer(outsiderLogin.token));
     expect(forbidden.status).toBe(403);
     expect(forbidden.body.error.code).toBe('FORBIDDEN');
 
@@ -125,7 +152,8 @@ describe('authentication and authorization', () => {
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'public-stage-test', name: 'Public Stage Test', drawSeed: 1, publishedAt: new Date().toISOString() });
+    const community = await seedCommunity();
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'public-stage-test', name: 'Public Stage Test', drawSeed: 1, publishedAt: new Date().toISOString() });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(tournamentConfigurations).values({
       id: randomUUID(), tournamentId, categoryId, version: 1,
@@ -148,13 +176,13 @@ describe('authentication and authorization', () => {
 
 describe('admin application workflows', () => {
   it('creates a tournament, materializes a team from registration, and activates a deterministic group draw', async () => {
-    const admin = await seedUser('ADMIN', 'admin@example.test');
+    const admin = await seedMember('ADMIN', 'admin@example.test');
     const { token } = await login(admin.email, admin.password);
 
     const tournamentResponse = await request(app)
       .post('/api/v1/admin/tournaments')
       .set(bearer(token))
-      .send({ name: 'Autumn Open', slug: 'autumn-open', drawSeed: 42 });
+      .send({ name: 'Autumn Open', slug: 'autumn-open', drawSeed: 42, communityId: admin.communityId });
     expect(tournamentResponse.status).toBe(201);
     const tournamentId = tournamentResponse.body.data.id as string;
 
@@ -167,7 +195,7 @@ describe('admin application workflows', () => {
 
     const playerIds: string[] = [];
     for (const fullName of ['Player One', 'Player Two']) {
-      const player = await request(app).post('/api/v1/admin/players').set(bearer(token)).send({ fullName });
+      const player = await request(app).post('/api/v1/admin/players').set(bearer(token)).send({ fullName, communityId: admin.communityId });
       playerIds.push(player.body.data.id as string);
       const registration = await request(app)
         .post(`/api/v1/admin/categories/${categoryId}/registrations`)
@@ -224,8 +252,9 @@ describe('admin application workflows', () => {
 
 describe('scoring consistency', () => {
   it('rejects stale revisions and prevents one team from playing two live matches', async () => {
-    const scorer = await seedUser('SCORER', 'scorer@example.test');
+    const scorer = await seedUser('scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -233,7 +262,7 @@ describe('scoring consistency', () => {
     const teamA = randomUUID();
     const teamB = randomUUID();
     const teamC = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'live-test', name: 'Live Test', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'live-test', name: 'Live Test', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([
       { id: teamA, categoryId, displayName: 'A' },
@@ -272,15 +301,16 @@ describe('scoring consistency', () => {
   });
 
   it('propagates a completed knockout winner exactly once into the downstream match', async () => {
-    const scorer = await seedUser('SCORER', 'scorer@example.test');
+    const scorer = await seedUser('scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
     const bracketId = randomUUID();
     const teamA = randomUUID();
     const teamB = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'bracket-test', name: 'Bracket Test', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'bracket-test', name: 'Bracket Test', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION' });
     await connection.db.insert(teams).values([{ id: teamA, categoryId, displayName: 'A' }, { id: teamB, categoryId, displayName: 'B' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Knockout', type: 'KNOCKOUT' });
@@ -316,10 +346,10 @@ describe('scoring consistency', () => {
 
 describe('end-to-end competition flow', () => {
   it('scores groups, recomputes standings, qualifies teams, generates a bracket, and resolves the champion', async () => {
-    const admin = await seedUser('ADMIN', 'pipeline-admin@example.test');
+    const admin = await seedMember('ADMIN', 'pipeline-admin@example.test');
     const { token } = await login(admin.email, admin.password);
     const headers = bearer(token);
-    const tournamentResponse = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Pipeline Open', slug: 'pipeline-open', drawSeed: 77 });
+    const tournamentResponse = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Pipeline Open', slug: 'pipeline-open', drawSeed: 77, communityId: admin.communityId });
     const tournamentId = tournamentResponse.body.data.id as string;
     const configuration = {
       ...twoTeamConfiguration(),
@@ -373,7 +403,7 @@ describe('end-to-end competition flow', () => {
   });
 
   it('maps invalid completed-score corrections without partially writing the match', async () => {
-    const admin = await seedUser('ADMIN', 'correction-admin@example.test');
+    const admin = await seedMember('ADMIN', 'correction-admin@example.test');
     const { token } = await login(admin.email, admin.password);
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
@@ -382,7 +412,7 @@ describe('end-to-end competition flow', () => {
     const homeTeamId = randomUUID();
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'correction-test', name: 'Correction Test', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: admin.communityId, slug: 'correction-test', name: 'Correction Test', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -414,8 +444,9 @@ describe('end-to-end competition flow', () => {
 
 describe('concurrency and failure handling', () => {
   it('serializes simultaneous point submissions on the same match and only one wins', async () => {
-    const scorer = await seedUser('SCORER', 'race-scorer@example.test');
+    const scorer = await seedUser('race-scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -423,7 +454,7 @@ describe('concurrency and failure handling', () => {
     const homeTeamId = randomUUID();
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'race-point', name: 'Race Point', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'race-point', name: 'Race Point', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -446,14 +477,15 @@ describe('concurrency and failure handling', () => {
   });
 
   it('rejects starting two matches on the same court at the same time', async () => {
-    const scorer = await seedUser('SCORER', 'race-court@example.test');
+    const scorer = await seedUser('race-court@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
     const groupId = randomUUID();
     const courtId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'race-court', name: 'Race Court', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'race-court', name: 'Race Court', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(courts).values({ id: courtId, tournamentId, name: 'Court 1' });
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -477,8 +509,9 @@ describe('concurrency and failure handling', () => {
   });
 
   it('rejects a team from starting two live matches requested at the same time', async () => {
-    const scorer = await seedUser('SCORER', 'race-team@example.test');
+    const scorer = await seedUser('race-team@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -486,7 +519,7 @@ describe('concurrency and failure handling', () => {
     const sharedTeamId = randomUUID();
     const opponentOneId = randomUUID();
     const opponentTwoId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'race-team', name: 'Race Team', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'race-team', name: 'Race Team', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([
       { id: sharedTeamId, categoryId, displayName: 'Shared' },
@@ -512,17 +545,17 @@ describe('concurrency and failure handling', () => {
   });
 
   it('deduplicates concurrent identical idempotent requests without creating duplicate teams', async () => {
-    const admin = await seedUser('ADMIN', 'race-idempotent@example.test');
+    const admin = await seedMember('ADMIN', 'race-idempotent@example.test');
     const { token } = await login(admin.email, admin.password);
     const headers = bearer(token);
-    const tournamentResponse = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Idempotent Race', slug: 'idempotent-race', drawSeed: 5 });
+    const tournamentResponse = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Idempotent Race', slug: 'idempotent-race', drawSeed: 5, communityId: admin.communityId });
     const tournamentId = tournamentResponse.body.data.id as string;
     const categoryResponse = await request(app)
       .post(`/api/v1/admin/tournaments/${tournamentId}/categories`)
       .set(headers)
       .send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
     const categoryId = categoryResponse.body.data.id as string;
-    const player = await request(app).post('/api/v1/admin/players').set(headers).send({ fullName: 'Race Player' });
+    const player = await request(app).post('/api/v1/admin/players').set(headers).send({ fullName: 'Race Player', communityId: admin.communityId });
     const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(headers).send({ playerOneId: player.body.data.id });
     const registrationId = registration.body.data.id as string;
 
@@ -550,9 +583,10 @@ describe('concurrency and failure handling', () => {
   });
 
   it('forbids a scorer from acting on a match outside their assignment and leaves it unchanged', async () => {
-    const assigned = await seedUser('SCORER', 'assigned-scorer@example.test');
-    const outsider = await seedUser('SCORER', 'outsider-scorer@example.test');
+    const assigned = await seedUser('assigned-scorer@example.test');
+    const outsider = await seedUser('outsider-scorer@example.test');
     const { token } = await login(outsider.email, outsider.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -560,7 +594,7 @@ describe('concurrency and failure handling', () => {
     const homeTeamId = randomUUID();
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'unauthorized-scorer', name: 'Unauthorized Scorer', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'unauthorized-scorer', name: 'Unauthorized Scorer', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -576,8 +610,9 @@ describe('concurrency and failure handling', () => {
   });
 
   it('rejects an invalid match lifecycle transition and leaves the match unchanged', async () => {
-    const scorer = await seedUser('SCORER', 'invalid-transition@example.test');
+    const scorer = await seedUser('invalid-transition@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -585,7 +620,7 @@ describe('concurrency and failure handling', () => {
     const homeTeamId = randomUUID();
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'invalid-transition', name: 'Invalid Transition', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'invalid-transition', name: 'Invalid Transition', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -601,8 +636,9 @@ describe('concurrency and failure handling', () => {
   });
 
   it('commits match state as authoritative even when realtime publication fails', async () => {
-    const scorer = await seedUser('SCORER', 'broken-realtime@example.test');
+    const scorer = await seedUser('broken-realtime@example.test');
     const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -610,7 +646,7 @@ describe('concurrency and failure handling', () => {
     const homeTeamId = randomUUID();
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
-    await connection.db.insert(tournaments).values({ id: tournamentId, slug: 'broken-realtime', name: 'Broken Realtime', drawSeed: 1 });
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'broken-realtime', name: 'Broken Realtime', drawSeed: 1 });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -630,6 +666,218 @@ describe('concurrency and failure handling', () => {
     const persisted = (await connection.db.select().from(matches).where(eq(matches.id, matchId)))[0];
     expect(persisted?.status).toBe('IN_PROGRESS');
     expect(persisted?.revision).toBe(1);
+  });
+});
+
+describe('tenant isolation (MC-10)', () => {
+  it('creates a community and atomically grants the creator OWNER', async () => {
+    const founder = await seedUser('founder@example.test');
+    const { token } = await login(founder.email, founder.password);
+
+    const created = await request(app)
+      .post('/api/v1/communities')
+      .set(bearer(token))
+      .send({ name: 'Founders Club', slug: `founders-${randomUUID()}` });
+    expect(created.status).toBe(201);
+    const communityId = created.body.data.id as string;
+
+    const mine = await request(app).get('/api/v1/communities').set(bearer(token));
+    expect(mine.status).toBe(200);
+    expect(mine.body.data).toEqual(expect.arrayContaining([expect.objectContaining({ id: communityId, role: 'OWNER' })]));
+
+    const me = await request(app).get('/api/v1/auth/me').set(bearer(token));
+    expect(me.body.data.communities).toEqual(expect.arrayContaining([expect.objectContaining({ id: communityId, role: 'OWNER' })]));
+  });
+
+  it('forbids a community A admin from reading or writing community B tournament resources, distinguishing 403 from 404', async () => {
+    const adminA = await seedMember('ADMIN', 'admin-a@example.test');
+    const adminB = await seedMember('ADMIN', 'admin-b@example.test');
+    const { token: tokenA } = await login(adminA.email, adminA.password);
+    const { token: tokenB } = await login(adminB.email, adminB.password);
+
+    const tournamentBResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(tokenB))
+      .send({ name: 'Community B Open', slug: `community-b-${randomUUID()}`, communityId: adminB.communityId });
+    expect(tournamentBResponse.status).toBe(201);
+    const tournamentBId = tournamentBResponse.body.data.id as string;
+
+    const categoryBResponse = await request(app)
+      .post(`/api/v1/admin/tournaments/${tournamentBId}/categories`)
+      .set(bearer(tokenB))
+      .send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(categoryBResponse.status).toBe(201);
+
+    const readForeign = await request(app).get(`/api/v1/admin/tournaments/${tournamentBId}`).set(bearer(tokenA));
+    expect(readForeign.status).toBe(403);
+    expect(readForeign.body.error.code).toBe('FORBIDDEN');
+
+    const updateForeign = await request(app).patch(`/api/v1/admin/tournaments/${tournamentBId}`).set(bearer(tokenA)).send({ name: 'Hijacked' });
+    expect(updateForeign.status).toBe(403);
+    expect(updateForeign.body.error.code).toBe('FORBIDDEN');
+
+    const listCategoriesForeign = await request(app).get(`/api/v1/admin/tournaments/${tournamentBId}/categories`).set(bearer(tokenA));
+    expect(listCategoriesForeign.status).toBe(403);
+
+    const createCategoryForeign = await request(app)
+      .post(`/api/v1/admin/tournaments/${tournamentBId}/categories`)
+      .set(bearer(tokenA))
+      .send({ name: 'Doubles', code: 'D', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(createCategoryForeign.status).toBe(403);
+
+    const listPlayersForeign = await request(app).get('/api/v1/admin/players').query({ communityId: adminB.communityId }).set(bearer(tokenA));
+    expect(listPlayersForeign.status).toBe(403);
+
+    // Same shape of request, but the resource genuinely does not exist anywhere —
+    // must read as 404, never conflated with the 403s above.
+    const missing = await request(app).get(`/api/v1/admin/tournaments/${randomUUID()}`).set(bearer(tokenA));
+    expect(missing.status).toBe(404);
+    expect(missing.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('keeps community roles independent: ADMIN in one community and MEMBER in another cannot administer the second', async () => {
+    const adminA = await seedMember('ADMIN', 'dual-role@example.test');
+    const communityB = await seedCommunity();
+    await grantMembership(communityB.id, adminA.id, 'MEMBER');
+    const { token } = await login(adminA.email, adminA.password);
+
+    const tournamentAResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(token))
+      .send({ name: 'Community A Open', slug: `community-a-${randomUUID()}`, communityId: adminA.communityId });
+    expect(tournamentAResponse.status).toBe(201);
+
+    const tournamentBResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(token))
+      .send({ name: 'Community B Closed', slug: `community-b-closed-${randomUUID()}`, communityId: communityB.id });
+    expect(tournamentBResponse.status).toBe(403);
+    expect(tournamentBResponse.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('denies a plain MEMBER from performing admin actions on their own community tournament', async () => {
+    const owner = await seedMember('OWNER', 'owner-of-members@example.test');
+    const member = await seedUser('plain-member@example.test');
+    await grantMembership(owner.communityId, member.id, 'MEMBER');
+    const { token: ownerToken } = await login(owner.email, owner.password);
+    const { token: memberToken } = await login(member.email, member.password);
+
+    const tournamentResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(ownerToken))
+      .send({ name: 'Member Test Open', slug: `member-test-${randomUUID()}`, communityId: owner.communityId });
+    const tournamentId = tournamentResponse.body.data.id as string;
+
+    const asMember = await request(app).get(`/api/v1/admin/tournaments/${tournamentId}`).set(bearer(memberToken));
+    expect(asMember.status).toBe(403);
+    expect(asMember.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('rejects a scorer assignment when the target user is not a member of the assignment community', async () => {
+    const owner = await seedMember('OWNER', 'assign-owner@example.test');
+    const outsider = await seedUser('assign-outsider@example.test');
+    const { token } = await login(owner.email, owner.password);
+
+    const tournamentResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(token))
+      .send({ name: 'Assignment Guard Open', slug: `assignment-guard-${randomUUID()}`, communityId: owner.communityId });
+    const tournamentId = tournamentResponse.body.data.id as string;
+    const categoryResponse = await request(app)
+      .post(`/api/v1/admin/tournaments/${tournamentId}/categories`)
+      .set(bearer(token))
+      .send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
+    const categoryId = categoryResponse.body.data.id as string;
+
+    const assignment = await request(app)
+      .post(`/api/v1/admin/users/${outsider.id}/assignments`)
+      .set(bearer(token))
+      .send({ tournamentId, categoryId });
+    expect(assignment.status).toBe(400);
+    expect(assignment.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('does not let a scorer assignment scoped to one community be used to score a match in another', async () => {
+    const ownerA = await seedMember('OWNER', 'owner-a-scorer@example.test');
+    const communityB = await seedCommunity();
+    const scorer = await seedUser('cross-scorer@example.test');
+    await grantMembership(ownerA.communityId, scorer.id, 'MEMBER');
+    const { token: ownerAToken } = await login(ownerA.email, ownerA.password);
+    const { token: scorerToken } = await login(scorer.email, scorer.password);
+
+    const tournamentAResponse = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(ownerAToken))
+      .send({ name: 'Scorer A Open', slug: `scorer-a-${randomUUID()}`, communityId: ownerA.communityId });
+    const tournamentAId = tournamentAResponse.body.data.id as string;
+    const categoryAResponse = await request(app)
+      .post(`/api/v1/admin/tournaments/${tournamentAId}/categories`)
+      .set(bearer(ownerAToken))
+      .send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
+    const categoryAId = categoryAResponse.body.data.id as string;
+
+    const assignment = await request(app)
+      .post(`/api/v1/admin/users/${scorer.id}/assignments`)
+      .set(bearer(ownerAToken))
+      .send({ tournamentId: tournamentAId, categoryId: categoryAId });
+    expect(assignment.status).toBe(201);
+
+    const tournamentBId = randomUUID();
+    const categoryBId = randomUUID();
+    const stageBId = randomUUID();
+    const groupBId = randomUUID();
+    const homeTeamBId = randomUUID();
+    const awayTeamBId = randomUUID();
+    const matchBId = randomUUID();
+    await connection.db.insert(tournaments).values({ id: tournamentBId, communityId: communityB.id, slug: 'cross-tenant-b', name: 'Cross Tenant B', drawSeed: 1 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryBId, tournamentId: tournamentBId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
+    await connection.db.insert(teams).values([{ id: homeTeamBId, categoryId: categoryBId, displayName: 'Home' }, { id: awayTeamBId, categoryId: categoryBId, displayName: 'Away' }]);
+    await connection.db.insert(stages).values({ id: stageBId, categoryId: categoryBId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupBId, stageId: stageBId, categoryId: categoryBId, name: 'A', displayOrder: 0 });
+    await connection.db.insert(matches).values({ id: matchBId, tournamentId: tournamentBId, categoryId: categoryBId, stageId: stageBId, groupId: groupBId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId: homeTeamBId, awayTeamId: awayTeamBId, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+
+    const attempt = await request(app).post(`/api/v1/scorer/matches/${matchBId}/start`).set(bearer(scorerToken)).send({ expectedRevision: 0 });
+    expect(attempt.status).toBe(403);
+    expect(attempt.body.error.code).toBe('FORBIDDEN');
+  });
+
+  it('invites, registers, and accepts into the correct community role — guarding against replay and a mismatched email', async () => {
+    const owner = await seedMember('OWNER', 'invite-owner@example.test');
+    const { token: ownerToken } = await login(owner.email, owner.password);
+    const inviteeEmail = 'invitee@example.test';
+
+    const invitation = await request(app)
+      .post(`/api/v1/communities/${owner.communityId}/invitations`)
+      .set(bearer(ownerToken))
+      .send({ email: inviteeEmail, role: 'ADMIN' });
+    expect(invitation.status).toBe(201);
+    const inviteToken = invitation.body.data.token as string;
+    expect(inviteToken).toEqual(expect.any(String));
+
+    const preview = await request(app).get(`/api/v1/invitations/${inviteToken}/preview`);
+    expect(preview.status).toBe(200);
+    expect(preview.body.data).toMatchObject({ email: inviteeEmail, role: 'ADMIN', status: 'PENDING' });
+
+    const wrongPassword = 'correct horse battery staple';
+    await request(app).post('/api/v1/auth/register').send({ email: 'wrong-person@example.test', password: wrongPassword, fullName: 'Wrong Person' }).expect(201);
+    const wrongEmailLogin = await login('wrong-person@example.test', wrongPassword);
+    const wrongEmailAccept = await request(app).post(`/api/v1/invitations/${inviteToken}/accept`).set(bearer(wrongEmailLogin.token));
+    expect(wrongEmailAccept.status).toBe(403);
+    expect(wrongEmailAccept.body.error.code).toBe('FORBIDDEN');
+
+    await request(app).post('/api/v1/auth/register').send({ email: inviteeEmail, password: wrongPassword, fullName: 'Invitee Person' }).expect(201);
+    const inviteeLogin = await login(inviteeEmail, wrongPassword);
+
+    const accepted = await request(app).post(`/api/v1/invitations/${inviteToken}/accept`).set(bearer(inviteeLogin.token));
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.data.role).toBe('ADMIN');
+
+    const me = await request(app).get('/api/v1/auth/me').set(bearer(inviteeLogin.token));
+    expect(me.body.data.communities).toEqual(expect.arrayContaining([expect.objectContaining({ id: owner.communityId, role: 'ADMIN' })]));
+
+    const replay = await request(app).post(`/api/v1/invitations/${inviteToken}/accept`).set(bearer(inviteeLogin.token));
+    expect(replay.status).toBe(400);
+    expect(replay.body.error.code).toBe('VALIDATION_FAILED');
   });
 });
 

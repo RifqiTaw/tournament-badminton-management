@@ -1,4 +1,4 @@
-import type { User } from '@tournament/contracts';
+import type { MyCommunity, User } from '@tournament/contracts';
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
@@ -12,28 +12,35 @@ const baseUser: User = {
   id: 'user-1',
   email: 'official@example.com',
   fullName: 'Tournament Official',
-  role: 'ADMIN',
   isActive: true,
   lastLoginAt: null,
   createdAt: '2026-09-24T10:00:00.000Z',
   updatedAt: '2026-09-24T10:00:00.000Z',
 };
 
+const memberCommunity: MyCommunity = { id: 'community-1', name: 'City Club', slug: 'city-club', createdAt: '2026-09-24T10:00:00.000Z', role: 'MEMBER' };
+const ownerCommunity: MyCommunity = { ...memberCommunity, role: 'OWNER' };
+
 describe('route access and responsive shells', () => {
   it('keeps protected content hidden from anonymous visitors', () => {
-    render(<AuthProvider initialSession={null}><ProtectedRoute allowedRoles={['ADMIN']}><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
+    render(<AuthProvider initialSession={null}><ProtectedRoute requireCommunityAdmin><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
     expect(screen.getByText('Sign in required')).toBeInTheDocument();
     expect(screen.queryByText('Secret admin content')).not.toBeInTheDocument();
   });
 
-  it('rejects an authenticated role that is not allowed', () => {
-    render(<AuthProvider initialSession={{ accessToken: 'token', user: { ...baseUser, role: 'SCORER' } }}><ProtectedRoute allowedRoles={['ADMIN']}><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
-    expect(screen.getByText('Access denied')).toBeInTheDocument();
+  it('rejects an authenticated user with no owner/admin community', () => {
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [memberCommunity], assignments: [] }}><ProtectedRoute requireCommunityAdmin><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
+    expect(screen.getByText('No admin community yet')).toBeInTheDocument();
   });
 
-  it('renders protected admin content for an administrator', () => {
-    render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser }}><ProtectedRoute allowedRoles={['ADMIN']}><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
+  it('renders protected admin content for a community owner', () => {
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [ownerCommunity], assignments: [] }}><ProtectedRoute requireCommunityAdmin><p>Secret admin content</p></ProtectedRoute></AuthProvider>);
     expect(screen.getByText('Secret admin content')).toBeInTheDocument();
+  });
+
+  it('lets any authenticated user open a route with no community requirement', () => {
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [], assignments: [] }}><ProtectedRoute><p>Scorer content</p></ProtectedRoute></AuthProvider>);
+    expect(screen.getByText('Scorer content')).toBeInTheDocument();
   });
 
   it('keeps the public tournament shell accessible without a session', () => {
@@ -43,12 +50,12 @@ describe('route access and responsive shells', () => {
   });
 
   it('renders the responsive admin and scorer navigation foundations', () => {
-    const { unmount } = render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser }}><AdminShell><p>Admin body</p></AdminShell></AuthProvider>);
+    const { unmount } = render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [ownerCommunity], assignments: [] }}><AdminShell><p>Admin body</p></AdminShell></AuthProvider>);
     expect(screen.getByRole('navigation', { name: 'Admin navigation' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Admin mobile navigation' })).toBeInTheDocument();
     unmount();
 
-    render(<AuthProvider initialSession={{ accessToken: 'token', user: { ...baseUser, role: 'SCORER' } }}><ScorerShell><p>Scorer body</p></ScorerShell></AuthProvider>);
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [], assignments: [] }}><ScorerShell><p>Scorer body</p></ScorerShell></AuthProvider>);
     expect(screen.getByRole('navigation', { name: 'Scorer navigation' })).toBeInTheDocument();
     expect(screen.getByText('Scorer body')).toBeInTheDocument();
   });

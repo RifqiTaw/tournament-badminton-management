@@ -1,6 +1,7 @@
 import { createServer, type Server as HttpServer } from 'node:http';
 
 import type { RealtimeSubscription, RealtimeSubscriptionAck } from '@tournament/contracts';
+import { communityMemberships, tournaments as tournamentsTable } from '@tournament/database';
 import { io as createClient, type Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -13,12 +14,27 @@ import { createRealtimeServer, createSocketRealtimePublisher, type RealtimeServe
 const config: ApiConfig = {
   NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters', ACCESS_TOKEN_TTL_SECONDS: 900,
-  REFRESH_TOKEN_TTL_SECONDS: 3600, CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false,
+  REFRESH_TOKEN_TTL_SECONDS: 3600, COMMUNITY_INVITATION_TTL_SECONDS: 604_800,
+  CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false,
 };
+
+const COMMUNITY_ID = 'community-1';
+const OTHER_COMMUNITY_ID = 'community-2';
+const ADMIN_USER_ID = 'admin-1';
 
 const tournamentRows = new Map([
   ['published', { id: 'published', publishedAt: '2026-09-24T10:00:00.000Z' }],
   ['private', { id: 'private', publishedAt: null }],
+  ['private-other-community', { id: 'private-other-community', publishedAt: null }],
+]);
+// Maps a fixture tournament id to the community it belongs to, so the `select` mock below
+// can answer "does ADMIN_USER_ID's ADMIN membership in COMMUNITY_ID cover this tournament" —
+// `private-other-community` deliberately belongs to a community the fixture admin has no
+// membership in at all, to exercise cross-tenant realtime isolation (MC-8).
+const tournamentCommunity = new Map([
+  ['published', COMMUNITY_ID],
+  ['private', COMMUNITY_ID],
+  ['private-other-community', OTHER_COMMUNITY_ID],
 ]);
 const categoryRows = new Map([
   ['category-1', { id: 'category-1', tournamentId: 'published' }],
@@ -39,6 +55,23 @@ function context(): ApplicationContext {
       tournamentCategories: { findFirst: vi.fn(() => Promise.resolve(categoryRows.get(currentLookupId))) },
       matches: { findFirst: vi.fn(() => Promise.resolve(matchRows.get(currentLookupId))) },
     },
+    // Minimal stand-in for `tenant-access.ts`'s `resolveCommunityId`/`getMembershipRole`,
+    // which `canSubscribe`'s community-admin bypass calls via `db.select(...).from(...)`.
+    // Every tournament resolves to the one fixture community, and the only authenticated
+    // principal this test suite ever produces (`ADMIN_USER_ID`, via the `auth.authenticate`
+    // mock below) is that community's `ADMIN` — enough to exercise the admin-bypass path.
+    select: vi.fn(() => ({
+      from: (table: unknown) => ({
+        where: () => ({
+          limit: () => {
+            const communityId = tournamentCommunity.get(currentLookupId) ?? COMMUNITY_ID;
+            if (table === tournamentsTable) return Promise.resolve([{ communityId }]);
+            if (table === communityMemberships) return Promise.resolve(communityId === COMMUNITY_ID ? [{ role: 'ADMIN' }] : []);
+            return Promise.resolve([]);
+          },
+        }),
+      }),
+    })),
   };
   return {
     config,
@@ -59,7 +92,7 @@ async function runtime() {
   const auth = {
     authenticate: vi.fn(async (token: string) => {
       if (token !== 'admin-token') throw new Error('UNAUTHORIZED');
-      return { id: 'admin-1', email: 'admin@example.test', role: 'ADMIN' as const };
+      return { id: ADMIN_USER_ID, email: 'admin@example.test' };
     }),
   } as unknown as AuthService;
   httpServer = createServer();
@@ -111,6 +144,13 @@ describe('realtime server', () => {
     await expect(connect(url, 'bad-token')).rejects.toThrow('UNAUTHORIZED');
   });
 
+  it('does not let a community admin subscribe to a private tournament in a different community (MC-8)', async () => {
+    const { url } = await runtime();
+    const admin = await connect(url, 'admin-token');
+    currentLookupId = 'private-other-community';
+    await expect(subscribe(admin, { scope: 'TOURNAMENT', id: 'private-other-community' })).resolves.toMatchObject({ ok: false, error: { code: 'FORBIDDEN' } });
+  });
+
   it('isolates rooms and publishes committed match identity with revision', async () => {
     const { application, url } = await runtime();
     const first = await connect(url);
@@ -145,8 +185,8 @@ describe('post-commit publication', () => {
     };
     const service = createTournamentService(application);
     await expect(service.createTournament(
-      { name: 'Rollback Open', slug: 'rollback-open', timezone: 'Asia/Makassar' },
-      { id: 'admin-1', email: 'admin@example.test', role: 'ADMIN' },
+      { communityId: COMMUNITY_ID, name: 'Rollback Open', slug: 'rollback-open', timezone: 'Asia/Makassar' },
+      { id: ADMIN_USER_ID, email: 'admin@example.test' },
     )).rejects.toThrow('rolled back');
     expect(tournamentChanged).not.toHaveBeenCalled();
   });

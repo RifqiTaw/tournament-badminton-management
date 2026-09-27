@@ -6,6 +6,7 @@ import helmet from 'helmet';
 
 import type { ApplicationContext } from './application/context.js';
 import { createAuthService } from './application/auth-service.js';
+import { createCommunityService } from './application/community-service.js';
 import { createMatchService } from './application/match-service.js';
 import { createRegistrationService } from './application/registration-service.js';
 import { createStageService } from './application/stage-service.js';
@@ -13,12 +14,14 @@ import { createStandingsService } from './application/standings-service.js';
 import { createTournamentService } from './application/tournament-service.js';
 import { createUserService } from './application/user-service.js';
 import { success } from './http/responses.js';
-import { authenticate, authorize } from './middleware/auth.js';
+import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import { adminRoutes } from './routes/v1/admin.js';
 import { authRoutes } from './routes/v1/auth.js';
+import { communityRoutes } from './routes/v1/communities.js';
+import { invitationRoutes } from './routes/v1/invitations.js';
 import { publicRoutes } from './routes/v1/public.js';
 import { scorerRoutes } from './routes/v1/scorer.js';
 
@@ -32,6 +35,7 @@ export function createApp(context: ApplicationContext) {
   app.use(requestContext);
 
   const auth = createAuthService(context);
+  const communities = createCommunityService(context);
   const tournaments = createTournamentService(context);
   const registrations = createRegistrationService(context);
   const standings = createStandingsService(context);
@@ -45,8 +49,22 @@ export function createApp(context: ApplicationContext) {
   });
   app.use('/api/v1/auth', authRoutes(context, auth));
   app.use('/api/v1/public', rateLimit({ limit: 120 }), publicRoutes(tournaments, registrations, stages, standings, matches));
-  app.use('/api/v1/admin', authenticate(auth), authorize('ADMIN'), rateLimit({ limit: 120, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users));
-  app.use('/api/v1/scorer', authenticate(auth), authorize('ADMIN', 'SCORER'), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches));
+  // Every admin tab stays mounted (Radix Tabs hides inactive panels, it doesn't unmount
+  // them), and each one subscribes to realtime category/tournament invalidation
+  // independently (see the Stages/Standings/Bracket/Registrations admin components) so
+  // it reflects changes made from elsewhere without a manual reload. That correctness
+  // property means a single category-scoped mutation can legitimately trigger several
+  // simultaneous refetches from one open admin session — matching the scorer limit
+  // gives that real, correctly-reactive traffic the same room scorer already has.
+  //
+  // Authorization here is per-route, per-resource (see `tenant-access.ts`) rather than
+  // a blanket role gate: there is no global ADMIN or SCORER role any more (MC-6/MC-7),
+  // only a caller's membership role in the specific community that owns whatever
+  // resource the route names.
+  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users));
+  app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches));
+  app.use('/api/v1/communities', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), communityRoutes(context, communities));
+  app.use('/api/v1/invitations', rateLimit({ limit: 60 }), invitationRoutes(auth, communities));
 
   app.use(notFoundHandler);
   app.use(errorHandler);

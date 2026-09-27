@@ -25,10 +25,12 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:test": "tsx src/migrate-test.ts",
-    "db:seed": "tsx src/seed.ts"
+    "db:seed": "tsx src/seed.ts",
+    "db:seed:admin": "tsx src/seed-admin.ts"
   },
   "dependencies": {
     "@tournament/domain": "*",
+    "dotenv": "^17.2.2",
     "drizzle-orm": "^0.45.3",
     "postgres": "^3.4.7"
   },

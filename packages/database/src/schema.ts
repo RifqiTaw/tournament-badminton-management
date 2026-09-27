@@ -71,7 +71,15 @@ export const matchResultTypeEnum = pgEnum('match_result_type', [
 ]);
 export const setStatusEnum = pgEnum('set_status', ['IN_PROGRESS', 'COMPLETED']);
 export const courtStatusEnum = pgEnum('court_status', ['AVAILABLE', 'IN_USE', 'UNAVAILABLE']);
-export const userRoleEnum = pgEnum('user_role', ['ADMIN', 'SCORER']);
+/**
+ * Community roles (multi-community migration). Not the same set as the old, removed
+ * `user_role` — a `User` carries no role of its own; this is scoped per
+ * `community_memberships` row, so one user can hold different roles in different
+ * communities. `OWNER` is never grantable through an invitation (see
+ * `community_invitations` below) — only through community creation.
+ */
+export const communityRoleEnum = pgEnum('community_role', ['OWNER', 'ADMIN', 'MEMBER']);
+export const invitationStatusEnum = pgEnum('invitation_status', ['PENDING', 'ACCEPTED', 'REVOKED', 'EXPIRED']);
 export const slotSourceTypeEnum = pgEnum('slot_source_type', [
   'QUALIFIER',
   'BYE',
@@ -98,6 +106,10 @@ export const tieBreakMethodEnum = pgEnum('tie_break_method', [
   'PLAYOFF_RESULT',
 ]);
 
+/**
+ * `User` is identity only — no role, no privilege. Authority is granted per community
+ * via `community_memberships` and per tournament/match/court via `scorer_assignments`.
+ */
 export const users = pgTable(
   'users',
   {
@@ -105,7 +117,6 @@ export const users = pgTable(
     email: text('email').notNull(),
     passwordHash: text('password_hash').notNull(),
     fullName: text('full_name').notNull(),
-    role: userRoleEnum('role').notNull(),
     isActive: boolean('is_active').notNull().default(true),
     lastLoginAt: timestamp('last_login_at', { withTimezone: true, mode: 'string' }),
     createdAt: createdAt(),
@@ -114,10 +125,88 @@ export const users = pgTable(
   (table) => [uniqueIndex('uniq_users_email_ci').on(sql`lower(${table.email})`)],
 );
 
+/** The tenant boundary. Everything else in the ownership graph belongs to exactly one. */
+export const communities = pgTable(
+  'communities',
+  {
+    id: uuid('id').primaryKey(),
+    name: text('name').notNull(),
+    slug: text('slug').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [unique('uniq_communities_slug').on(table.slug)],
+);
+
+/**
+ * A user's role within one community. `UNIQUE(community_id, user_id)` is the whole
+ * authorization model's foundation: a user has at most one role per community, and
+ * every tenant-scoped permission check is a lookup against this row.
+ */
+export const communityMemberships = pgTable(
+  'community_memberships',
+  {
+    id: uuid('id').primaryKey(),
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    role: communityRoleEnum('role').notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    unique('uniq_community_memberships_scope').on(table.communityId, table.userId),
+    index('idx_community_memberships_user').on(table.userId),
+  ],
+);
+
+/**
+ * A pending offer of community membership by email. Accepting one is how a user who
+ * is not yet a member becomes one, at the invited role — never a role the acceptor
+ * chooses. Only `ADMIN`/`MEMBER` are invitable (see `invitableRoleSchema`); `OWNER` is
+ * granted only by community creation. The application enforces the invitable-role
+ * subset (Postgres compares enum values as text, so a `CHECK` works directly on the
+ * `community_role` column without a second enum type).
+ */
+export const communityInvitations = pgTable(
+  'community_invitations',
+  {
+    id: uuid('id').primaryKey(),
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
+    email: text('email').notNull(),
+    role: communityRoleEnum('role').notNull(),
+    status: invitationStatusEnum('status').notNull().default('PENDING'),
+    tokenHash: text('token_hash').notNull(),
+    invitedBy: uuid('invited_by').notNull().references(() => users.id, { onDelete: 'cascade' }),
+    acceptedBy: uuid('accepted_by').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: timestamp('expires_at', { withTimezone: true, mode: 'string' }).notNull(),
+    acceptedAt: timestamp('accepted_at', { withTimezone: true, mode: 'string' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    unique('uniq_community_invitations_token_hash').on(table.tokenHash),
+    check('chk_community_invitations_role', sql`${table.role} <> 'OWNER'`),
+    check('chk_community_invitations_accepted_state', sql`(${table.status} <> 'ACCEPTED') or (${table.acceptedAt} is not null and ${table.acceptedBy} is not null)`),
+    // Only one live (pending, unexpired) invitation per community/email at a time —
+    // re-inviting after expiry or revocation is allowed, silently double-inviting isn't.
+    uniqueIndex('uniq_community_invitations_pending').on(sql`${table.communityId}, lower(${table.email})`).where(sql`${table.status} = 'PENDING'`),
+    index('idx_community_invitations_community').on(table.communityId, table.status),
+  ],
+);
+
 export const tournaments = pgTable(
   'tournaments',
   {
     id: uuid('id').primaryKey(),
+    // The tenant root: every descendant (category, team, stage, match, court, ...)
+    // derives its community transitively through this column rather than carrying its
+    // own — see docs/database/database-design.md §"Multi-community" for why that is
+    // safe here (every child already composite-FK-chains up to a single tournament).
+    // The tenant root: every descendant (category, team, stage, match, court, ...)
+    // derives its community transitively through this column rather than carrying its
+    // own — see docs/database/database-design.md §"Multi-community" for why that is
+    // safe here (every child already composite-FK-chains up to a single tournament).
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
     slug: text('slug').notNull(),
     name: text('name').notNull(),
     description: text('description'),
@@ -135,10 +224,14 @@ export const tournaments = pgTable(
     updatedAt: updatedAt(),
   },
   (table) => [
+    // Slugs stay globally unique, not per-community: the public tournament URL
+    // (`/tournaments/:slug`) carries no community segment, so two communities cannot
+    // share one without breaking that route.
     unique('uniq_tournaments_slug').on(table.slug),
     check('chk_tournament_dates', sql`${table.endDate} is null or ${table.startDate} is null or ${table.endDate} >= ${table.startDate}`),
     index('idx_tournaments_status').on(table.status),
     index('idx_tournaments_start_date').on(table.startDate),
+    index('idx_tournaments_community').on(table.communityId),
   ],
 );
 
@@ -208,10 +301,19 @@ export const tournamentConfigurations = pgTable(
   ],
 );
 
+/**
+ * Unlike every other tournament-adjacent table, `players` has no tournament/category
+ * to derive a community from — a player is created directly under a community
+ * (`/admin/players`) before any registration references them. It carries PII
+ * (`contactEmail`/`contactPhone`) that must not leak across tenants, so `communityId`
+ * lives here directly rather than being derived: this is the "integrity cannot
+ * otherwise be enforced" case the migration plan reserves denormalization for.
+ */
 export const players = pgTable(
   'players',
   {
     id: uuid('id').primaryKey(),
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
     fullName: text('full_name').notNull(),
     displayName: text('display_name'),
     gender: text('gender'),
@@ -229,6 +331,7 @@ export const players = pgTable(
     check('chk_players_gender', sql`${table.gender} is null or ${table.gender} in ('MALE', 'FEMALE', 'OTHER')`),
     index('idx_players_name').on(sql`lower(${table.fullName})`),
     index('idx_players_club').on(table.club),
+    index('idx_players_community').on(table.communityId),
   ],
 );
 
@@ -671,7 +774,10 @@ export const auditLog = pgTable(
     id: uuid('id').primaryKey(),
     occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
     actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
-    actorRole: userRoleEnum('actor_role'),
+    // Free text, not an enum: a `User` no longer carries a role, so this records the
+    // caller's *community* role at the time of the action (e.g. "OWNER", "ADMIN"),
+    // resolved by the tenant-authorization check that already ran for the request.
+    actorRole: text('actor_role'),
     action: text('action').notNull(),
     entityType: text('entity_type').notNull(),
     entityId: uuid('entity_id').notNull(),

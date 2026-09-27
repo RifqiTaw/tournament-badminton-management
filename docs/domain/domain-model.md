@@ -668,7 +668,9 @@ snapshotted onto each `Match`.
 | `MatchEvent` | Append-only log of everything that happened in a match (set started, score corrected, retirement declared). Powers replay, audit, and realtime | Transactional |
 | `AuditLogEntry` | Append-only record of every administrative action: actor, action, entity, before/after, reason | Transactional |
 | `TieBreakDecision` | An admin's recorded manual resolution of an unresolvable tie. **Becomes an input to the engine**, preserving determinism | Transactional |
-| `User` | An account with a role (`ADMIN`, `SCORER`); scorers are assigned to matches/courts | Transactional |
+| `User` | An identity only — no role of its own. Authority is granted per community via `CommunityMembership` and per tournament/match/court via `ScorerAssignment` (multi-community migration; the engine still has no concept of either) | Transactional |
+| `Community` | The tenant boundary a `Tournament` belongs to. Purely an application/API-layer concept — the engine has no notion of it | Transactional |
+| `CommunityMembership` | A user's role (`OWNER`/`ADMIN`/`MEMBER`) within one community; the same user may hold different roles in different communities | Transactional |
 | `ScorerAssignment` | Which scorer may operate which match or court | Transactional |
 
 ---

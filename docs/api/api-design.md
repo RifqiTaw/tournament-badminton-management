@@ -25,7 +25,7 @@
 
 ```
 /api/v1
-├── /auth                      login, refresh, logout, me
+├── /auth                      login, register, refresh, logout, me
 │
 ├── /public                    UNAUTHENTICATED, read-only, cacheable
 │   └── /tournaments
@@ -40,7 +40,16 @@
 │             ├── /teams
 │             └── /champion
 │
-├── /admin                     ROLE: ADMIN
+├── /communities                AUTHENTICATED — tenant management (multi-community migration)
+│   ├── /                       create, list mine
+│   └── /:communityId
+│        ├── /members
+│        └── /invitations
+│
+├── /invitations                 /:token/preview is PUBLIC; /:token/accept requires auth
+│   └── /:token
+│
+├── /admin                      per-resource tenant authorisation, not a global role — see below
 │   ├── /tournaments
 │   ├── /categories
 │   ├── /configurations
@@ -52,10 +61,10 @@
 │   ├── /brackets
 │   ├── /matches
 │   ├── /courts
-│   ├── /users
+│   ├── /users/:id/assignments   (scorer assignments only — no user list/creation endpoint)
 │   └── /audit
 │
-└── /scorer                    ROLE: SCORER (or ADMIN)
+└── /scorer                     AUTHENTICATED — per-match authority, not a global role
     └── /matches
          ├── /assigned
          └── /:id/...
@@ -65,22 +74,40 @@
 
 ## 3. Authentication & Authorisation
 
+There is no global role. `Community` is the tenant boundary; authority is granted per community via
+`CommunityMembership` (`OWNER`/`ADMIN`/`MEMBER`), and the same user may hold different roles in
+different communities. Scoring authority is separate again and per tournament/match/court
+(`ScorerAssignment`), independent of community role. See
+[architecture.md §6 "Multi-Community Tenancy"](../architecture/architecture.md) and
+`apps/api/src/application/tenant-access.ts`.
+
 ### Endpoints
 
 | Method | Path | Purpose |
 |---|---|---|
+| `POST` | `/api/v1/auth/register` | email + password + full name → identity-only account (no role, no community; there is no "first admin" bootstrap) |
 | `POST` | `/api/v1/auth/login` | email + password → access token (short-lived) + refresh token (httpOnly cookie) |
 | `POST` | `/api/v1/auth/refresh` | rotate the access token |
 | `POST` | `/api/v1/auth/logout` | invalidate the refresh token |
-| `GET` | `/api/v1/auth/me` | current user, role, and scorer assignments |
+| `GET` | `/api/v1/auth/me` | current user, every community the user belongs to (with role), and scorer assignments |
 
 ### Rules
 
 - `/public/**` requires no authentication and must never return PII (contact details, payment
   status, audit data).
-- `/admin/**` requires `role = ADMIN`.
-- `/scorer/**` requires `role = SCORER` or `ADMIN`, **and** authority over the specific match —
-  either `assignedScorerId = user.id` or an active `ScorerAssignment` covering that match's court.
+- `/communities/**` requires authentication. Creating a community atomically grants the creator
+  `OWNER`. Member/invitation management under `/communities/:communityId/**` requires `OWNER` or
+  `ADMIN` in that specific community.
+- `GET /invitations/:token/preview` is public (the invitee may not have an account yet);
+  `POST /invitations/:token/accept` requires authentication, and the authenticated account's email
+  must match the invitation's.
+- `/admin/**` resolves the touched resource → its owning tournament → that tournament's community →
+  the caller's membership in it, and requires `OWNER` or `ADMIN` — per resource, per request, never
+  a role cached on the access token. A community id supplied by the client (e.g. creating a
+  tournament) is verified against the caller's own membership before being trusted.
+- `/scorer/**` requires authentication **and** authority over the specific match — either
+  `assignedScorerId = user.id`, an active `ScorerAssignment` covering that match's category/court, or
+  `OWNER`/`ADMIN` in the community that owns the match's tournament.
 - Authorisation failures return `403` with a stable code; they never leak whether an entity exists
   (a `404` is returned for entities outside the caller's scope).
 
@@ -130,8 +157,8 @@ identities, or raw configuration documents. A summarised, human-readable rule de
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/admin/tournaments` | all, including drafts |
-| `POST` | `/admin/tournaments` | create |
+| `GET` | `/admin/tournaments` | `?communityId=` (required) — all tournaments in that community, including drafts |
+| `POST` | `/admin/tournaments` | create; body includes `communityId`, verified against the caller's own membership before creation |
 | `GET` | `/admin/tournaments/:id` | detail |
 | `PATCH` | `/admin/tournaments/:id` | update mutable fields |
 | `DELETE` | `/admin/tournaments/:id` | only while `DRAFT` |
@@ -167,8 +194,8 @@ qualifiers, a bracket of 8, 0 byes" before anything is committed.
 
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/admin/players` | search: `?q=&club=` |
-| `POST` / `PATCH` | `/admin/players`, `/admin/players/:id` | create / update |
+| `GET` | `/admin/players` | `?communityId=` (required) `&q=&club=` |
+| `POST` / `PATCH` | `/admin/players`, `/admin/players/:id` | create (body includes `communityId`) / update (a player's community is fixed at creation) |
 | `GET` | `/admin/categories/:id/registrations` | filter `?status=` |
 | `POST` | `/admin/categories/:id/registrations` | create (admin enters on behalf of players) |
 | `POST` | `/admin/registrations/:id/confirm` | → `CONFIRMED`, materializes a `Team` |
@@ -224,15 +251,35 @@ qualifiers, a bracket of 8, 0 byes" before anything is committed.
 | `POST` | `/admin/matches/:id/reopen` | `{ reason }` — back to `IN_PROGRESS` |
 | `POST` | `/admin/categories/:id/schedule/auto` | bulk auto-assign courts and times |
 
-### 5.9 Courts, Users, Audit
+### 5.9 Courts, Scorer Assignments, Audit
+
+There is no `GET`/`POST /admin/users` — no global user list or admin-created account. A user becomes
+a scorer by being assigned; who may be assigned is anyone already a member of the assignment's
+community (verified server-side against `community_memberships`, not by any role on the account).
 
 | Method | Path | Notes |
 |---|---|---|
 | `GET` / `POST` | `/admin/tournaments/:id/courts` | |
 | `PATCH` / `DELETE` | `/admin/courts/:id` | delete refused while referenced by a non-terminal match |
-| `GET` / `POST` | `/admin/users` | scorer and admin accounts |
-| `POST` | `/admin/users/:id/assignments` | scorer assignment (court / category scoped) |
-| `GET` | `/admin/audit` | filters: `?tournamentId=&entityType=&entityId=&actorId=&from=&to=` |
+| `POST` | `/admin/users/:id/assignments` | scorer assignment (court / category scoped); target user must already belong to the assignment's community |
+| `GET` | `/admin/audit` | filters: `?tournamentId=` (required) `&entityType=&entityId=&actorId=&from=&to=` |
+
+### 5.10 Communities & Invitations
+
+Not under `/admin/**` — these routes manage the tenants themselves, not a tenant's tournament data
+— but documented here alongside the rest of the authenticated surface (multi-community migration).
+
+| Method | Path | Notes |
+|---|---|---|
+| `POST` | `/communities` | `{ name, slug }` — creates a community, atomically grants the creator `OWNER` |
+| `GET` | `/communities` | every community the caller belongs to, with their role in each |
+| `GET` | `/communities/:communityId/members` | any member (`OWNER`/`ADMIN`/`MEMBER`) may view |
+| `PATCH` | `/communities/:communityId/members/:membershipId` | `{ role }` — `OWNER`/`ADMIN` only; only an `OWNER` may grant or touch `OWNER`; a community always keeps at least one `OWNER` |
+| `DELETE` | `/communities/:communityId/members/:membershipId` | same rules as above |
+| `POST` | `/communities/:communityId/invitations` | `{ email, role: 'ADMIN' \| 'MEMBER' }` — `OWNER`/`ADMIN` only; response includes the raw token once, never again (there is no email delivery in V1 — the caller builds the acceptance link) |
+| `GET` / `DELETE` | `/communities/:communityId/invitations`, `/communities/:communityId/invitations/:invitationId` | list / revoke a pending invitation |
+| `GET` | `/invitations/:token/preview` | **public** — community name, invited role, email, status; lets an invitee without an account yet see what they're accepting before registering |
+| `POST` | `/invitations/:token/accept` | requires authentication; the account's email must match the invitation's; grants membership at the invited role |
 
 ---
 

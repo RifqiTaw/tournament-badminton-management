@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { ConfirmAction, ReasonAction } from '@/components/admin/confirm-action';
 import { Feedback, errorMessage } from '@/components/admin/feedback';
 import { Field, selectClassName } from '@/components/admin/form-field';
+import { useAuth } from '@/components/auth/auth-provider';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -21,10 +22,11 @@ import type { ApiClient } from '@/lib/api/client';
 interface RegistrationData { players: PlayerAdmin[]; registrations: Registration[]; teams: AdminTeam[] }
 
 export function RegistrationsTeams({ api, category }: { api: ApiClient; category: AdminCategoryDetail }) {
+  const { currentCommunityId } = useAuth();
   const resource = useAdminResource(async (): Promise<RegistrationData> => {
-    const [players, registrations, teams] = await Promise.all([adminApi.players.list(api), adminApi.registrations.list(api, category.id), adminApi.teams.list(api, category.id)]);
+    const [players, registrations, teams] = await Promise.all([currentCommunityId ? adminApi.players.list(api, { communityId: currentCommunityId }) : Promise.resolve({ data: [], meta: { requestId: 'local', pagination: { page: 1, pageSize: 1, total: 0, totalPages: 0 } } }), adminApi.registrations.list(api, category.id), adminApi.teams.list(api, category.id)]);
     return { players: players.data, registrations: registrations.data, teams: teams.data };
-  }, [api, category.id]);
+  }, [api, category.id, currentCommunityId]);
   useRealtimeInvalidation({ scope: 'CATEGORY', id: category.id }, () => { void resource.reload(); });
   const mutation = useAdminMutation();
   const [form, setForm] = useState({ playerOneId: '', playerTwoId: '', paymentStatus: 'UNPAID', notes: '' });

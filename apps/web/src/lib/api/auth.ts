@@ -2,9 +2,11 @@ import {
   authResultSchema,
   currentUserSchema,
   loginRequestSchema,
+  registerRequestSchema,
   type AuthResult,
   type CurrentUser,
   type LoginRequest,
+  type RegisterRequest,
 } from '@tournament/contracts';
 import { z } from 'zod';
 
@@ -12,6 +14,16 @@ import type { ApiClient } from './client';
 import { apiEndpoints } from './endpoints';
 
 const logoutResultSchema = z.object({ loggedOut: z.literal(true) });
+
+export async function register(client: ApiClient, input: RegisterRequest): Promise<AuthResult> {
+  const body = registerRequestSchema.parse(input);
+  return (
+    await client.request(apiEndpoints.auth.register, authResultSchema, {
+      method: 'POST',
+      body,
+    })
+  ).data;
+}
 
 export async function login(client: ApiClient, input: LoginRequest): Promise<AuthResult> {
   const body = loginRequestSchema.parse(input);

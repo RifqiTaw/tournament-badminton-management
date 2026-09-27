@@ -6,7 +6,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-tournament}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tournament}
     ports:
-      - "5434:5432"
+      - "${POSTGRES_PORT:-5436}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-tournament} -d ${POSTGRES_DB:-tournament}"]
       interval: 2s

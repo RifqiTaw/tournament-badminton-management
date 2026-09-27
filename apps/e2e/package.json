@@ -4,15 +4,18 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "pretest:e2e": "tsx prepare-database.ts",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint ."
+    "lint": "eslint fixtures.ts api-client.ts global-setup.ts helpers.ts playwright.config.ts prepare-database.ts tests"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.1",
     "@tournament/database": "*",
     "@types/node": "^22.18.6",
-    "argon2": "^0.44.0"
+    "argon2": "^0.44.0",
+    "dotenv": "^17.2.2",
+    "tsx": "^4.20.6"
   }
 }
