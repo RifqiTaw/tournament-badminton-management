@@ -1,3 +1,5 @@
-import { CategoryDirectory } from '@/components/admin/category-directory';
+import { CategoryDirectory } from "@/components/admin/category-directory";
 
-export default function AdminRegistrationsPage() { return <CategoryDirectory focus="registrations" />; }
+export default function AdminRegistrationsPage() {
+  return <CategoryDirectory focus="registrations" />;
+}

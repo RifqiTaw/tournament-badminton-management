@@ -4,7 +4,7 @@ import {
   createTournamentRequestSchema,
   type TournamentSummary,
 } from "@tournament/contracts";
-import { Plus, Search } from "lucide-react";
+import { ArrowRight, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -286,18 +286,14 @@ function TournamentTable({
               <TableHead>Status</TableHead>
               <TableHead>Dates</TableHead>
               <TableHead>Venue</TableHead>
+              <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
             {tournaments.map((tournament) => (
               <TableRow key={tournament.id}>
                 <TableCell>
-                  <Link
-                    href={`/admin/tournaments/${tournament.id}`}
-                    className="font-semibold text-emerald-800 hover:underline"
-                  >
-                    {tournament.name}
-                  </Link>
+                  <p className="font-semibold">{tournament.name}</p>
                   <p className="text-xs text-slate-500">{tournament.slug}</p>
                 </TableCell>
                 <TableCell>
@@ -310,6 +306,14 @@ function TournamentTable({
                   {tournament.endDate ? ` – ${tournament.endDate}` : ""}
                 </TableCell>
                 <TableCell>{tournament.venue ?? "Not set"}</TableCell>
+                <TableCell>
+                  <Button asChild size="sm" variant="outline">
+                    <Link href={`/admin/tournaments/${tournament.id}`}>
+                      Detail
+                      <ArrowRight className="size-4" />
+                    </Link>
+                  </Button>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
