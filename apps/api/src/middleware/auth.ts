@@ -18,17 +18,3 @@ export function authenticate(auth: AuthService): RequestHandler {
     }
   };
 }
-
-export function authorize(...roles: Array<'ADMIN' | 'SCORER'>): RequestHandler {
-  return (request, _response, next) => {
-    if (request.principal === undefined) {
-      next(new ApplicationError('UNAUTHORIZED', 'Authentication is required'));
-      return;
-    }
-    if (!roles.includes(request.principal.role)) {
-      next(new ApplicationError('FORBIDDEN', 'The current role cannot perform this action'));
-      return;
-    }
-    next();
-  };
-}

@@ -1,6 +1,7 @@
 import { auditLog, type Transaction } from '@tournament/database';
 
 import type { ApplicationContext, Principal } from './context.js';
+import { getMembershipRole, resolveCommunityId } from './tenant-access.js';
 
 export interface AuditInput {
   readonly action: string;
@@ -20,10 +21,16 @@ export async function writeAudit(
   actor: Principal,
   input: AuditInput,
 ): Promise<void> {
+  // Resolved fresh rather than threaded through every call site: a `Principal` no
+  // longer carries a role (multi-community migration), and the actor's community role
+  // at the time of the action is exactly "their membership role in the community that
+  // owns this tournament", which the tenant-authorization check already verified.
+  const communityId = await resolveCommunityId(transaction, 'tournament', input.tournamentId);
+  const actorRole = communityId === undefined ? null : (await getMembershipRole(transaction, actor.id, communityId)) ?? null;
   await transaction.insert(auditLog).values({
     id: context.id(),
     actorId: actor.id,
-    actorRole: actor.role,
+    actorRole,
     action: input.action,
     entityType: input.entityType,
     entityId: input.entityId,

@@ -34,6 +34,7 @@ import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
+import { hasCommunityAdminAccess, resolveCommunityId } from './tenant-access.js';
 
 function summary(row: typeof matches.$inferSelect) {
   return {
@@ -102,8 +103,18 @@ export function createMatchService(context: ApplicationContext) {
     return { ...await detail(row), context: await scorerContext(row) };
   }
 
-  async function assertScorerAccess(principal: Principal, row: typeof matches.$inferSelect) {
-    if (principal.role === 'ADMIN' || row.assignedScorerId === principal.id) return;
+  /**
+   * A scorer is an authenticated user with a `ScorerAssignment` for this match's
+   * tournament/category/court — never a global role (MC-7). A community ADMIN/OWNER
+   * for this match's tenant may also score it directly, matching the previous
+   * ADMIN-bypass behaviour, but that is now resolved fresh per match rather than
+   * cached on the token. Returns whether the bypass was via community admin access,
+   * so callers that also need to gate admin-only DTO fields don't re-resolve it.
+   */
+  async function assertScorerAccess(principal: Principal, row: typeof matches.$inferSelect): Promise<boolean> {
+    const communityId = await resolveCommunityId(context.db, 'tournament', row.tournamentId);
+    const isCommunityAdmin = communityId !== undefined && await hasCommunityAdminAccess(context.db, principal.id, communityId);
+    if (isCommunityAdmin || row.assignedScorerId === principal.id) return isCommunityAdmin;
     const scope = [
       ...(row.courtId === null ? [] : [eq(scorerAssignments.courtId, row.courtId)]),
       eq(scorerAssignments.categoryId, row.categoryId),
@@ -114,6 +125,7 @@ export function createMatchService(context: ApplicationContext) {
       or(...scope),
     )).limit(1);
     if (assignment.length === 0) fail('FORBIDDEN', 'This match is not assigned to the current scorer');
+    return false;
   }
 
   async function structuralKey(transaction: Transaction, slotId: string | null) {
@@ -211,7 +223,7 @@ export function createMatchService(context: ApplicationContext) {
     scorerView = false,
   ) {
     const current = await loadMatch(id);
-    await assertScorerAccess(principal, current);
+    const isCommunityAdmin = await assertScorerAccess(principal, current);
     const updated = await context.db.transaction(async (transaction) => {
       const row = await lockMatchById(transaction, id);
       if (row === undefined) fail('NOT_FOUND', 'Match was not found');
@@ -253,7 +265,7 @@ export function createMatchService(context: ApplicationContext) {
       return after;
     });
     await context.realtime.matchChanged(id);
-    return scorerView ? scorerDetail(updated) : detail(updated, principal.role === 'ADMIN');
+    return scorerView ? scorerDetail(updated) : detail(updated, isCommunityAdmin);
   }
 
   return {

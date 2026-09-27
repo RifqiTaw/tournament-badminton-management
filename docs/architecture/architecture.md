@@ -176,8 +176,9 @@ The reference path through every layer.
    { homeScore: 21, awayScore: 18, expectedRevision: 41 }
 
 2. API (Express)
-   - authenticate (JWT) -> user
-   - authorise: role SCORER and assignedScorerId === user.id
+   - authenticate (JWT) -> user (identity only, no role)
+   - authorise: user holds a `ScorerAssignment` for this match (or `OWNER`/`ADMIN` in the community
+     that owns its tournament) — resolved fresh, never from the token
    - validate body with contracts schema
    - map to command: UpdateSetScoreCommand
 
@@ -302,6 +303,30 @@ adapter — noted in [decisions.md](decisions.md) as a known future step, delibe
   [database-design.md](../database/database-design.md)) — application checks are the first line of
   defence, not the only one.
 
+### Multi-Community Tenancy
+
+- **`Community` is the tenant boundary. `Tournament` is a competition container that belongs to
+  exactly one community.** Everything below a tournament (category, stage, match, court, team,
+  registration, ...) belongs to that tournament's community transitively — it is not re-declared at
+  every level. `Player` is the one deliberate exception: it carries `communityId` directly because it
+  has no tournament to derive tenancy from and carries PII that must not leak across tenants.
+- Authority is never global. A `User` is identity only; a `CommunityMembership` grants a role
+  (`OWNER`/`ADMIN`/`MEMBER`) scoped to one community, and the same user can hold different roles in
+  different communities simultaneously. Scoring authority is separate again: a `ScorerAssignment`
+  grants access to a specific tournament/category/court, independent of community role.
+- Every protected admin operation resolves **resource → tournament → community → the caller's
+  membership in that community → required role**, fresh, on every request
+  (`apps/api/src/application/tenant-access.ts`). A community id supplied by the client (e.g. creating
+  a tournament) is verified against the caller's own membership before being trusted — never used
+  at face value.
+- The domain engine (`packages/domain`) has zero knowledge of any of this. It reasons about
+  tournaments, teams and matches by id; ownership, tenancy and authorization are entirely an
+  application/API-layer concern, resolved before the engine is ever called.
+- Realtime rooms (`tournament:{id}`, `category:{id}`, `match:{id}`) are unchanged in shape, but
+  subscribing to a protected one now requires the same tenant-authorization resolution as the
+  equivalent HTTP route — a member of community A can never join a room that only exposes
+  community B's non-public data.
+
 ---
 
 ## 7. Where Logic Is Allowed to Live
@@ -314,6 +339,7 @@ adapter — noted in [decisions.md](decisions.md) as a known future step, delibe
 | Who qualifies? | `domain/qualification` | the admin UI |
 | Where does the winner go? | `domain/knockout` | a database trigger |
 | May this user score? | API authorisation middleware | the engine |
+| Which community owns this resource? / may this user act on it? | `tenant-access.ts`, resolved per request | the frontend, a cached token claim |
 | Is the payload well-formed? | `contracts` Zod schema | ad-hoc checks in a handler |
 | Transaction scope | application use case | repository, route |
 | When to broadcast | application, after commit | engine, repository |
@@ -373,7 +399,7 @@ exercises every layer and catches boundary regressions that unit tests cannot.
 
 | Concern | Approach |
 |---|---|
-| **Auth** | JWT access tokens; roles `ADMIN`, `SCORER`; public endpoints unauthenticated. Scorer authority is scoped by `ScorerAssignment`. |
+| **Auth** | JWT access tokens carry identity only, never a role (multi-community migration). `Community` is the tenant boundary: authority is granted per community via `CommunityMembership` (`OWNER`/`ADMIN`/`MEMBER`), resolved fresh per request against the community that owns the specific resource — never cached on the token, never trusted from client-supplied input. There is no global admin or scorer role. Scorer authority is scoped by `ScorerAssignment` (per tournament/category/court) or by holding `OWNER`/`ADMIN` in the assignment's community. Public endpoints remain unauthenticated. See `apps/api/src/application/tenant-access.ts`. |
 | **Validation** | Zod at the edge, invariants in the engine, constraints in the database. Three layers, deliberately. |
 | **Idempotency** | Mutating scorer endpoints accept `expectedRevision`; correction endpoints accept an `Idempotency-Key`. |
 | **Logging** | Structured JSON with `requestId`, correlated with `AuditLogEntry.requestId`. |

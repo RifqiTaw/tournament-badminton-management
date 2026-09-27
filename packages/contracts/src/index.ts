@@ -16,6 +16,7 @@ export * from './enums.js';
 export * from './errors/codes.js';
 export * from './errors/catalogue.js';
 export * from './resources/configuration.js';
+export * from './resources/community.js';
 export * from './resources/auth.js';
 export * from './resources/tournament.js';
 export * from './resources/category.js';

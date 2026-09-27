@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
-import type { LoginRequest } from '@tournament/contracts';
-import { refreshSessions, scorerAssignments, users } from '@tournament/database';
+import type { LoginRequest, RegisterRequest } from '@tournament/contracts';
+import { communities, communityMemberships, refreshSessions, scorerAssignments, users } from '@tournament/database';
 import argon2 from 'argon2';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { SignJWT, jwtVerify } from 'jose';
@@ -19,7 +19,6 @@ function publicUser(user: typeof users.$inferSelect) {
     id: user.id,
     email: user.email,
     fullName: user.fullName,
-    role: user.role,
     isActive: user.isActive,
     lastLoginAt: user.lastLoginAt === null ? null : toIsoString(user.lastLoginAt),
     createdAt: toIsoString(user.createdAt),
@@ -29,7 +28,7 @@ function publicUser(user: typeof users.$inferSelect) {
 
 async function issueAccessToken(context: ApplicationContext, user: typeof users.$inferSelect) {
   const expiresIn = context.config.ACCESS_TOKEN_TTL_SECONDS;
-  const accessToken = await new SignJWT({ email: user.email, role: user.role })
+  const accessToken = await new SignJWT({ email: user.email })
     .setProtectedHeader({ alg: 'HS256', typ: 'JWT' })
     .setSubject(user.id)
     .setIssuedAt()
@@ -57,6 +56,31 @@ async function createRefreshSession(
 
 export function createAuthService(context: ApplicationContext) {
   return {
+    /**
+     * Public self-registration: identity only, never a role or a community (MC-4).
+     * There is no "first admin" bootstrap — a registered user gains authority only by
+     * creating or being invited into a community.
+     */
+    async register(input: RegisterRequest) {
+      const existing = await context.db.query.users.findFirst({
+        where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
+      });
+      if (existing !== undefined) fail('VALIDATION_FAILED', 'An account with this email already exists');
+
+      const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
+      const rows = await context.db.insert(users).values({
+        id: context.id(),
+        email: input.email.toLowerCase(),
+        passwordHash,
+        fullName: input.fullName,
+      }).returning();
+      const user = rows[0];
+      if (user === undefined) fail('INTERNAL_ERROR', 'User insert returned no row');
+
+      const refresh = await context.db.transaction((transaction) => createRefreshSession(context, user.id, transaction));
+      return { ...(await issueAccessToken(context, user)), user: publicUser(user), refreshToken: refresh.token };
+    },
+
     async login(input: LoginRequest) {
       const user = await context.db.query.users.findFirst({
         where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
@@ -122,11 +146,7 @@ export function createAuthService(context: ApplicationContext) {
     async authenticate(token: string): Promise<Principal> {
       try {
         const verified = await jwtVerify(token, jwtKey(context.config.JWT_SECRET), { algorithms: ['HS256'] });
-        if (
-          verified.payload.sub === undefined ||
-          typeof verified.payload.email !== 'string' ||
-          (verified.payload.role !== 'ADMIN' && verified.payload.role !== 'SCORER')
-        ) {
+        if (verified.payload.sub === undefined || typeof verified.payload.email !== 'string') {
           fail('UNAUTHORIZED', 'Access token payload is invalid');
         }
         const user = await context.db.query.users.findFirst({
@@ -136,7 +156,7 @@ export function createAuthService(context: ApplicationContext) {
           ),
         });
         if (user === undefined) fail('UNAUTHORIZED', 'User is inactive or no longer exists');
-        return { id: user.id, email: user.email, role: user.role };
+        return { id: user.id, email: user.email };
       } catch (error) {
         if (error instanceof Error && error.name === 'ApplicationError') throw error;
         fail('UNAUTHORIZED', 'Access token is invalid or expired');
@@ -148,12 +168,29 @@ export function createAuthService(context: ApplicationContext) {
         where: (table, operators) => operators.eq(table.id, userId),
       });
       if (user === undefined) fail('NOT_FOUND', 'User was not found');
-      const assignments = await context.db
-        .select()
-        .from(scorerAssignments)
-        .where(eq(scorerAssignments.userId, userId));
+      const [assignments, memberships] = await Promise.all([
+        context.db.select().from(scorerAssignments).where(eq(scorerAssignments.userId, userId)),
+        context.db
+          .select({
+            id: communities.id,
+            name: communities.name,
+            slug: communities.slug,
+            createdAt: communities.createdAt,
+            role: communityMemberships.role,
+          })
+          .from(communityMemberships)
+          .innerJoin(communities, eq(communityMemberships.communityId, communities.id))
+          .where(eq(communityMemberships.userId, userId)),
+      ]);
       return {
         user: publicUser(user),
+        communities: memberships.map((membership) => ({
+          id: membership.id,
+          name: membership.name,
+          slug: membership.slug,
+          role: membership.role,
+          createdAt: toIsoString(membership.createdAt),
+        })),
         assignments: assignments.map((assignment) => ({
           id: assignment.id,
           userId: assignment.userId,

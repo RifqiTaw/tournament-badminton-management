@@ -26,7 +26,10 @@ column or treated as globally unique.
 
 Selected child tables repeat an owning `category_id` (and, where needed, `tournament_id`) so that
 composite foreign keys can reject cross-category references. These columns are intentional integrity
-keys, not alternative ownership sources.
+keys, not alternative ownership sources. `tournaments.community_id` and `players.community_id`
+(§3.24–§3.26) are the same pattern one level up, applied narrowly rather than propagated to every
+table: everything below a tournament derives its community transitively by joining up through this
+one column, instead of every table repeating it.
 
 **Layering note.** The database is the *last* line of defence, not the first. Rules live in the
 engine; these constraints exist so that a bug cannot leave persistently corrupt data.
@@ -49,7 +52,8 @@ match_status        : SCHEDULED | READY | IN_PROGRESS | COMPLETED | CANCELLED
 match_result_type   : NORMAL | WALKOVER | RETIREMENT | DISQUALIFICATION | NO_RESULT
 set_status          : IN_PROGRESS | COMPLETED
 court_status        : AVAILABLE | IN_USE | UNAVAILABLE
-user_role           : ADMIN | SCORER
+community_role      : OWNER | ADMIN | MEMBER
+invitation_status   : PENDING | ACCEPTED | REVOKED | EXPIRED
 slot_source_type    : QUALIFIER | BYE | WINNER_OF | LOSER_OF
 assignment_method   : RANDOM | SEEDED | MANUAL | REPLACEMENT
 bracket_section     : MAIN | THIRD_PLACE
@@ -65,7 +69,8 @@ side                : HOME | AWAY
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK |
-| `slug` | text | **UNIQUE**, public URL key |
+| `community_id` | uuid | NOT NULL, FK → `communities.id` ON DELETE CASCADE — the tenant root; every descendant derives its community transitively through this column rather than carrying its own (multi-community migration, §3.24) |
+| `slug` | text | **UNIQUE globally, not per-community** — the public tournament URL (`/tournaments/:slug`) carries no community segment |
 | `name` | text | NOT NULL |
 | `description` | text | |
 | `status` | tournament_status | NOT NULL, default `DRAFT` |
@@ -84,7 +89,7 @@ side                : HOME | AWAY
 - `UNIQUE (slug)`
 - `CHECK (end_date IS NULL OR start_date IS NULL OR end_date >= start_date)`
 
-**Indexes** — `idx_tournaments_status`, `idx_tournaments_start_date`
+**Indexes** — `idx_tournaments_status`, `idx_tournaments_start_date`, `idx_tournaments_community`
 
 ---
 
@@ -168,6 +173,7 @@ they are read whole and handed to the engine.
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK |
+| `community_id` | uuid | NOT NULL, FK → `communities.id` ON DELETE CASCADE — the one deliberate exception to "derive tenancy transitively": a player has no tournament/category to derive a community from at creation time, and carries PII, so integrity can't otherwise be enforced (multi-community migration, §3.24) |
 | `full_name` | text | NOT NULL |
 | `display_name` | text | |
 | `gender` | text | `CHECK (gender IN ('MALE','FEMALE','OTHER'))` |
@@ -179,7 +185,7 @@ they are read whole and handed to the engine.
 | `contact_phone` | text | **never exposed publicly** |
 | `deleted_at` | timestamptz | soft delete |
 
-**Indexes** — `idx_players_name (lower(full_name))`, `idx_players_club (club)`
+**Indexes** — `idx_players_name (lower(full_name))`, `idx_players_club (club)`, `idx_players_community (community_id)`
 
 ---
 
@@ -615,7 +621,7 @@ Append-only, coarse-grained administrative history. A database trigger rejects `
 | `id` | uuid | PK |
 | `occurred_at` | timestamptz | NOT NULL default now() |
 | `actor_id` | uuid | FK → `users.id` |
-| `actor_role` | user_role | |
+| `actor_role` | text | free text, not an enum — a `User` no longer carries a role (multi-community migration); records the caller's *community* role at the time of the action (e.g. `"OWNER"`, `"ADMIN"`), resolved fresh from `community_memberships` at write time |
 | `action` | text | NOT NULL — `MATCH_CORRECTED`, `CONFIG_OVERRIDDEN`, … |
 | `entity_type` | text | NOT NULL |
 | `entity_id` | uuid | NOT NULL |
@@ -633,13 +639,18 @@ Append-only, coarse-grained administrative history. A database trigger rejects `
 
 ### 3.20 `users`
 
+Identity only (multi-community migration). A `User` carries no role and no privilege of its own —
+authority is granted per community via `community_memberships` (§3.24) and per tournament/match/court
+via `scorer_assignments` (§3.21). There is no "first admin" bootstrap: the first user to register
+creates their own community and becomes its `OWNER` through that action, not through account
+creation.
+
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK |
 | `email` | text | **UNIQUE**, NOT NULL |
 | `password_hash` | text | NOT NULL (argon2id) |
 | `full_name` | text | NOT NULL |
-| `role` | user_role | NOT NULL |
 | `is_active` | boolean | NOT NULL default true |
 | `last_login_at` | timestamptz | |
 
@@ -704,13 +715,88 @@ prevents concurrent duplicate requests from both applying side effects.
 
 ---
 
+### 3.24 `communities`
+
+Added by the multi-community migration. The tenant boundary — every tournament (and, directly,
+every player) belongs to exactly one.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `name` | text | NOT NULL |
+| `slug` | text | **UNIQUE**, NOT NULL |
+| `created_by` | uuid | FK → `users.id` ON DELETE SET NULL |
+| `created_at` | timestamptz | NOT NULL default now() |
+| `updated_at` | timestamptz | NOT NULL default now() |
+
+---
+
+### 3.25 `community_memberships`
+
+A user's role within one community. `UNIQUE (community_id, user_id)` is the whole authorization
+model's foundation: a user has at most one role per community, and every tenant-scoped permission
+check is a lookup against this row. The same user may hold different rows — and different roles —
+across different communities.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `community_id` | uuid | FK → `communities.id` ON DELETE CASCADE |
+| `user_id` | uuid | FK → `users.id` ON DELETE CASCADE |
+| `role` | community_role | NOT NULL — `OWNER` \| `ADMIN` \| `MEMBER` |
+| `created_at` | timestamptz | NOT NULL default now() |
+| `updated_at` | timestamptz | NOT NULL default now() |
+
+**Constraints** — `UNIQUE (community_id, user_id)`
+
+**Indexes** — `idx_community_memberships_user (user_id)`
+
+---
+
+### 3.26 `community_invitations`
+
+A pending offer of community membership by email. Accepting one is how a user who is not yet a
+member becomes one, at the invited role — never a role the acceptor chooses. Only `ADMIN`/`MEMBER`
+are invitable; `OWNER` is granted only by community creation, enforced by a `CHECK` (Postgres
+compares enum values as text, so this works directly on the `community_role` column without a
+second enum type).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `community_id` | uuid | FK → `communities.id` ON DELETE CASCADE |
+| `email` | text | NOT NULL |
+| `role` | community_role | NOT NULL — `ADMIN` \| `MEMBER` only (see the `CHECK` below) |
+| `status` | invitation_status | NOT NULL default `PENDING` |
+| `token_hash` | text | **UNIQUE**, NOT NULL — only the hash is stored, matching `refresh_sessions` |
+| `invited_by` | uuid | FK → `users.id` ON DELETE CASCADE |
+| `accepted_by` | uuid | FK → `users.id` ON DELETE SET NULL |
+| `expires_at` | timestamptz | NOT NULL |
+| `accepted_at` | timestamptz | |
+| `created_at` | timestamptz | NOT NULL default now() |
+
+**Constraints**
+
+- `CHECK (role <> 'OWNER')`
+- `CHECK ((status <> 'ACCEPTED') OR (accepted_at IS NOT NULL AND accepted_by IS NOT NULL))`
+- partial `UNIQUE (community_id, lower(email)) WHERE status = 'PENDING'` — re-inviting after expiry
+  or revocation is allowed, silently double-inviting isn't
+
+**Indexes** — `idx_community_invitations_community (community_id, status)`
+
+---
+
 ## 4. Entity Relationship Summary
 
 ```
 users ──< scorer_assignments >── courts
   ├──< audit_log
   ├──< refresh_sessions
-  └──< idempotency_records
+  ├──< idempotency_records
+  └──< community_memberships >── communities ──< community_invitations
+                                        │
+communities ──< tournaments ──< tournament_categories
+communities ──< players            (the one direct-tenancy exception — see §3.4)
 
 tournaments
   ├──< tournament_categories
@@ -752,6 +838,10 @@ matches ── stages, groups | bracket_slots, courts, teams ×2
 | 14 | Current configuration is unambiguous | Partial unique indexes for category/default current rows |
 | 15 | Nullable scorer scopes cannot duplicate | `UNIQUE NULLS NOT DISTINCT` |
 | 16 | Child references cannot cross categories | Composite ownership foreign keys |
+| 17 | A user has at most one role per community | `UNIQUE (community_id, user_id)` on `community_memberships` |
+| 18 | An invitation never grants `OWNER` | `CHECK (role <> 'OWNER')` on `community_invitations` |
+| 19 | At most one live (pending, unexpired) invitation per community/email | Partial unique index `uniq_community_invitations_pending` |
+| 20 | Cross-community references are impossible | Every FK chain terminates at a single `tournaments.community_id` (or `players.community_id`) — **application-level** join-based authorization is the enforcement mechanism, not a database constraint (see `apps/api/src/application/tenant-access.ts`); the database guarantees the *chain* is unambiguous, not that a given caller may traverse it |
 
 ---
 
@@ -827,10 +917,14 @@ the aggregate root. This is sufficient because every write path locks its aggreg
 
 ## 8. Seed Data (development only)
 
-The idempotent seed creates one generic development tournament, one Open Doubles category, a
-configuration version, two pending stages, and four teams. It is deliberately small and contains no
-event-specific rules. Richer users, courts, registrations, and full golden-path fixtures belong to
-the application/UI phases.
+The idempotent seed (`npm run db:seed`) creates one development community, one generic tournament
+attached to it, one Open Doubles category, a configuration version, two pending stages, and four
+teams. It is deliberately small and contains no event-specific rules. A separate dev convenience
+script (`npm run db:seed:admin`) creates one identity-only user and a community that user owns —
+there is no "first admin" bootstrap in production (§3.20): a normal user registers, then creates a
+community and is granted `OWNER` on it atomically, and this script exists only to save that one
+manual round trip locally. Richer users, courts, registrations, and full golden-path fixtures belong
+to the application/UI phases.
 
 ---
 
@@ -842,3 +936,25 @@ the application/UI phases.
 - Enum values are added with `ALTER TYPE ... ADD VALUE` (never removed).
 - Every migration that touches derived tables ships with a recompute step, since those tables are
   caches and can always be rebuilt.
+
+**Worked example — the multi-community migration** (`packages/database/migrations/0004`–`0006`):
+adding a mandatory `communities` relationship to a database that might already hold single-tenant
+data is exactly the expand/backfill/contract pattern above, done as three migrations:
+
+1. **Expand** (`0004_multi_community_expand`): pure additions only — the `communities`,
+   `community_memberships`, `community_invitations` tables, and `tournaments.community_id` /
+   `players.community_id` added as **nullable**. Runs cleanly whether or not the database already
+   has data.
+2. **Backfill** (`0005_multi_community_backfill`): a hand-written, idempotent data migration (no
+   schema change). A no-op on a fresh, empty database. On an existing single-tenant database, it
+   deterministically creates one `"Migrated Community"`, attaches every existing user to it as a
+   member (prior `ADMIN` → `OWNER`, prior `SCORER` → `MEMBER`), and attaches every existing
+   tournament and player to it — nothing is silently orphaned or destroyed.
+3. **Contract** (`0006_multi_community_contract`): now that every row has a `community_id`, enforce
+   `NOT NULL` on both columns, drop the old `users.role` column and `user_role` enum entirely, and
+   retype `audit_log.actor_role` from that enum to free text.
+
+Both scenarios — a fresh empty database running all migrations, and an existing pre-migration
+database running only the new ones — were exercised directly against Postgres before this was
+considered done; a expand-only migration that skips straight to `NOT NULL` would fail the moment it
+hit a database with existing rows.

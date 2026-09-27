@@ -6,10 +6,14 @@ import { v7 as uuidv7 } from 'uuid';
 import type { ApiConfig } from '../config.js';
 import { noOpRealtimePublisher, withSafeRealtimePublisher, type RealtimePublisher } from './realtime-publisher.js';
 
+/**
+ * Identity only (multi-community migration, MC-6): no role travels with the
+ * principal. Authority is always resolved fresh, per request, against the community
+ * that owns the specific resource being acted on — see `tenant-access.ts`.
+ */
 export interface Principal {
   readonly id: string;
   readonly email: string;
-  readonly role: 'ADMIN' | 'SCORER';
 }
 
 export interface ApplicationContext {

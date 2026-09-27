@@ -7,6 +7,8 @@ import {
   bracketSlotSchema,
   correctMatchRequestSchema,
   createCategoryRequestSchema,
+  createCommunityRequestSchema,
+  createInvitationRequestSchema,
   createPlayerRequestSchema,
   createRegistrationRequestSchema,
   createTournamentRequestSchema,
@@ -29,6 +31,7 @@ import {
   tournamentConfigurationSchema,
   updateGroupMembershipsRequestSchema,
   updateSetScoreRequestSchema,
+  updateMemberRoleRequestSchema,
   updateTeamRequestSchema,
   updateTournamentRequestSchema,
 } from '../src/index.js';
@@ -205,7 +208,7 @@ describe('configuration contract', () => {
 });
 
 describe('tournament contract', () => {
-  const valid = { name: 'WBH Smash Battle', slug: 'wbh-smash-battle' };
+  const valid = { communityId: 'community-1', name: 'WBH Smash Battle', slug: 'wbh-smash-battle' };
 
   it('accepts a minimal create request and defaults the timezone', () => {
     const result = createTournamentRequestSchema.safeParse(valid);
@@ -252,6 +255,32 @@ describe('tournament contract', () => {
     expect(updateTournamentRequestSchema.safeParse({ venue: 'GOR Cendrawasih' }).success).toBe(
       true,
     );
+  });
+});
+
+describe('community contract', () => {
+  it('accepts a valid create request', () => {
+    expect(createCommunityRequestSchema.safeParse({ name: 'WBH', slug: 'wbh' }).success).toBe(true);
+  });
+
+  it('rejects an invalid slug', () => {
+    expect(createCommunityRequestSchema.safeParse({ name: 'WBH', slug: 'Not A Slug' }).success).toBe(false);
+  });
+
+  it('requires a name', () => {
+    expect(createCommunityRequestSchema.safeParse({ slug: 'wbh' }).success).toBe(false);
+  });
+
+  it('only invites ADMIN or MEMBER, never OWNER', () => {
+    expect(createInvitationRequestSchema.safeParse({ email: 'a@b.com', role: 'ADMIN' }).success).toBe(true);
+    expect(createInvitationRequestSchema.safeParse({ email: 'a@b.com', role: 'MEMBER' }).success).toBe(true);
+    expect(createInvitationRequestSchema.safeParse({ email: 'a@b.com', role: 'OWNER' }).success).toBe(false);
+  });
+
+  it('member role updates accept the full community role set, including OWNER', () => {
+    expect(updateMemberRoleRequestSchema.safeParse({ role: 'OWNER' }).success).toBe(true);
+    expect(updateMemberRoleRequestSchema.safeParse({ role: 'ADMIN' }).success).toBe(true);
+    expect(updateMemberRoleRequestSchema.safeParse({ role: 'SUPER_ADMIN' }).success).toBe(false);
   });
 });
 
@@ -307,21 +336,25 @@ describe('category contract', () => {
 
 describe('player contract', () => {
   it('accepts a name-only player', () => {
-    expect(createPlayerRequestSchema.safeParse({ fullName: 'Budi Santoso' }).success).toBe(true);
+    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'Budi Santoso' }).success).toBe(true);
   });
 
   it('requires a full name', () => {
-    expect(createPlayerRequestSchema.safeParse({}).success).toBe(false);
-    expect(createPlayerRequestSchema.safeParse({ fullName: '   ' }).success).toBe(false);
+    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1' }).success).toBe(false);
+    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: '   ' }).success).toBe(false);
+  });
+
+  it('requires a communityId', () => {
+    expect(createPlayerRequestSchema.safeParse({ fullName: 'Budi Santoso' }).success).toBe(false);
   });
 
   it('validates the email format when supplied', () => {
     expect(
-      createPlayerRequestSchema.safeParse({ fullName: 'A', contactEmail: 'not-an-email' })
+      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', contactEmail: 'not-an-email' })
         .success,
     ).toBe(false);
     expect(
-      createPlayerRequestSchema.safeParse({ fullName: 'A', contactEmail: 'a@b.com' }).success,
+      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', contactEmail: 'a@b.com' }).success,
     ).toBe(true);
   });
 

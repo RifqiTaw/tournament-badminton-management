@@ -169,7 +169,7 @@ export function createTournamentService(context: ApplicationContext) {
       courts: courtRows.map((court) => ({ id: court.id, name: court.name, displayOrder: court.displayOrder, status: court.status })),
       categoryCount: categoryCounts[0]?.value ?? 0,
     };
-    return admin ? { ...value, drawSeed: row.drawSeed, hasBeenReopened: row.hasBeenReopened, createdBy: row.createdBy } : value;
+    return admin ? { ...value, drawSeed: row.drawSeed, hasBeenReopened: row.hasBeenReopened, createdBy: row.createdBy, communityId: row.communityId } : value;
   }
 
   async function categoryDetail(row: typeof tournamentCategories.$inferSelect, admin: boolean) {
@@ -226,6 +226,7 @@ export function createTournamentService(context: ApplicationContext) {
         ...(query.status === undefined ? [] : [eq(tournaments.status, query.status)]),
         ...(query.q === undefined ? [] : [ilike(tournaments.name, `%${query.q}%`)]),
         ...(publicOnly ? [isNotNull(tournaments.publishedAt)] : []),
+        ...(query.communityId === undefined ? [] : [eq(tournaments.communityId, query.communityId)]),
       ];
       const rows = await context.db.select().from(tournaments).where(filters.length === 0 ? undefined : and(...filters)).orderBy(desc(tournaments.startDate), asc(tournaments.name));
       return rows.map(tournamentSummary);
@@ -248,6 +249,7 @@ export function createTournamentService(context: ApplicationContext) {
       const created = await context.db.transaction(async (transaction) => {
         const rows = await transaction.insert(tournaments).values({
           id,
+          communityId: input.communityId,
           slug: input.slug,
           name: input.name,
           description: input.description,

@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { createDatabase } from '../../src/connection.js';
 import { testDatabaseUrl } from '../../src/config.js';
 import {
+  communities,
   courts,
   groups,
   stages,
@@ -39,12 +40,16 @@ export async function resetDatabase(): Promise<void> {
       tournament_categories,
       courts,
       tournaments,
+      community_invitations,
+      community_memberships,
+      communities,
       users
     restart identity cascade
   `);
 }
 
 export interface BaseRecords {
+  readonly communityId: string;
   readonly adminId: string;
   readonly scorerId: string;
   readonly tournamentId: string;
@@ -62,6 +67,7 @@ export interface BaseRecords {
 
 export async function insertBaseRecords(): Promise<BaseRecords> {
   const records: BaseRecords = {
+    communityId: randomUUID(),
     adminId: randomUUID(),
     scorerId: randomUUID(),
     tournamentId: randomUUID(),
@@ -83,19 +89,24 @@ export async function insertBaseRecords(): Promise<BaseRecords> {
       email: `${records.adminId}@example.test`,
       passwordHash: 'test-only',
       fullName: 'Test Admin',
-      role: 'ADMIN',
     },
     {
       id: records.scorerId,
       email: `${records.scorerId}@example.test`,
       passwordHash: 'test-only',
       fullName: 'Test Scorer',
-      role: 'SCORER',
     },
   ]);
+  await connection.db.insert(communities).values({
+    id: records.communityId,
+    name: 'Integration Community',
+    slug: `c-${records.communityId}`,
+    createdBy: records.adminId,
+  });
   await connection.db.insert(tournaments).values([
     {
       id: records.tournamentId,
+      communityId: records.communityId,
       slug: `t-${records.tournamentId}`,
       name: 'Integration Tournament',
       drawSeed: 42,
@@ -103,6 +114,7 @@ export async function insertBaseRecords(): Promise<BaseRecords> {
     },
     {
       id: records.otherTournamentId,
+      communityId: records.communityId,
       slug: `t-${records.otherTournamentId}`,
       name: 'Other Tournament',
       drawSeed: 84,

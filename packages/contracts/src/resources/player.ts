@@ -32,6 +32,8 @@ export const playerAdminSchema = playerPublicSchema.extend({
 export type PlayerAdmin = z.infer<typeof playerAdminSchema>;
 
 export const createPlayerRequestSchema = z.object({
+  /** Verified against the caller's own membership before creation (MC-6). */
+  communityId: entityIdSchema,
   fullName: nonEmptyTextSchema.max(200),
   displayName: z.string().max(200).optional(),
   gender: genderSchema.optional(),
@@ -44,15 +46,22 @@ export const createPlayerRequestSchema = z.object({
 });
 export type CreatePlayerRequest = z.infer<typeof createPlayerRequestSchema>;
 
+/** A player's community is fixed at creation — never reassignable through an update. */
 export const updatePlayerRequestSchema = createPlayerRequestSchema
+  .omit({ communityId: true })
   .partial()
   .refine((body) => Object.keys(body).length > 0, {
     message: 'At least one field must be supplied',
   });
 export type UpdatePlayerRequest = z.infer<typeof updatePlayerRequestSchema>;
 
-/** `GET /admin/players?q=&club=` */
+/**
+ * `GET /admin/players?communityId=&q=&club=`. `communityId` is required in practice —
+ * enforced by tenant-authorization middleware, not by this schema — since players
+ * carry PII directly and have no other resource to derive tenancy from (MC-6).
+ */
 export const searchPlayersQuerySchema = z.object({
+  communityId: entityIdSchema.optional(),
   q: z.string().max(200).optional(),
   club: z.string().max(200).optional(),
 });

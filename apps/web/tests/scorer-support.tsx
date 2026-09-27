@@ -6,7 +6,7 @@ import { AuthProvider } from '@/components/auth/auth-provider';
 import { RealtimeProvider } from '@/components/realtime/realtime-provider';
 
 export const scorerUser: User = {
-  id: 'scorer-1', email: 'scorer@example.com', fullName: 'Court Scorer', role: 'SCORER', isActive: true,
+  id: 'scorer-1', email: 'scorer@example.com', fullName: 'Court Scorer', isActive: true,
   lastLoginAt: null, createdAt: '2026-09-24T10:00:00.000Z', updatedAt: '2026-09-24T10:00:00.000Z',
 };
 

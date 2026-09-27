@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MatchDetailView } from '@/components/admin/match-detail-view';
 import { adminApi } from '@/lib/api/admin';
 import { ApiClientError } from '@/lib/api/client';
+import { communitiesApi } from '@/lib/api/communities';
 
 import { collection, renderAsAdmin } from './admin-support';
 
@@ -22,7 +23,7 @@ describe('admin match operations', () => {
 
   it('surfaces scheduling conflict codes returned by the API', async () => {
     vi.spyOn(adminApi.matches, 'get').mockResolvedValue(match);
-    vi.spyOn(adminApi.users, 'list').mockResolvedValue(collection([]));
+    vi.spyOn(communitiesApi.members, 'list').mockResolvedValue(collection([]));
     vi.spyOn(adminApi.matches, 'schedule').mockRejectedValue(new ApiClientError(409, { code: 'COURT_OCCUPIED', message: 'Court is already in use' }, 'request-1'));
     renderAsAdmin(<MatchDetailView matchId={match.id} />);
 

@@ -1,9 +1,22 @@
 export const apiEndpoints = {
   auth: {
+    register: '/auth/register',
     login: '/auth/login',
     refresh: '/auth/refresh',
     logout: '/auth/logout',
     me: '/auth/me',
+  },
+  communities: {
+    list: '/communities',
+    create: '/communities',
+    members: (communityId: string) => `/communities/${encodeURIComponent(communityId)}/members`,
+    member: (communityId: string, membershipId: string) => `/communities/${encodeURIComponent(communityId)}/members/${encodeURIComponent(membershipId)}`,
+    invitations: (communityId: string) => `/communities/${encodeURIComponent(communityId)}/invitations`,
+    invitation: (communityId: string, invitationId: string) => `/communities/${encodeURIComponent(communityId)}/invitations/${encodeURIComponent(invitationId)}`,
+  },
+  invitations: {
+    preview: (token: string) => `/invitations/${encodeURIComponent(token)}/preview`,
+    accept: (token: string) => `/invitations/${encodeURIComponent(token)}/accept`,
   },
   public: {
     tournaments: '/public/tournaments',

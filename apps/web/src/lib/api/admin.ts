@@ -19,7 +19,6 @@ import {
   teamSchema,
   tournamentConfigurationSchema,
   tournamentSummarySchema,
-  userSchema,
   withdrawalPlanSchema,
   type AssignScorerRequest,
   type AutoScheduleRequest,
@@ -64,7 +63,7 @@ function idempotentHeaders(): HeadersInit {
 
 export const adminApi = {
   tournaments: {
-    list: (api: ApiClient, query: { status?: string; q?: string } = {}) => api.collection(`/admin/tournaments${queryString(query)}`, tournamentSummarySchema, { auth: true }),
+    list: (api: ApiClient, query: { communityId: string; status?: string; q?: string }) => api.collection(`/admin/tournaments${queryString(query)}`, tournamentSummarySchema, { auth: true }),
     get: async (api: ApiClient, id: string) => (await api.request(`/admin/tournaments/${id}`, adminTournamentDetailSchema, { auth: true })).data,
     create: async (api: ApiClient, body: CreateTournamentRequest) => (await api.request('/admin/tournaments', adminTournamentDetailSchema, { method: 'POST', body, auth: true })).data,
     update: async (api: ApiClient, id: string, body: UpdateTournamentRequest) => (await api.request(`/admin/tournaments/${id}`, adminTournamentDetailSchema, { method: 'PATCH', body, auth: true })).data,
@@ -84,7 +83,7 @@ export const adminApi = {
     overrideConfiguration: async (api: ApiClient, id: string, configuration: TournamentConfiguration, reason: string) => (await api.request(`/admin/categories/${id}/configuration/override`, tournamentConfigurationSchema, { method: 'POST', body: { configuration, reason }, headers: idempotentHeaders(), auth: true })).data,
   },
   players: {
-    list: (api: ApiClient, query: SearchPlayersQuery = {}) => api.collection(`/admin/players${queryString(query)}`, playerAdminSchema, { auth: true }),
+    list: (api: ApiClient, query: SearchPlayersQuery & { communityId: string }) => api.collection(`/admin/players${queryString(query)}`, playerAdminSchema, { auth: true }),
     create: async (api: ApiClient, body: CreatePlayerRequest) => (await api.request('/admin/players', playerAdminSchema, { method: 'POST', body, auth: true })).data,
     update: async (api: ApiClient, id: string, body: UpdatePlayerRequest) => (await api.request(`/admin/players/${id}`, playerAdminSchema, { method: 'PATCH', body, auth: true })).data,
   },
@@ -129,9 +128,6 @@ export const adminApi = {
     schedule: async (api: ApiClient, id: string, body: ScheduleMatchRequest) => (await api.request(`/admin/matches/${id}/schedule`, adminMatchDetailSchema, { method: 'PATCH', body, auth: true })).data,
     assignScorer: async (api: ApiClient, id: string, body: AssignScorerRequest) => (await api.request(`/admin/matches/${id}/assign-scorer`, adminMatchDetailSchema, { method: 'POST', body, auth: true })).data,
     autoSchedule: (api: ApiClient, categoryId: string, body: AutoScheduleRequest) => api.collection(`/admin/categories/${categoryId}/schedule/auto`, matchSummarySchema, { method: 'POST', body, headers: idempotentHeaders(), auth: true }),
-  },
-  users: {
-    list: (api: ApiClient) => api.collection('/admin/users', userSchema, { auth: true }),
   },
 } as const;
 

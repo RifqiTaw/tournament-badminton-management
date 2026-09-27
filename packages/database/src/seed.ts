@@ -7,6 +7,7 @@ import { eq } from 'drizzle-orm';
 import { createDatabase } from './connection.js';
 import { configurationDocuments } from './mappers/configuration.js';
 import {
+  communities,
   stages,
   teams,
   tournamentCategories,
@@ -15,6 +16,7 @@ import {
 } from './schema.js';
 
 const ids = {
+  community: '01990000-0000-7000-8000-000000000000',
   tournament: '01990000-0000-7000-8000-000000000001',
   category: '01990000-0000-7000-8000-000000000002',
   configuration: '01990000-0000-7000-8000-000000000003',
@@ -57,8 +59,13 @@ async function seed(): Promise<void> {
     if (existing.length > 0) return;
 
     await connection.db.transaction(async (transaction) => {
+      await transaction
+        .insert(communities)
+        .values({ id: ids.community, name: 'Development Community', slug: 'development' })
+        .onConflictDoNothing();
       await transaction.insert(tournaments).values({
         id: ids.tournament,
+        communityId: ids.community,
         slug: 'development-open',
         name: 'Development Open',
         description: 'Generic local seed tournament for persistence and UI development.',

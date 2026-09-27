@@ -1,8 +1,14 @@
-import 'dotenv/config';
-
 import { createServer } from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { createDatabase } from '@tournament/database';
+import { config as loadDotenv } from 'dotenv';
+
+// The monorepo keeps a single .env at the repo root; npm workspace scripts run with
+// the workspace package as cwd, so the default dotenv/config (which only reads cwd)
+// never finds it. Resolve the path explicitly instead of relying on cwd.
+loadDotenv({ path: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../.env') });
 
 import { createApp } from './app.js';
 import { createAuthService } from './application/auth-service.js';

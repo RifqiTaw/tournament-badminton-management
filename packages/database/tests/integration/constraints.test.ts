@@ -72,7 +72,9 @@ describe('database guarantees', () => {
     );
 
     const playerId = randomUUID();
-    await connection.db.insert(players).values({ id: playerId, fullName: 'Cross-category Player' });
+    await connection.db
+      .insert(players)
+      .values({ id: playerId, communityId: base.communityId, fullName: 'Cross-category Player' });
     await expectDatabaseError(
       connection.db.insert(teamMembers).values({
         id: randomUUID(),

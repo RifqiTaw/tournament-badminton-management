@@ -144,6 +144,7 @@ export function createRegistrationService(context: ApplicationContext) {
     async listPlayers(query: SearchPlayersQuery) {
       const filters = [
         isNull(players.deletedAt),
+        ...(query.communityId === undefined ? [] : [eq(players.communityId, query.communityId)]),
         ...(query.q === undefined ? [] : [or(ilike(players.fullName, `%${query.q}%`), ilike(players.displayName, `%${query.q}%`))]),
         ...(query.club === undefined ? [] : [ilike(players.club, `%${query.club}%`)]),
       ];

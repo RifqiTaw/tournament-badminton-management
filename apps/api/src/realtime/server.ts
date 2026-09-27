@@ -18,6 +18,7 @@ import { Server } from 'socket.io';
 import type { AuthService } from '../application/auth-service.js';
 import type { ApplicationContext, Principal } from '../application/context.js';
 import type { RealtimePublisher } from '../application/realtime-publisher.js';
+import { hasCommunityAdminAccess, resolveCommunityId } from '../application/tenant-access.js';
 
 interface ClientToServerEvents {
   [REALTIME_SUBSCRIBE_EVENT]: (
@@ -74,7 +75,10 @@ async function canSubscribe(
 ): Promise<'ALLOWED' | 'FORBIDDEN' | 'NOT_FOUND'> {
   const scope = await resolveScope(context, subscription);
   if (scope === undefined) return 'NOT_FOUND';
-  if (principal?.role === 'ADMIN') return 'ALLOWED';
+  if (principal !== null) {
+    const communityId = await resolveCommunityId(context.db, 'tournament', scope.tournamentId);
+    if (communityId !== undefined && await hasCommunityAdminAccess(context.db, principal.id, communityId)) return 'ALLOWED';
+  }
 
   const tournament = await context.db.query.tournaments.findFirst({
     where: (table, operators) => operators.eq(table.id, scope.tournamentId),
