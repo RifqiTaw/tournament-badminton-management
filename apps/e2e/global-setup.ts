@@ -16,7 +16,8 @@ const RESET_TABLES = `
     idempotency_records, refresh_sessions, audit_log, scorer_assignments,
     tie_break_decisions, standings_snapshots, match_sets, matches,
     bracket_slots, bracket_rounds, brackets, group_memberships, groups,
-    stages, team_members, registrations, teams, players,
+    stages, team_members, registrations, teams,
+    player_affiliations, clubs, player_stewardships, community_player_profiles, players,
     tournament_configurations, tournament_categories, courts, tournaments,
     community_invitations, community_memberships, communities, users
   restart identity cascade

@@ -1,16 +1,16 @@
 import type {
   AssignSeedsRequest,
   ConfirmRegistrationRequest,
-  CreatePlayerRequest,
   CreateRegistrationRequest,
   ListRegistrationsQuery,
+  RegistrationPlayerSnapshot,
   RejectRegistrationRequest,
-  SearchPlayersQuery,
-  UpdatePlayerRequest,
+  TeamMemberPlayer,
   UpdateRegistrationRequest,
   UpdateTeamRequest,
   WithdrawTeamRequest,
 } from '@tournament/contracts';
+import type { Database, Transaction } from '@tournament/database';
 import {
   bracketRounds,
   bracketSlots,
@@ -23,25 +23,26 @@ import {
   tournamentCategories,
 } from '@tournament/database';
 import { MatchStatus, TeamStatus, WithdrawalPolicy, planWithdrawal, type Match, type Team } from '@tournament/domain';
-import { and, asc, count, eq, ilike, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
+import { loadSharedIdentities, readSnapshot, snapshotOf, type SnapshotSource } from './player-directory-service.js';
 
-function playerAdmin(row: typeof players.$inferSelect) {
+type Queryable = Database | Transaction;
+
+function teamMemberPlayer(snapshot: RegistrationPlayerSnapshot): TeamMemberPlayer {
   return {
-    id: row.id,
-    fullName: row.fullName,
-    displayName: row.displayName,
-    club: row.club,
-    city: row.city,
-    country: row.country,
-    gender: row.gender as 'MALE' | 'FEMALE' | 'OTHER' | null,
-    birthDate: row.birthDate,
-    contactEmail: row.contactEmail,
-    contactPhone: row.contactPhone,
+    id: snapshot.playerId,
+    fullName: snapshot.fullName,
+    displayName: snapshot.displayName,
+    club: snapshot.club?.name ?? null,
+    city: snapshot.city,
+    country: snapshot.country,
+    gradeLabel: snapshot.gradeLabel,
+    gradeScheme: snapshot.gradeScheme,
   };
 }
 
@@ -81,34 +82,66 @@ export function createRegistrationService(context: ApplicationContext) {
     return row;
   }
 
-  async function playerMap(ids: readonly string[]) {
-    if (ids.length === 0) return new Map<string, ReturnType<typeof playerAdmin>>();
-    const rows = await context.db.select().from(players).where(inArray(players.id, [...ids]));
-    return new Map(rows.map((row) => [row.id, playerAdmin(row)]));
+  /**
+   * Captures the players' current shared identity (never private data) as an
+   * event-time snapshot. Players are global: any non-archived player may be captured,
+   * whichever community created or stewards them.
+   */
+  async function captureSnapshots(db: Queryable, playerIds: readonly string[], source: SnapshotSource) {
+    const active = await db.select({ id: players.id }).from(players).where(and(inArray(players.id, [...playerIds]), isNull(players.deletedAt)));
+    if (active.length !== new Set(playerIds).size) fail('NOT_FOUND', 'One or more players were not found');
+    const identities = await loadSharedIdentities(db, playerIds);
+    const now = context.now();
+    return playerIds.map((id) => snapshotOf(identities.get(id)!, source, now));
   }
 
-  async function registrationDtos(rows: readonly (typeof registrations.$inferSelect)[]) {
-    const ids = rows.flatMap((row) => [row.playerOneId, ...(row.playerTwoId === null ? [] : [row.playerTwoId])]);
-    const lookup = await playerMap(ids);
-    return rows.map((row) => ({
-      id: row.id,
-      categoryId: row.categoryId,
-      status: row.status,
-      players: [lookup.get(row.playerOneId), ...(row.playerTwoId === null ? [] : [lookup.get(row.playerTwoId)])].filter((value): value is ReturnType<typeof playerAdmin> => value !== undefined),
-      teamId: row.teamId,
-      paymentStatus: row.paymentStatus,
-      notes: row.notes,
-      submittedAt: toIsoString(row.submittedAt),
-      decidedAt: toIsoStringOrNull(row.decidedAt),
-      decidedBy: row.decidedBy,
-    }));
+  /** Stored snapshots, falling back to current shared identity (source LIVE) only for rows that predate snapshots. */
+  async function resolveSnapshots(db: Queryable, entries: readonly { playerId: string; stored: unknown }[]) {
+    const missing = entries.filter((entry) => readSnapshot(entry.stored) === undefined).map((entry) => entry.playerId);
+    const live = await loadSharedIdentities(db, missing);
+    const now = context.now();
+    return entries.map((entry) => {
+      const stored = readSnapshot(entry.stored);
+      if (stored !== undefined) return stored;
+      const identity = live.get(entry.playerId);
+      return identity === undefined ? undefined : snapshotOf(identity, 'LIVE', now);
+    });
+  }
+
+  async function registrationDtos(rows: readonly (typeof registrations.$inferSelect)[], db: Queryable = context.db) {
+    const entries = rows.flatMap((row) => [
+      { playerId: row.playerOneId, stored: row.playerOneSnapshot },
+      ...(row.playerTwoId === null ? [] : [{ playerId: row.playerTwoId, stored: row.playerTwoSnapshot }]),
+    ]);
+    const resolved = await resolveSnapshots(db, entries);
+    let cursor = 0;
+    return rows.map((row) => {
+      const count = row.playerTwoId === null ? 1 : 2;
+      const snapshots = resolved.slice(cursor, cursor + count).filter((snapshot): snapshot is RegistrationPlayerSnapshot => snapshot !== undefined);
+      cursor += count;
+      return {
+        id: row.id,
+        categoryId: row.categoryId,
+        status: row.status,
+        players: snapshots,
+        teamId: row.teamId,
+        paymentStatus: row.paymentStatus,
+        notes: row.notes,
+        submittedAt: toIsoString(row.submittedAt),
+        decidedAt: toIsoStringOrNull(row.decidedAt),
+        decidedBy: row.decidedBy,
+      };
+    });
   }
 
   async function teamDtos(categoryId: string, admin: boolean) {
     const teamRows = await context.db.select().from(teams).where(eq(teams.categoryId, categoryId)).orderBy(asc(teams.seed), asc(teams.displayName));
     if (teamRows.length === 0) return [];
     const memberships = await context.db.select().from(teamMembers).where(inArray(teamMembers.teamId, teamRows.map((team) => team.id))).orderBy(asc(teamMembers.position));
-    const lookup = await playerMap(memberships.map((member) => member.playerId));
+    // Frozen event-time identity: historical results must not follow later changes to
+    // the master player (renames, grade changes, club moves).
+    const snapshots = await resolveSnapshots(context.db, memberships.map((member) => ({ playerId: member.playerId, stored: member.snapshot })));
+    const memberPlayers = new Map(memberships.map((member, index) => [member.id, snapshots[index]]));
     const registrationRows = admin
       ? await context.db.select({ teamId: registrations.teamId, id: registrations.id }).from(registrations).where(inArray(registrations.teamId, teamRows.map((team) => team.id)))
       : [];
@@ -121,70 +154,72 @@ export function createRegistrationService(context: ApplicationContext) {
         status: team.status,
         seed: team.seed,
         clubName: team.clubName,
-        members: memberships.filter((member) => member.teamId === team.id).map((member) => ({
-          position: member.position as 1 | 2,
-          player: lookup.get(member.playerId),
-        })).filter((member): member is { position: 1 | 2; player: ReturnType<typeof playerAdmin> } => member.player !== undefined).map((member) => ({
-          position: member.position,
-          player: {
-            id: member.player.id,
-            fullName: member.player.fullName,
-            displayName: member.player.displayName,
-            club: member.player.club,
-            city: member.player.city,
-            country: member.player.country,
-          },
-        })),
+        members: memberships
+          .filter((member) => member.teamId === team.id)
+          .flatMap((member) => {
+            const snapshot = memberPlayers.get(member.id);
+            return snapshot === undefined ? [] : [{ position: member.position as 1 | 2, player: teamMemberPlayer(snapshot) }];
+          }),
       };
       return admin ? { ...base, withdrawnAt: toIsoStringOrNull(team.withdrawnAt), withdrawalReason: team.withdrawalReason, registrationId: registrationByTeam.get(team.id) ?? null } : base;
     });
   }
 
   return {
-    async listPlayers(query: SearchPlayersQuery) {
-      const filters = [
-        isNull(players.deletedAt),
-        ...(query.communityId === undefined ? [] : [eq(players.communityId, query.communityId)]),
-        ...(query.q === undefined ? [] : [or(ilike(players.fullName, `%${query.q}%`), ilike(players.displayName, `%${query.q}%`))]),
-        ...(query.club === undefined ? [] : [ilike(players.club, `%${query.club}%`)]),
-      ];
-      const rows = await context.db.select().from(players).where(and(...filters)).orderBy(asc(players.fullName));
-      return rows.map(playerAdmin);
-    },
-
-    async createPlayer(input: CreatePlayerRequest) {
-      const rows = await context.db.insert(players).values({ id: context.id(), ...input }).returning();
-      const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Player insert returned no row');
-      return playerAdmin(row);
-    },
-
-    async updatePlayer(id: string, input: UpdatePlayerRequest) {
-      const rows = await context.db.update(players).set({ ...input, updatedAt: context.now().toISOString() }).where(and(eq(players.id, id), isNull(players.deletedAt))).returning();
-      const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Player was not found');
-      return playerAdmin(row);
-    },
-
     async listRegistrations(categoryId: string, query: ListRegistrationsQuery) {
       await loadCategory(categoryId);
       const rows = await context.db.select().from(registrations).where(and(eq(registrations.categoryId, categoryId), ...(query.status === undefined ? [] : [eq(registrations.status, query.status)]))).orderBy(asc(registrations.submittedAt));
       return registrationDtos(rows);
     },
 
+    /**
+     * Registers global players into this category. There is deliberately no check that
+     * a player belongs to the tournament's community: cross-community participation is
+     * valid, and registering grants no stewardship over the player.
+     */
     async createRegistration(categoryId: string, input: CreateRegistrationRequest) {
       const category = await loadCategory(categoryId);
       const requiredPlayers = category.discipline === 'SINGLES' ? 1 : 2;
       const actualPlayers = input.playerTwoId === undefined ? 1 : 2;
       if (actualPlayers !== requiredPlayers) fail('VALIDATION_FAILED', `${category.discipline} registrations require ${requiredPlayers} player(s)`);
       const playerIds = [input.playerOneId, ...(input.playerTwoId === undefined ? [] : [input.playerTwoId])];
-      const found = await context.db.select({ id: players.id }).from(players).where(and(inArray(players.id, playerIds), isNull(players.deletedAt)));
-      if (found.length !== playerIds.length) fail('NOT_FOUND', 'One or more players were not found');
-      const rows = await context.db.insert(registrations).values({ id: context.id(), categoryId, ...input }).returning();
+      const [playerOneSnapshot, playerTwoSnapshot] = await captureSnapshots(context.db, playerIds, 'REGISTRATION');
+      const rows = await context.db.insert(registrations).values({
+        id: context.id(),
+        categoryId,
+        ...input,
+        playerOneSnapshot,
+        playerTwoSnapshot: playerTwoSnapshot ?? null,
+      }).returning();
       const created = rows[0];
       if (created === undefined) fail('INTERNAL_ERROR', 'Registration insert returned no row');
       await context.realtime.categoryChanged(categoryId);
       return (await registrationDtos([created]))[0];
+    },
+
+    /**
+     * The only way a snapshot changes after submission: an explicit admin refresh while
+     * the registration is still undecided. Confirmed history is never rewritten.
+     */
+    async refreshRegistrationSnapshot(id: string) {
+      const result = await context.db.transaction(async (transaction) => {
+        const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
+        const registration = locked[0];
+        if (registration === undefined) fail('NOT_FOUND', 'Registration was not found');
+        if (registration.status !== 'PENDING' && registration.status !== 'WAITLISTED') {
+          fail('INVALID_STATE_TRANSITION', 'Only a pending or waitlisted registration can refresh its player snapshot');
+        }
+        const playerIds = [registration.playerOneId, ...(registration.playerTwoId === null ? [] : [registration.playerTwoId])];
+        const [playerOneSnapshot, playerTwoSnapshot] = await captureSnapshots(transaction, playerIds, 'REFRESH');
+        const changed = await transaction
+          .update(registrations)
+          .set({ playerOneSnapshot, playerTwoSnapshot: playerTwoSnapshot ?? null })
+          .where(eq(registrations.id, id))
+          .returning();
+        return (await registrationDtos(changed, transaction))[0];
+      });
+      if (result !== undefined) await context.realtime.categoryChanged(result.categoryId);
+      return result;
     },
 
     async updateRegistration(id: string, input: UpdateRegistrationRequest) {
@@ -200,7 +235,7 @@ export function createRegistrationService(context: ApplicationContext) {
         const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
         const registration = locked[0];
         if (registration === undefined) fail('NOT_FOUND', 'Registration was not found');
-        if (registration.status === 'CONFIRMED') return (await registrationDtos([registration]))[0];
+        if (registration.status === 'CONFIRMED') return (await registrationDtos([registration], transaction))[0];
         if (registration.status === 'REJECTED' || registration.status === 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'This registration cannot be confirmed');
         const categoryRows = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, registration.categoryId));
         const category = categoryRows[0];
@@ -208,16 +243,24 @@ export function createRegistrationService(context: ApplicationContext) {
         const activeCount = await transaction.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, category.id), eq(teams.status, 'ACTIVE')));
         if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Category has reached its team capacity');
         const playerIds = [registration.playerOneId, ...(registration.playerTwoId === null ? [] : [registration.playerTwoId])];
-        const playerRows = await transaction.select().from(players).where(inArray(players.id, playerIds));
+        // Freeze the registration's event-time snapshots into the team. Only a row that
+        // predates snapshots is captured now (source CONFIRMATION).
+        const stored = [registration.playerOneSnapshot, registration.playerTwoSnapshot].slice(0, playerIds.length).map(readSnapshot);
+        const captured = stored.every((snapshot) => snapshot !== undefined)
+          ? []
+          : await captureSnapshots(transaction, playerIds, 'CONFIRMATION');
+        const snapshots = stored.map((snapshot, index) => snapshot ?? captured[index]!);
         const teamId = context.id();
-        const displayName = input.teamDisplayName ?? playerIds.map((playerId) => playerRows.find((player) => player.id === playerId)?.displayName ?? playerRows.find((player) => player.id === playerId)?.fullName ?? 'Player').join(' / ');
-        await transaction.insert(teams).values({ id: teamId, categoryId: category.id, displayName, clubName: playerRows[0]?.club ?? null });
-        await transaction.insert(teamMembers).values(playerIds.map((playerId, index) => ({ id: context.id(), teamId, categoryId: category.id, playerId, position: index + 1 })));
+        const displayName = input.teamDisplayName ?? snapshots.map((snapshot) => snapshot.displayName ?? snapshot.fullName).join(' / ');
+        // The engine separates same-club teams in the draw on `clubName`; it keeps using
+        // player one's club, now as it was at the event rather than as it is today.
+        await transaction.insert(teams).values({ id: teamId, categoryId: category.id, displayName, clubName: snapshots[0]?.club?.name ?? null });
+        await transaction.insert(teamMembers).values(playerIds.map((playerId, index) => ({ id: context.id(), teamId, categoryId: category.id, playerId, position: index + 1, snapshot: snapshots[index] })));
         const changed = await transaction.update(registrations).set({ status: 'CONFIRMED', teamId, decidedAt: context.now().toISOString(), decidedBy: actor.id }).where(eq(registrations.id, id)).returning();
         const after = changed[0];
         if (after === undefined) fail('INTERNAL_ERROR', 'Registration update returned no row');
         await writeAudit(context, transaction, actor, { action: 'CONFIRM', entityType: 'REGISTRATION', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: registration, afterState: after, requestId });
-        return (await registrationDtos([after]))[0];
+        return (await registrationDtos([after], transaction))[0];
       });
       if (result !== undefined) await context.realtime.categoryChanged(result.categoryId);
       return result;
@@ -245,7 +288,7 @@ export function createRegistrationService(context: ApplicationContext) {
         if (status === 'CANCELLED' && before.teamId !== null) await transaction.delete(teams).where(eq(teams.id, before.teamId));
         const category = await loadCategory(before.categoryId);
         await writeAudit(context, transaction, actor, { action: status, entityType: 'REGISTRATION', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: before, afterState: after, reason: input?.reason, requestId });
-        return (await registrationDtos([after]))[0];
+        return (await registrationDtos([after], transaction))[0];
       });
       if (result !== undefined) await context.realtime.categoryChanged(result.categoryId);
       return result;

@@ -26,7 +26,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:migrate:test": "tsx src/migrate-test.ts",
     "db:seed": "tsx src/seed.ts",
-    "db:seed:admin": "tsx src/seed-admin.ts"
+    "db:seed:admin": "tsx src/seed-admin.ts",
+    "db:backfill:players": "tsx src/backfill-player-directory.ts",
+    "db:audit:players": "tsx src/audit-player-directory.ts"
   },
   "dependencies": {
     "@tournament/domain": "*",

@@ -7,7 +7,6 @@ import {
   reasonSchema,
 } from '../common/primitives.js';
 import { teamStatusSchema } from '../enums.js';
-import { playerPublicSchema } from './player.js';
 
 /**
  * Team resources (api-design.md §5.5).
@@ -16,9 +15,26 @@ import { playerPublicSchema } from './player.js';
  * engine only ever reasons about teams (ADR-014).
  */
 
+/**
+ * A team member as publicly displayed: the player's shared identity frozen when the
+ * registration was confirmed, so historical results keep the event-time name, grade and
+ * club even after the master player changes. No contact or private data.
+ */
+export const teamMemberPlayerSchema = z.object({
+  id: entityIdSchema,
+  fullName: nonEmptyTextSchema,
+  displayName: z.string().nullable(),
+  club: z.string().nullable(),
+  city: z.string().nullable(),
+  country: z.string().nullable(),
+  gradeLabel: z.string().nullable(),
+  gradeScheme: z.string().nullable(),
+});
+export type TeamMemberPlayer = z.infer<typeof teamMemberPlayerSchema>;
+
 export const teamMemberSchema = z.object({
   position: z.union([z.literal(1), z.literal(2)]),
-  player: playerPublicSchema,
+  player: teamMemberPlayerSchema,
 });
 export type TeamMember = z.infer<typeof teamMemberSchema>;
 

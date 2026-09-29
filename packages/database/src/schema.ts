@@ -302,36 +302,146 @@ export const tournamentConfigurations = pgTable(
 );
 
 /**
- * Unlike every other tournament-adjacent table, `players` has no tournament/category
- * to derive a community from — a player is created directly under a community
- * (`/admin/players`) before any registration references them. It carries PII
- * (`contactEmail`/`contactPhone`) that must not leak across tenants, so `communityId`
- * lives here directly rather than being derived: this is the "integrity cannot
- * otherwise be enforced" case the migration plan reserves denormalization for.
+ * A global master badminton identity (player directory, migration 0007). Any
+ * community may search for and register any non-archived player; tournament
+ * participation is never gated on who created the row.
+ *
+ * Only shared identity lives here. Community-private data lives in
+ * `community_player_profiles`, club membership in `player_affiliations`, and the right
+ * to edit these shared fields in `player_stewardships`.
+ *
+ * `originCommunityId` (SQL `community_id`) is provenance only — which community first
+ * created the player. It grants nothing, and deleting that community leaves the player
+ * in place (`SET NULL`).
+ *
+ * The `legacy*` columns are the pre-directory, community-owned fields. They are
+ * retained unchanged during cutover so a previous application version can still read
+ * them, are never read or written by the directory code, and are dropped by a later
+ * contract migration. Their values were copied into the origin community's private
+ * profile (and `legacyClubName` is shown only as an unverified fallback club label).
  */
 export const players = pgTable(
   'players',
   {
     id: uuid('id').primaryKey(),
-    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
+    originCommunityId: uuid('community_id').references(() => communities.id, { onDelete: 'set null' }),
     fullName: text('full_name').notNull(),
     displayName: text('display_name'),
-    gender: text('gender'),
-    birthDate: date('birth_date', { mode: 'string' }),
-    club: text('club'),
+    gradeLabel: text('grade_label'),
+    gradeScheme: text('grade_scheme'),
     city: text('city'),
     country: text('country'),
-    contactEmail: text('contact_email'),
-    contactPhone: text('contact_phone'),
+    legacyGender: text('gender'),
+    legacyBirthDate: date('birth_date', { mode: 'string' }),
+    legacyClubName: text('club'),
+    legacyContactEmail: text('contact_email'),
+    legacyContactPhone: text('contact_phone'),
     deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
-    check('chk_players_gender', sql`${table.gender} is null or ${table.gender} in ('MALE', 'FEMALE', 'OTHER')`),
+    check('chk_players_gender', sql`${table.legacyGender} is null or ${table.legacyGender} in ('MALE', 'FEMALE', 'OTHER')`),
     index('idx_players_name').on(sql`lower(${table.fullName})`),
-    index('idx_players_club').on(table.club),
-    index('idx_players_community').on(table.communityId),
+    index('idx_players_club').on(table.legacyClubName),
+    index('idx_players_community').on(table.originCommunityId),
+  ],
+);
+
+/**
+ * Global club / badminton organisation master data. Independent of `communities`: a
+ * club needs no organiser account, and a community (a tournament organiser) is never
+ * implicitly a club. Names are deliberately not unique — two real clubs can share a
+ * name, and merging on name equality is exactly what the directory must not do.
+ */
+export const clubs = pgTable(
+  'clubs',
+  {
+    id: uuid('id').primaryKey(),
+    name: text('name').notNull(),
+    city: text('city'),
+    createdByCommunityId: uuid('created_by_community_id').references(() => communities.id, { onDelete: 'set null' }),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check('chk_clubs_name', sql`length(btrim(${table.name})) > 0`),
+    index('idx_clubs_name').on(sql`lower(${table.name})`),
+  ],
+);
+
+/**
+ * A player's club membership over time. No current row means "independent". At most
+ * one *current* primary affiliation per player; ending an affiliation keeps it as
+ * history. Never inferred from the acting community.
+ */
+export const playerAffiliations = pgTable(
+  'player_affiliations',
+  {
+    id: uuid('id').primaryKey(),
+    playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+    clubId: uuid('club_id').notNull().references(() => clubs.id, { onDelete: 'restrict' }),
+    isPrimary: boolean('is_primary').notNull().default(true),
+    startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+    endedAt: timestamp('ended_at', { withTimezone: true, mode: 'string' }),
+    recordedByCommunityId: uuid('recorded_by_community_id').references(() => communities.id, { onDelete: 'set null' }),
+    recordedBy: uuid('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check('chk_player_affiliations_period', sql`${table.endedAt} is null or ${table.endedAt} >= ${table.startedAt}`),
+    uniqueIndex('uniq_player_affiliations_current_primary').on(table.playerId).where(sql`${table.isPrimary} and ${table.endedAt} is null`),
+    uniqueIndex('uniq_player_affiliations_current_club').on(table.playerId, table.clubId).where(sql`${table.endedAt} is null`),
+    index('idx_player_affiliations_club').on(table.clubId),
+  ],
+);
+
+/**
+ * The explicit right of a community to maintain a player's *shared* identity fields and
+ * affiliations. Granted to the creating community; never granted by registering,
+ * selecting, affiliating, or keeping a private profile.
+ */
+export const playerStewardships = pgTable(
+  'player_stewardships',
+  {
+    id: uuid('id').primaryKey(),
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
+    playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+    grantReason: text('grant_reason').notNull(),
+    grantedBy: uuid('granted_by').references(() => users.id, { onDelete: 'set null' }),
+    grantedAt: timestamp('granted_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+  },
+  (table) => [
+    unique('uniq_player_stewardships_scope').on(table.communityId, table.playerId),
+    check('chk_player_stewardships_reason', sql`${table.grantReason} in ('CREATED', 'BACKFILL_PROVENANCE')`),
+    index('idx_player_stewardships_player').on(table.playerId),
+  ],
+);
+
+/**
+ * What one community privately knows about a global player. Readable and writable only
+ * by OWNER/ADMIN of exactly `communityId`; never copied to another community, not even
+ * one that registers the player.
+ */
+export const communityPlayerProfiles = pgTable(
+  'community_player_profiles',
+  {
+    id: uuid('id').primaryKey(),
+    communityId: uuid('community_id').notNull().references(() => communities.id, { onDelete: 'cascade' }),
+    playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'cascade' }),
+    contactEmail: text('contact_email'),
+    contactPhone: text('contact_phone'),
+    birthDate: date('birth_date', { mode: 'string' }),
+    gender: text('gender'),
+    notes: text('notes'),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    unique('uniq_community_player_profiles_scope').on(table.communityId, table.playerId),
+    check('chk_community_player_profiles_gender', sql`${table.gender} is null or ${table.gender} in ('MALE', 'FEMALE', 'OTHER')`),
+    index('idx_community_player_profiles_player').on(table.playerId),
   ],
 );
 
@@ -370,6 +480,11 @@ export const registrations = pgTable(
     teamId: uuid('team_id'),
     paymentStatus: paymentStatusEnum('payment_status').notNull().default('UNPAID'),
     notes: text('notes'),
+    // Event-time shared identity of each player, captured on submission and never
+    // silently refreshed from the master player (see `RegistrationPlayerSnapshot`).
+    // Nullable only for rows written before migration 0008 backfilled them.
+    playerOneSnapshot: jsonb('player_one_snapshot'),
+    playerTwoSnapshot: jsonb('player_two_snapshot'),
     submittedAt: timestamp('submitted_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
     decidedAt: timestamp('decided_at', { withTimezone: true, mode: 'string' }),
     decidedBy: uuid('decided_by').references(() => users.id, { onDelete: 'set null' }),
@@ -383,7 +498,11 @@ export const registrations = pgTable(
     uniqueIndex('uniq_registrations_team').on(table.teamId).where(sql`${table.teamId} is not null`),
     check('chk_registrations_players_distinct', sql`${table.playerTwoId} is null or ${table.playerOneId} <> ${table.playerTwoId}`),
     check('chk_registrations_confirmed_team', sql`${table.status} <> 'CONFIRMED' or ${table.teamId} is not null`),
+    check('chk_registrations_player_one_snapshot', sql`${table.playerOneSnapshot} is null or jsonb_typeof(${table.playerOneSnapshot}) = 'object'`),
+    check('chk_registrations_player_two_snapshot', sql`${table.playerTwoSnapshot} is null or jsonb_typeof(${table.playerTwoSnapshot}) = 'object'`),
     index('idx_registrations_category_status').on(table.categoryId, table.status),
+    index('idx_registrations_player_one').on(table.playerOneId),
+    index('idx_registrations_player_two').on(table.playerTwoId),
   ],
 );
 
@@ -395,6 +514,9 @@ export const teamMembers = pgTable(
     categoryId: uuid('category_id').notNull(),
     playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'restrict' }),
     position: smallint('position').notNull(),
+    // Frozen copy of the registration snapshot taken in the confirmation transaction,
+    // so historical results keep the event-time name/grade/club.
+    snapshot: jsonb('snapshot'),
   },
   (table) => [
     foreignKey({
@@ -406,6 +528,7 @@ export const teamMembers = pgTable(
     unique('uniq_team_members_player').on(table.teamId, table.playerId),
     unique('uniq_team_members_category_player').on(table.categoryId, table.playerId),
     check('chk_team_members_position', sql`${table.position} in (1, 2)`),
+    check('chk_team_members_snapshot', sql`${table.snapshot} is null or jsonb_typeof(${table.snapshot}) = 'object'`),
     index('idx_team_members_player').on(table.playerId),
   ],
 );

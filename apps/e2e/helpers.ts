@@ -24,6 +24,34 @@ export async function confirmDialog(page: Page, trigger: Locator): Promise<void>
   await expect(dialog).toBeHidden();
 }
 
+/**
+ * Creates a master player from /admin/players. The dialog first checks the directory for
+ * similar names; these fixtures are distinct people, so "Create new anyway" is taken if
+ * offered. A successful create opens the player's detail, which is closed again.
+ */
+export async function createMasterPlayer(page: Page, fullName: string): Promise<void> {
+  await page.getByRole('button', { name: 'New player', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Full name').fill(fullName);
+  await dialog.getByRole('button', { name: 'Create player', exact: true }).click();
+  const heading = page.getByRole('heading', { name: fullName, exact: true });
+  const anyway = dialog.getByRole('button', { name: 'Create new anyway', exact: true });
+  await expect(heading.or(anyway)).toBeVisible();
+  if (await anyway.isVisible()) await anyway.click();
+  await expect(heading).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+}
+
+/** Picks a player for a registration slot by searching the global master directory. */
+export async function selectDirectoryPlayer(page: Page, slot: 'Player one' | 'Player two', fullName: string): Promise<void> {
+  const search = page.getByLabel(`Search ${slot.toLowerCase()}`);
+  await search.fill(fullName);
+  await search.press('Enter');
+  await page.getByRole('listitem').filter({ hasText: fullName }).getByRole('button', { name: 'Select', exact: true }).click();
+  await expect(page.getByLabel(`${slot} selected`)).toContainText(fullName);
+}
+
 /** TeamOutcome (walkover/retirement): dialog defaults to the home team; its button says "Confirm outcome". */
 export async function confirmOutcomeDialog(page: Page, triggerName: string): Promise<void> {
   await page.getByRole('button', { name: triggerName, exact: true }).click();

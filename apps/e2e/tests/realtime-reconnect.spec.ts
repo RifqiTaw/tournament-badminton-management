@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { apiLogin, matchesForCategory, stagesForCategory } from '../api-client.js';
 import { freshUser } from '../fixtures.js';
-import { confirmDialog, createCommunity, inviteMember, register, registerAndAcceptInvite } from '../helpers.js';
+import { confirmDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, selectDirectoryPlayer } from '../helpers.js';
 
 /**
  * Focused concurrency/failure coverage that the API integration suite cannot exercise
@@ -62,17 +62,11 @@ test('scorer client recovers authoritative state after a Socket.IO disconnect', 
     await expect(adminPage.getByText('Version 2', { exact: true })).toBeVisible();
 
     await adminPage.goto('/admin/players');
-    for (const fullName of ['Reconnect One', 'Reconnect Two']) {
-      await adminPage.getByRole('button', { name: 'New player', exact: true }).click();
-      dialog = adminPage.getByRole('dialog');
-      await dialog.getByLabel('Full name').fill(fullName);
-      await dialog.getByRole('button', { name: 'Save player', exact: true }).click();
-      await expect(adminPage.getByRole('dialog')).toBeHidden();
-    }
+    for (const fullName of ['Reconnect One', 'Reconnect Two']) await createMasterPlayer(adminPage, fullName);
 
     await adminPage.goto(`/admin/categories/${categoryId}?tab=registrations`);
     for (const fullName of ['Reconnect One', 'Reconnect Two']) {
-      await adminPage.getByLabel('Player one').selectOption({ label: fullName });
+      await selectDirectoryPlayer(adminPage, 'Player one', fullName);
       await adminPage.getByRole('button', { name: 'Add registration', exact: true }).click();
       const row = adminPage.getByRole('row', { name: new RegExp(fullName) });
       await confirmDialog(adminPage, row.getByRole('button', { name: 'Confirm', exact: true }));

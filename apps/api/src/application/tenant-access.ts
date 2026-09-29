@@ -6,7 +6,6 @@ import {
   courts,
   groups,
   matches,
-  players,
   registrations,
   stages,
   teams,
@@ -52,7 +51,9 @@ export async function hasCommunityAdminAccess(db: Queryable, userId: string, com
  * Every resource kind a tenant-authorization check might need to resolve back to its
  * owning community. Each derives transitively through the existing ownership chain
  * (`docs/database/database-design.md` composite-FK pattern) rather than carrying its
- * own `community_id` — `player` is the one direct exception, matching the schema.
+ * own `community_id`. Players are deliberately absent: a player is a global directory
+ * identity owned by no community — see `player-directory-service.ts` for stewardship
+ * and private-profile authorization.
  */
 export type ResourceKind =
   | 'tournament'
@@ -64,8 +65,7 @@ export type ResourceKind =
   | 'bracket'
   | 'bracketSlot'
   | 'match'
-  | 'court'
-  | 'player';
+  | 'court';
 
 async function communityIdForTournament(db: Queryable, id: string): Promise<string | undefined> {
   const rows = await db.select({ communityId: tournaments.communityId }).from(tournaments).where(eq(tournaments.id, id)).limit(1);
@@ -168,11 +168,6 @@ async function communityIdForCourt(db: Queryable, id: string): Promise<string | 
   return rows[0]?.communityId;
 }
 
-async function communityIdForPlayer(db: Queryable, id: string): Promise<string | undefined> {
-  const rows = await db.select({ communityId: players.communityId }).from(players).where(eq(players.id, id)).limit(1);
-  return rows[0]?.communityId;
-}
-
 export async function resolveCommunityId(db: Queryable, kind: ResourceKind, id: string): Promise<string | undefined> {
   switch (kind) {
     case 'tournament': return communityIdForTournament(db, id);
@@ -185,7 +180,6 @@ export async function resolveCommunityId(db: Queryable, kind: ResourceKind, id: 
     case 'bracketSlot': return communityIdForBracketSlot(db, id);
     case 'match': return communityIdForMatch(db, id);
     case 'court': return communityIdForCourt(db, id);
-    case 'player': return communityIdForPlayer(db, id);
   }
 }
 

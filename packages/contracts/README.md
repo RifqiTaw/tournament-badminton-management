@@ -68,7 +68,7 @@ src/
     ├── configuration.ts tournament configuration + validation plan
     ├── tournament.ts    tournaments and courts
     ├── category.ts      categories, format summary, champion
-    ├── player.ts        public and admin projections
+    ├── player.ts        directory, private-profile and snapshot projections
     ├── team.ts          teams, seeding, withdrawal plan
     ├── registration.ts  registration lifecycle
     ├── stage.ts         stages, draw, groups, memberships
@@ -116,7 +116,8 @@ leak from a shape that has no field to leak into.
 
 | Public | Admin |
 |---|---|
-| `playerPublicSchema` — names, club, city | `playerAdminSchema` — adds email, phone, birth date, gender |
+| `teamMemberPlayerSchema` / `registrationPlayerSnapshotSchema` — event-time name, grade, club, city | `communityPlayerPrivateProfileSchema` — one community's email, phone, birth date, gender, notes (only to that community) |
+| `playerDirectorySummarySchema` / `playerDirectoryDetailSchema` — shared directory identity (organisers only) | |
 | `tournamentDetailSchema` | `adminTournamentDetailSchema` — adds `drawSeed`, `hasBeenReopened` |
 | `categoryDetailSchema` — `formatSummary` prose | `adminCategoryDetailSchema` — full configuration document |
 

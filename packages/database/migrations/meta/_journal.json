@@ -50,6 +50,20 @@
       "when": 1790392134005,
       "tag": "0006_multi_community_contract",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1790676757214,
+      "tag": "0007_player_directory_expand",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1790676771833,
+      "tag": "0008_player_directory_backfill",
+      "breakpoints": true
     }
   ]
 }
