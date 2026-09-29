@@ -30,8 +30,6 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const config = loadConfig();
-// For hosts with no shell to run `npm run db:migrate` from (e.g. cPanel's Node.js Selector).
-if (config.MIGRATE_ON_START) await runMigrations(config.DATABASE_URL);
 const connection = createDatabase(config.DATABASE_URL);
 const httpServer = createServer();
 const baseContext = createApplicationContext(config, connection.db, connection);
@@ -44,9 +42,21 @@ const app = createApp(context);
 httpServer.on('request', app);
 io.attach(httpServer);
 
-httpServer.listen(config.PORT, config.HOST, () => {
-  console.log(`API listening on http://${config.HOST}:${config.PORT}`);
-});
+// MIGRATE_ON_START is for hosts with no shell to run `npm run db:migrate` from (e.g. cPanel's
+// Node.js Selector). Deliberately not a top-level await: Passenger loads this file with require(),
+// which Node refuses for any ES module graph containing top-level await.
+const migrated = config.MIGRATE_ON_START ? runMigrations(config.DATABASE_URL) : Promise.resolve();
+migrated.then(
+  () => {
+    httpServer.listen(config.PORT, config.HOST, () => {
+      console.log(`API listening on http://${config.HOST}:${config.PORT}`);
+    });
+  },
+  (error: unknown) => {
+    console.error('Database migration failed; not starting the API', error);
+    process.exit(1);
+  },
+);
 
 async function shutdown(signal: string): Promise<void> {
   console.log(`Received ${signal}; shutting down`);
