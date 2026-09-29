@@ -51,6 +51,7 @@ const config: ApiConfig = {
   CORS_ORIGIN: 'http://localhost:3000',
   SOCKET_PATH: '/socket.io',
   COOKIE_SECURE: false,
+  MIGRATE_ON_START: false,
 };
 let app = createApp(createApplicationContext(config, connection.db, connection));
 

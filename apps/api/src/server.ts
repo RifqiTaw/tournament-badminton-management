@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { createDatabase } from '@tournament/database';
+import { createDatabase, runMigrations } from '@tournament/database';
 import { config as loadDotenv } from 'dotenv';
 
 // The monorepo keeps a single .env at the repo root; npm workspace scripts run with
@@ -30,6 +30,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 const config = loadConfig();
+// For hosts with no shell to run `npm run db:migrate` from (e.g. cPanel's Node.js Selector).
+if (config.MIGRATE_ON_START) await runMigrations(config.DATABASE_URL);
 const connection = createDatabase(config.DATABASE_URL);
 const httpServer = createServer();
 const baseContext = createApplicationContext(config, connection.db, connection);
