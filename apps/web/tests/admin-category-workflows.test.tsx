@@ -1,4 +1,4 @@
-import type { AdminStage, AdminTeam, PlayerAdmin, Registration } from '@tournament/contracts';
+import type { AdminStage, AdminTeam, PlayerDirectorySummary, Registration, RegistrationPlayerSnapshot, TeamMemberPlayer } from '@tournament/contracts';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,9 +9,11 @@ import { StagesWorkspace } from '@/components/admin/stages-workspace';
 import { StandingsQualification } from '@/components/admin/standings-qualification';
 import { adminApi } from '@/lib/api/admin';
 
-import { category, collection, configuration, renderAsAdmin } from './admin-support';
+import { category, collection, configuration, renderAsAdmin, tournament } from './admin-support';
 
-const player: PlayerAdmin = { id: 'player-1', fullName: 'Player One', displayName: null, club: null, city: null, country: null, gender: null, birthDate: null, contactEmail: null, contactPhone: null };
+const player: TeamMemberPlayer = { id: 'player-1', fullName: 'Player One', displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null };
+const directoryPlayer: PlayerDirectorySummary = { id: 'player-1', fullName: 'Player One', displayName: null, gradeLabel: 'C2', gradeScheme: null, club: { id: null, name: 'PB Bedahulu' }, city: 'Denpasar', country: null, isManagedByActingCommunity: false };
+const snapshot: RegistrationPlayerSnapshot = { schemaVersion: 1, source: 'REGISTRATION', capturedAt: '2026-09-24T10:00:00.000Z', playerId: 'player-1', fullName: 'Player One', displayName: null, gradeLabel: 'C2', gradeScheme: null, club: { id: null, name: 'PB Bedahulu' }, city: 'Denpasar', country: null };
 const teamA: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player }], withdrawnAt: null, withdrawalReason: null, registrationId: 'registration-1' };
 const teamB: AdminTeam = { ...teamA, id: 'team-b', displayName: 'Bravo', seed: 2, registrationId: 'registration-2', members: [{ position: 1, player: { ...player, id: 'player-2', fullName: 'Player Two' } }] };
 
@@ -37,16 +39,22 @@ describe('admin category workflows', () => {
   });
 
   it('adds a player registration and can confirm it into a team', async () => {
-    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [player], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null };
-    vi.spyOn(adminApi.players, 'list').mockResolvedValue(collection([player]));
+    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [snapshot], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null };
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([directoryPlayer]));
     vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([registration]));
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
     const create = vi.spyOn(adminApi.registrations, 'create').mockResolvedValue({ ...registration, id: 'registration-2' });
     const confirm = vi.spyOn(adminApi.registrations, 'confirm').mockResolvedValue({ ...registration, status: 'CONFIRMED', teamId: 'team-a' });
     renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
-    fireEvent.change(await screen.findByLabelText('Player one'), { target: { value: player.id } });
+    expect(await screen.findByText('Player One · C2 · PB Bedahulu')).toBeInTheDocument();
+    fireEvent.change(await screen.findByLabelText('Search player one'), { target: { value: 'player' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    // The directory is searched as the tournament's organising community, not a local roster.
+    await waitFor(() => expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: tournament.communityId, q: 'player' })));
+    fireEvent.click(await screen.findByRole('button', { name: 'Select' }));
     fireEvent.click(screen.getByRole('button', { name: 'Add registration' }));
-    await waitFor(() => expect(create).toHaveBeenCalled());
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ playerOneId: 'player-1' })));
     fireEvent.click(screen.getAllByRole('button', { name: 'Confirm' })[0]!);
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));

@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { apiLogin, matchesForCategory, stagesForCategory, teamsByName, type AdminMatchRef } from '../api-client.js';
 import { freshUser, type TestUser } from '../fixtures.js';
-import { confirmDialog, confirmOutcomeDialog, createCommunity, inviteMember, register, registerAndAcceptInvite, scorePointsToWin } from '../helpers.js';
+import { confirmDialog, confirmOutcomeDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, scorePointsToWin, selectDirectoryPlayer } from '../helpers.js';
 
 /**
  * Proves the full multi-community model end to end (MC-11), through the real Admin,
@@ -127,21 +127,15 @@ test('User A registers, creates Community A, becomes its OWNER, and builds Tourn
     await expect(adminPage.getByText('REGISTRATION OPEN', { exact: false })).toBeVisible();
   });
 
-  await test.step('Admin creates four players', async () => {
+  await test.step('Admin creates four master players', async () => {
     await adminPage.goto('/admin/players');
-    for (const fullName of PLAYERS) {
-      await adminPage.getByRole('button', { name: 'New player', exact: true }).click();
-      const dialog = adminPage.getByRole('dialog');
-      await dialog.getByLabel('Full name').fill(fullName);
-      await dialog.getByRole('button', { name: 'Save player', exact: true }).click();
-      await expect(adminPage.getByRole('dialog')).toBeHidden();
-    }
+    for (const fullName of PLAYERS) await createMasterPlayer(adminPage, fullName);
   });
 
   await test.step('Admin registers and confirms each player, materializing a team', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=registrations`);
     for (const fullName of PLAYERS) {
-      await adminPage.getByLabel('Player one').selectOption({ label: fullName });
+      await selectDirectoryPlayer(adminPage, 'Player one', fullName);
       await adminPage.getByRole('button', { name: 'Add registration', exact: true }).click();
       const row = adminPage.getByRole('row', { name: new RegExp(fullName) });
       await expect(row).toBeVisible();

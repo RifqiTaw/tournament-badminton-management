@@ -1,26 +1,17 @@
 "use client";
 
-import {
-  createPlayerRequestSchema,
-  updatePlayerRequestSchema,
-  type PlayerAdmin,
-} from "@tournament/contracts";
-import { Pencil, Plus, Search } from "lucide-react";
-import { useState } from "react";
+import type { PlayerDirectoryScope } from "@tournament/contracts";
+import { Plus, Search } from "lucide-react";
+import { useState, type FormEvent } from "react";
 
-import { Feedback, errorMessage } from "@/components/admin/feedback";
-import { Field, selectClassName } from "@/components/admin/form-field";
+import { errorMessage } from "@/components/admin/feedback";
+import { PlayerDetailDialog } from "@/components/admin/player-detail-dialog";
+import { CreatePlayerDialog, clubText } from "@/components/admin/player-directory";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import {
@@ -31,40 +22,45 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
 
-const emptyForm = {
-  fullName: "",
-  displayName: "",
-  gender: "",
-  birthDate: "",
-  club: "",
-  city: "",
-  country: "",
-  contactEmail: "",
-  contactPhone: "",
-};
+const PAGE_SIZE = 20;
 
+const tabs: { value: PlayerDirectoryScope; label: string; empty: string }[] = [
+  { value: "ALL", label: "Master directory", empty: "No master players match this search." },
+  { value: "MANAGED", label: "Managed by this community", empty: "This community does not manage any players yet." },
+  { value: "REGISTERED", label: "Previously registered", empty: "No player has registered in this community's tournaments yet." },
+];
+
+/**
+ * The global master player directory, seen from the acting community. Players are not
+ * owned by a community: "Managed" means this community stewards the shared identity,
+ * "Previously registered" means the player entered one of this community's tournaments.
+ */
 export function PlayersView() {
-  const { api, currentCommunityId } = useAuth();
-  const [query, setQuery] = useState("");
+  const { api, currentCommunityId, currentCommunity } = useAuth();
+  const [scope, setScope] = useState<PlayerDirectoryScope>("ALL");
+  const [draft, setDraft] = useState({ q: "", club: "" });
+  const [filters, setFilters] = useState({ q: "", club: "" });
+  const [page, setPage] = useState(1);
+  const [creating, setCreating] = useState(false);
+  const [openPlayerId, setOpenPlayerId] = useState<string | null>(null);
   const resource = useAdminResource(
     () =>
       currentCommunityId
-        ? adminApi.players
-            .list(
-              api,
-              query
-                ? { communityId: currentCommunityId, q: query }
-                : { communityId: currentCommunityId },
-            )
-            .then((result) => result.data)
-        : Promise.resolve([]),
-    [api, currentCommunityId, query],
+        ? adminApi.players.search(api, {
+            communityId: currentCommunityId,
+            scope,
+            page,
+            pageSize: PAGE_SIZE,
+            ...(filters.q ? { q: filters.q } : {}),
+            ...(filters.club ? { club: filters.club } : {}),
+          })
+        : Promise.resolve(null),
+    [api, currentCommunityId, scope, page, filters.q, filters.club],
   );
-  const [editing, setEditing] = useState<PlayerAdmin | null>(null);
-  const [open, setOpen] = useState(false);
 
   if (!currentCommunityId)
     return (
@@ -72,7 +68,7 @@ export function PlayersView() {
         <PageHeading
           eyebrow="Roster"
           title="Players"
-          description="Create and maintain the player records used by singles and doubles registrations."
+          description="Search the master player directory shared by every community."
         />
         <EmptyState
           title="No community selected"
@@ -81,39 +77,78 @@ export function PlayersView() {
       </>
     );
 
+  const communityName = currentCommunity?.name ?? "this community";
+  const pagination = resource.data?.meta.pagination;
+  const players = resource.data?.data ?? [];
+
+  function applyFilters(event: FormEvent) {
+    event.preventDefault();
+    setPage(1);
+    setFilters({ q: draft.q.trim(), club: draft.club.trim() });
+  }
+
   return (
     <>
       <PageHeading
         eyebrow="Roster"
         title="Players"
-        description="Create and maintain the player records used by singles and doubles registrations."
+        description="One master directory shared by every community. Search before creating: a player created here can be registered by any community, and each community keeps its own private notes."
         action={
-          <Button
-            onClick={() => {
-              setEditing(null);
-              setOpen(true);
-            }}
-          >
+          <Button onClick={() => setCreating(true)}>
             <Plus className="size-4" />
             New player
           </Button>
         }
       />
-      <div className="relative mb-5 max-w-md">
-        <Search className="absolute left-3 top-3 size-4 text-slate-400" />
+      <Tabs
+        value={scope}
+        onValueChange={(value) => {
+          setScope(value as PlayerDirectoryScope);
+          setPage(1);
+        }}
+      >
+        <TabsList className="mb-4 h-auto flex-wrap justify-start">
+          {tabs.map((tab) => (
+            <TabsTrigger key={tab.value} value={tab.value}>
+              {tab.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+      </Tabs>
+      <form
+        className="mb-5 flex max-w-2xl flex-col gap-2 sm:flex-row"
+        onSubmit={applyFilters}
+      >
+        <div className="relative flex-1">
+          <Search className="absolute left-3 top-3 size-4 text-slate-400" />
+          <Input
+            aria-label="Search players"
+            className="pl-9"
+            placeholder="Search by name"
+            value={draft.q}
+            onChange={(event) => setDraft({ ...draft, q: event.target.value })}
+          />
+        </div>
         <Input
-          className="pl-9"
-          placeholder="Search by name or club"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          aria-label="Filter by club"
+          className="sm:max-w-48"
+          placeholder="Club"
+          value={draft.club}
+          onChange={(event) => setDraft({ ...draft, club: event.target.value })}
         />
-      </div>
-      {resource.loading ? (
+        <Button type="submit" variant="outline">
+          Search
+        </Button>
+      </form>
+      {resource.loading && !resource.data ? (
         <LoadingState label="Loading players…" />
       ) : resource.error ? (
         <ErrorState description={errorMessage(resource.error)} />
-      ) : resource.data?.length === 0 ? (
-        <EmptyState title="No players found" />
+      ) : players.length === 0 ? (
+        <EmptyState
+          title="No players found"
+          description={tabs.find((tab) => tab.value === scope)?.empty}
+        />
       ) : (
         <Card>
           <CardContent className="pt-6">
@@ -121,241 +156,105 @@ export function PlayersView() {
               <TableHeader>
                 <TableRow>
                   <TableHead>Player</TableHead>
-                  <TableHead>Club / city</TableHead>
-                  <TableHead>Contact</TableHead>
+                  <TableHead>Grade</TableHead>
+                  <TableHead>Club</TableHead>
+                  <TableHead>Location</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {resource.data?.map((player) => (
+                {players.map((player) => (
                   <TableRow key={player.id}>
                     <TableCell>
                       <p className="font-semibold">
                         {player.displayName || player.fullName}
+                        {player.isManagedByActingCommunity && (
+                          <Badge variant="outline" className="ml-2">
+                            Managed
+                          </Badge>
+                        )}
                       </p>
-                      <p className="text-xs text-slate-500">
-                        {player.fullName}
-                      </p>
+                      {player.displayName && (
+                        <p className="text-xs text-slate-500">{player.fullName}</p>
+                      )}
                     </TableCell>
                     <TableCell>
-                      {player.club ?? "—"}
-                      <p className="text-xs text-slate-500">
-                        {[player.city, player.country]
-                          .filter(Boolean)
-                          .join(", ") || "Location not set"}
-                      </p>
+                      {player.gradeLabel ? (
+                        <Badge variant="secondary">{player.gradeLabel}</Badge>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
+                    <TableCell>{clubText(player.club)}</TableCell>
                     <TableCell>
-                      <p>{player.contactEmail ?? "—"}</p>
-                      <p className="text-xs text-slate-500">
-                        {player.contactPhone}
-                      </p>
+                      {[player.city, player.country].filter(Boolean).join(", ") ||
+                        "—"}
                     </TableCell>
                     <TableCell>
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => {
-                          setEditing(player);
-                          setOpen(true);
-                        }}
+                        onClick={() => setOpenPlayerId(player.id)}
                       >
-                        <Pencil className="size-4" />
-                        Edit
+                        Open
                       </Button>
                     </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
             </Table>
+            {pagination && pagination.totalPages > 1 && (
+              <div className="mt-4 flex items-center justify-between text-sm">
+                <span className="text-slate-500">
+                  Page {pagination.page} of {pagination.totalPages} ·{" "}
+                  {pagination.total} players
+                </span>
+                <div className="flex gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={page <= 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={page >= pagination.totalPages}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
           </CardContent>
         </Card>
       )}
-      <PlayerDialog
-        key={editing?.id ?? "new"}
-        open={open}
-        onOpenChange={setOpen}
-        player={editing}
+      <CreatePlayerDialog
+        api={api}
         communityId={currentCommunityId}
-        onSaved={(player) =>
-          resource.setData(
-            editing
-              ? (resource.data ?? []).map((item) =>
-                  item.id === player.id ? player : item,
-                )
-              : [...(resource.data ?? []), player],
-          )
-        }
+        communityName={communityName}
+        open={creating}
+        onOpenChange={setCreating}
+        initialName={draft.q}
+        onCreated={(player) => {
+          void resource.reload();
+          setOpenPlayerId(player.id);
+        }}
+        onUseExisting={(player) => setOpenPlayerId(player.id)}
+      />
+      <PlayerDetailDialog
+        api={api}
+        communityId={currentCommunityId}
+        communityName={communityName}
+        playerId={openPlayerId}
+        onOpenChange={(open) => {
+          if (!open) setOpenPlayerId(null);
+        }}
+        onChanged={() => void resource.reload()}
       />
     </>
-  );
-}
-
-function PlayerDialog({
-  open,
-  onOpenChange,
-  player,
-  communityId,
-  onSaved,
-}: {
-  open: boolean;
-  onOpenChange: (value: boolean) => void;
-  player: PlayerAdmin | null;
-  communityId: string;
-  onSaved: (player: PlayerAdmin) => void;
-}) {
-  const { api } = useAuth();
-  const mutation = useAdminMutation();
-  const initial = player
-    ? {
-        fullName: player.fullName,
-        displayName: player.displayName ?? "",
-        gender: player.gender ?? "",
-        birthDate: player.birthDate ?? "",
-        club: player.club ?? "",
-        city: player.city ?? "",
-        country: player.country ?? "",
-        contactEmail: player.contactEmail ?? "",
-        contactPhone: player.contactPhone ?? "",
-      }
-    : emptyForm;
-  const [form, setForm] = useState(initial);
-
-  async function submit(event: React.FormEvent) {
-    event.preventDefault();
-    const body = Object.fromEntries(
-      Object.entries(form).filter(([, value]) => value !== ""),
-    );
-    const parsed = player
-      ? updatePlayerRequestSchema.safeParse(body)
-      : createPlayerRequestSchema.safeParse({ ...body, communityId });
-    if (!parsed.success) {
-      await mutation.run(
-        () =>
-          Promise.reject(
-            new Error(parsed.error.issues[0]?.message ?? "Invalid player"),
-          ),
-        "",
-      );
-      return;
-    }
-    const saved = await mutation.run(
-      () =>
-        player
-          ? adminApi.players.update(api, player.id, parsed.data)
-          : adminApi.players.create(
-              api,
-              createPlayerRequestSchema.parse(parsed.data),
-            ),
-      player ? "Player updated." : "Player created.",
-    );
-    if (saved) {
-      onSaved(saved);
-      onOpenChange(false);
-    }
-  }
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{player ? "Edit player" : "Create player"}</DialogTitle>
-          <DialogDescription>
-            Contact information remains on the protected admin surface.
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="max-h-[70vh] space-y-4 overflow-y-auto px-1"
-          onSubmit={submit}
-        >
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Full name">
-              <Input
-                value={form.fullName}
-                onChange={(event) =>
-                  setForm({ ...form, fullName: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Display name">
-              <Input
-                value={form.displayName}
-                onChange={(event) =>
-                  setForm({ ...form, displayName: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Gender">
-              <select
-                className={selectClassName}
-                value={form.gender}
-                onChange={(event) =>
-                  setForm({ ...form, gender: event.target.value })
-                }
-              >
-                <option value="">Not set</option>
-                <option value="MALE">Male</option>
-                <option value="FEMALE">Female</option>
-                <option value="OTHER">Other</option>
-              </select>
-            </Field>
-            <Field label="Birth date">
-              <Input
-                type="date"
-                value={form.birthDate}
-                onChange={(event) =>
-                  setForm({ ...form, birthDate: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Club">
-              <Input
-                value={form.club}
-                onChange={(event) =>
-                  setForm({ ...form, club: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="City">
-              <Input
-                value={form.city}
-                onChange={(event) =>
-                  setForm({ ...form, city: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Country">
-              <Input
-                value={form.country}
-                onChange={(event) =>
-                  setForm({ ...form, country: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Email">
-              <Input
-                type="email"
-                value={form.contactEmail}
-                onChange={(event) =>
-                  setForm({ ...form, contactEmail: event.target.value })
-                }
-              />
-            </Field>
-            <Field label="Phone">
-              <Input
-                value={form.contactPhone}
-                onChange={(event) =>
-                  setForm({ ...form, contactPhone: event.target.value })
-                }
-              />
-            </Field>
-          </div>
-          <Feedback error={mutation.error} success={mutation.success} />
-          <Button className="w-full" disabled={mutation.pending}>
-            {mutation.pending ? "Saving…" : "Save player"}
-          </Button>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

@@ -125,7 +125,7 @@ Read-only, unauthenticated, and the only surface that should be CDN-cached.
 | `GET` | `/public/tournaments/:slug/schedule` | matches; filters `?date=&courtId=&categoryId=&status=` |
 | `GET` | `/public/tournaments/:slug/live` | currently `IN_PROGRESS` matches with live set scores |
 | `GET` | `/public/categories/:categoryId` | category detail with its effective format summary |
-| `GET` | `/public/categories/:categoryId/teams` | teams and their players (**names only**) |
+| `GET` | `/public/categories/:categoryId/teams` | teams and their players as frozen at confirmation (name, display name, grade, club, city/country — **no contact or private data**) |
 | `GET` | `/public/categories/:categoryId/groups` | groups with memberships |
 | `GET` | `/public/categories/:categoryId/standings` | standings for every group in the category |
 | `GET` | `/public/categories/:categoryId/matches` | all matches; filter `?stage=&groupId=&round=` |
@@ -192,13 +192,33 @@ qualifiers, a bracket of 8, 0 byes" before anything is committed.
 
 ### 5.4 Players & Registrations
 
+Players are **global master identities** (player directory). Every player route names the
+**acting** community — the one the caller administers — and requires OWNER/ADMIN in it. That
+community is *who is asking*, never *who owns the player*: no community owns one.
+
+| Permission | Requires |
+|---|---|
+| search / read directory, register a player | OWNER/ADMIN of the acting community — regardless of which community created or stewards the player, or its club |
+| edit shared identity (name, grade, city/country) or affiliations | OWNER/ADMIN of the acting community **and** its `player_stewardships` row for that player |
+| read/write a private profile | OWNER/ADMIN of exactly the community named in the URL |
+
+Registering, selecting, affiliating or saving a private profile never grants stewardship.
+
 | Method | Path | Notes |
 |---|---|---|
-| `GET` | `/admin/players` | `?communityId=` (required) `&q=&club=` |
-| `POST` / `PATCH` | `/admin/players`, `/admin/players/:id` | create (body includes `communityId`) / update (a player's community is fixed at creation) |
-| `GET` | `/admin/categories/:id/registrations` | filter `?status=` |
-| `POST` | `/admin/categories/:id/registrations` | create (admin enters on behalf of players) |
-| `POST` | `/admin/registrations/:id/confirm` | → `CONFIRMED`, materializes a `Team` |
+| `GET` | `/admin/players` | `?communityId=` (acting, required) `&q=&club=&gradeLabel=&scope=ALL\|MANAGED\|REGISTERED&page=&pageSize=` — DB-paginated `PlayerDirectorySummary`; shared fields only; archived players excluded |
+| `GET` | `/admin/players/:id` | `?communityId=` — `PlayerDirectoryDetail` (+ affiliation history, `isManagedByActingCommunity`) |
+| `POST` | `/admin/players` | body: `{ communityId, fullName, …shared, club: NONE\|EXISTING\|NEW, privateProfile? }`. Creates the global player + `CREATED` stewardship + affiliation + private profile atomically; never a registration. Send `Idempotency-Key` so retries can't duplicate |
+| `PATCH` | `/admin/players/:id` | `?communityId=` — shared identity only; steward-only (`403 FORBIDDEN` otherwise) |
+| `POST` | `/admin/players/:id/affiliations` | `?communityId=` — `{ club: EXISTING\|NEW, isPrimary }`; a new primary ends the current one (history kept); steward-only |
+| `POST` | `/admin/players/:id/affiliations/:affiliationId/end` | `?communityId=` — ends a current affiliation (independent when none remain); steward-only |
+| `GET` / `PUT` | `/admin/communities/:communityId/player-profiles/:playerId` | that community's `CommunityPlayerPrivateProfile` (email, phone, birth date, gender, notes); `GET` returns empty fields with `updatedAt: null` when none exists |
+| `GET` | `/admin/clubs` | `?communityId=&q=` — global clubs, paginated |
+| `POST` | `/admin/clubs` | `{ communityId, name, city? }` — clubs are independent of communities; names are not unique. (No club edit endpoint in V1.) |
+| `GET` | `/admin/categories/:id/registrations` | filter `?status=`; players appear as event-time `RegistrationPlayerSnapshot`s — never another community's private data |
+| `POST` | `/admin/categories/:id/registrations` | create (admin enters on behalf of players); any global player may be registered; captures snapshots |
+| `POST` | `/admin/registrations/:id/refresh-snapshot` | explicit re-capture from the master player; only while `PENDING`/`WAITLISTED` (`409` otherwise) |
+| `POST` | `/admin/registrations/:id/confirm` | → `CONFIRMED`, materializes a `Team` and freezes the snapshots into its members |
 | `POST` | `/admin/registrations/:id/reject` | body: `{ reason }` |
 | `POST` | `/admin/registrations/:id/waitlist` | → `WAITLISTED` |
 | `DELETE` | `/admin/registrations/:id` | cancel; refused if the team has played |

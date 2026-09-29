@@ -19,7 +19,7 @@ describe('transaction helper', () => {
     const communityId = await insertCommunity();
     const id = randomUUID();
     await withTransaction(connection.db, async (transaction) => {
-      await transaction.insert(players).values({ id, communityId, fullName: 'Committed Player' });
+      await transaction.insert(players).values({ id, originCommunityId: communityId, fullName: 'Committed Player' });
     });
 
     const rows = await connection.db.select().from(players).where(eq(players.id, id));
@@ -31,7 +31,7 @@ describe('transaction helper', () => {
     const id = randomUUID();
     await expect(
       withTransaction(connection.db, async (transaction) => {
-        await transaction.insert(players).values({ id, communityId, fullName: 'Rolled Back Player' });
+        await transaction.insert(players).values({ id, originCommunityId: communityId, fullName: 'Rolled Back Player' });
         throw new Error('force rollback');
       }),
     ).rejects.toThrow('force rollback');

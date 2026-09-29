@@ -19,6 +19,14 @@
   scorer assignment decoupled from any global role, realtime tenant isolation, the
   frontend community/registration/invitation experience, and a verified fresh-and-
   existing-data database migration path
+- Phase 11 (V1): global player directory — `Player` is a global master identity
+  (no community owns it); `Club` master data independent of `Community`;
+  `PlayerAffiliation` history; `PlayerStewardship` gating shared-identity edits;
+  `CommunityPlayerProfile` for community-private data; event-time snapshots on
+  registrations and team members so history never follows later master changes;
+  `/admin/players` directory tabs and a directory-backed registration picker with
+  quick-create. Migrations `0007` (expand) + `0008` (idempotent backfill); the contract
+  migration that drops legacy `players` private columns is still pending.
 
 ## Current architecture
 
@@ -31,8 +39,10 @@ public/admin/scorer/communities/invitations surfaces.
 
 **Multi-community tenancy (Phase 10).** `Community` is now the tenant boundary; a `Tournament`
 belongs to exactly one, and everything beneath a tournament derives its community transitively
-through it (`players` is the one direct exception, carrying `communityId` itself — see
-[database-design.md](../database/database-design.md) §3.4/§3.24). A `User` is identity only and
+through it. Players are deliberately *outside* the tenant graph since Phase 11: a player is a global
+directory identity, `players.community_id` is provenance only, and access is governed by
+stewardship and per-community private profiles (see
+[database-design.md](../database/database-design.md) §3.4). A `User` is identity only and
 carries no role of its own: authority is granted per community via `CommunityMembership`
 (`OWNER`/`ADMIN`/`MEMBER`), and the same user can hold different roles in different communities.
 Scoring authority is separate again — a `ScorerAssignment` (per tournament/category/court) or

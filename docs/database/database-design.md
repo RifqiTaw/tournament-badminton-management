@@ -168,24 +168,98 @@ they are read whole and handed to the engine.
 
 ---
 
-### 3.4 `players`
+### 3.4 `players` — global master identity (player directory, migrations 0007–0008)
+
+A player is a **global** badminton identity, owned by no community. Any OWNER/ADMIN of any
+community may search for and register any non-archived player; nothing here gates tournament
+participation. Only *shared* identity lives on this row — private data is in
+`community_player_profiles` (§3.4.4), club membership in `player_affiliations` (§3.4.2), and the
+right to edit shared fields in `player_stewardships` (§3.4.3).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK — preserved across the migration |
+| `community_id` | uuid | **Provenance only** (TS: `originCommunityId`): the community that first created the player. Nullable, FK → `communities.id` ON DELETE **SET NULL** — deleting that community never deletes a global player. Grants nothing. |
+| `full_name` | text | NOT NULL, shared |
+| `display_name` | text | shared |
+| `grade_label` | text | shared, e.g. `C2`. Informational only — no eligibility engine |
+| `grade_scheme` | text | shared, e.g. `PBSI` |
+| `city` | text | shared |
+| `country` | text | shared |
+| `gender`, `birth_date`, `contact_email`, `contact_phone` | | **Legacy (TS: `legacy*`).** Pre-directory private fields, copied to the provenance community's profile by 0008. Kept only so the previous app version can read them during cutover; never read or written by the directory code; dropped by a later contract migration |
+| `club` | text | **Legacy free-text club (TS: `legacyClubName`).** Never converted into `clubs` automatically; shown only as an *unverified* club label when a player has no current primary affiliation |
+| `deleted_at` | timestamptz | soft delete — archived players are excluded from search and new registrations |
+
+**Indexes** — `idx_players_name (lower(full_name))`, `idx_players_club (club)`, `idx_players_community (community_id)`
+
+#### 3.4.1 `clubs`
+
+Global club / organisation master data, **independent of `communities`**: a club needs no
+organiser account, and a community is never implicitly a club (`Community ≠ Club`). Names are
+deliberately **not unique** — two real clubs may share a name, so equal names are never merged.
 
 | Column | Type | Notes |
 |---|---|---|
 | `id` | uuid | PK |
-| `community_id` | uuid | NOT NULL, FK → `communities.id` ON DELETE CASCADE — the one deliberate exception to "derive tenancy transitively": a player has no tournament/category to derive a community from at creation time, and carries PII, so integrity can't otherwise be enforced (multi-community migration, §3.24) |
-| `full_name` | text | NOT NULL |
-| `display_name` | text | |
-| `gender` | text | `CHECK (gender IN ('MALE','FEMALE','OTHER'))` |
-| `birth_date` | date | |
-| `club` | text | |
+| `name` | text | NOT NULL, `CHECK (length(btrim(name)) > 0)` |
 | `city` | text | |
-| `country` | text | |
-| `contact_email` | text | **never exposed publicly** |
-| `contact_phone` | text | **never exposed publicly** |
-| `deleted_at` | timestamptz | soft delete |
+| `created_by_community_id` | uuid | provenance, FK → `communities.id` ON DELETE SET NULL |
+| `created_by` | uuid | FK → `users.id` ON DELETE SET NULL |
 
-**Indexes** — `idx_players_name (lower(full_name))`, `idx_players_club (club)`, `idx_players_community (community_id)`
+**Indexes** — `idx_clubs_name (lower(name))`
+
+#### 3.4.2 `player_affiliations`
+
+A player's club membership over time. No current row = independent.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `player_id` | uuid | FK → `players.id` ON DELETE CASCADE |
+| `club_id` | uuid | FK → `clubs.id` ON DELETE RESTRICT |
+| `is_primary` | boolean | default true |
+| `started_at` / `ended_at` | timestamptz | `ended_at` NULL = current; history is kept, never deleted |
+| `recorded_by_community_id`, `recorded_by` | uuid | audit metadata (SET NULL) |
+
+**Constraints** — partial `UNIQUE (player_id) WHERE is_primary AND ended_at IS NULL` (one current
+primary club), partial `UNIQUE (player_id, club_id) WHERE ended_at IS NULL`,
+`CHECK (ended_at IS NULL OR ended_at >= started_at)`.
+
+#### 3.4.3 `player_stewardships`
+
+The explicit right of a community to edit a player's **shared** identity and affiliations. Granted
+to the creating community (`CREATED`) or, by migration, to the provenance community
+(`BACKFILL_PROVENANCE`). **Never** granted by registering, selecting, affiliating, or keeping a
+private profile.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `community_id` | uuid | FK → `communities.id` ON DELETE CASCADE |
+| `player_id` | uuid | FK → `players.id` ON DELETE CASCADE |
+| `grant_reason` | text | `CHECK (grant_reason IN ('CREATED','BACKFILL_PROVENANCE'))` |
+| `granted_by` | uuid | FK → `users.id` ON DELETE SET NULL |
+| `granted_at` | timestamptz | |
+
+**Constraints** — `UNIQUE (community_id, player_id)`
+
+#### 3.4.4 `community_player_profiles`
+
+What one community privately knows about a global player. Readable/writable only by OWNER/ADMIN
+of exactly `community_id`; never copied to another community — not even one that registers the
+player.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | uuid | PK |
+| `community_id` | uuid | FK → `communities.id` ON DELETE CASCADE |
+| `player_id` | uuid | FK → `players.id` ON DELETE CASCADE |
+| `contact_email`, `contact_phone` | text | **never exposed outside this community** |
+| `birth_date` | date | |
+| `gender` | text | `CHECK (gender IN ('MALE','FEMALE','OTHER'))` — private: it was never part of the public projection |
+| `notes` | text | |
+
+**Constraints** — `UNIQUE (community_id, player_id)`
 
 ---
 
@@ -201,9 +275,14 @@ they are read whole and handed to the engine.
 | `team_id` | uuid | FK → `teams.id`, set on confirmation |
 | `payment_status` | text | `CHECK (payment_status IN ('UNPAID','PAID','WAIVED'))` |
 | `notes` | text | |
+| `player_one_snapshot` / `player_two_snapshot` | jsonb | Event-time **shared** identity (`RegistrationPlayerSnapshot`, `schemaVersion` 1): name, display name, grade, club label, city/country, `capturedAt`, `source`. Captured on submission; changed afterwards only by the explicit refresh action while PENDING/WAITLISTED. Never contains contact data, birth date, gender or notes. Rows predating 0008 were backfilled with `source: 'BACKFILL'` (best effort — historical values may already have changed) |
 | `submitted_at` | timestamptz | NOT NULL default now() |
 | `decided_at` | timestamptz | |
 | `decided_by` | uuid | FK → `users.id` |
+
+`player_one_id`/`player_two_id` reference **global** players: a tournament may register any
+community's player, and there is deliberately no check that a player's provenance or steward
+community matches the tournament's community.
 
 **Constraints**
 
@@ -211,8 +290,9 @@ they are read whole and handed to the engine.
 - partial `UNIQUE (team_id) WHERE team_id IS NOT NULL`
 - `CHECK (player_two_id IS NULL OR player_one_id <> player_two_id)`
 - `CHECK (status <> 'CONFIRMED' OR team_id IS NOT NULL)`
+- `CHECK (player_*_snapshot IS NULL OR jsonb_typeof(player_*_snapshot) = 'object')`
 
-**Indexes** — `idx_registrations_category_status (category_id, status)`
+**Indexes** — `idx_registrations_category_status (category_id, status)`, `idx_registrations_player_one (player_one_id)`, `idx_registrations_player_two (player_two_id)`
 
 ---
 
@@ -249,6 +329,7 @@ they are read whole and handed to the engine.
 | `category_id` | uuid | denormalized from `teams`, NOT NULL |
 | `player_id` | uuid | FK → `players.id` ON DELETE RESTRICT |
 | `position` | smallint | 1 or 2 |
+| `snapshot` | jsonb | Frozen copy of the registration snapshot, written in the confirmation transaction. Public/historical displays read this, so later renames, grade changes or club moves never rewrite a past event. `teams.club_name` (draw club separation) likewise comes from player one's snapshot |
 
 **Constraints**
 
@@ -717,8 +798,9 @@ prevents concurrent duplicate requests from both applying side effects.
 
 ### 3.24 `communities`
 
-Added by the multi-community migration. The tenant boundary — every tournament (and, directly,
-every player) belongs to exactly one.
+Added by the multi-community migration. The tenant boundary — every tournament belongs to exactly
+one. Players do not: since the player directory (§3.4) they are global, and `players.community_id`
+is provenance only.
 
 | Column | Type | Notes |
 |---|---|---|
@@ -796,7 +878,10 @@ users ──< scorer_assignments >── courts
   └──< community_memberships >── communities ──< community_invitations
                                         │
 communities ──< tournaments ──< tournament_categories
-communities ──< players            (the one direct-tenancy exception — see §3.4)
+players (global)  ──< player_affiliations >── clubs (global)
+players ──< player_stewardships >── communities      (who may edit shared identity)
+players ──< community_player_profiles >── communities (private, per community)
+players.community_id ─ ─ ─> communities              (provenance only, SET NULL)
 
 tournaments
   ├──< tournament_categories
@@ -841,7 +926,7 @@ matches ── stages, groups | bracket_slots, courts, teams ×2
 | 17 | A user has at most one role per community | `UNIQUE (community_id, user_id)` on `community_memberships` |
 | 18 | An invitation never grants `OWNER` | `CHECK (role <> 'OWNER')` on `community_invitations` |
 | 19 | At most one live (pending, unexpired) invitation per community/email | Partial unique index `uniq_community_invitations_pending` |
-| 20 | Cross-community references are impossible | Every FK chain terminates at a single `tournaments.community_id` (or `players.community_id`) — **application-level** join-based authorization is the enforcement mechanism, not a database constraint (see `apps/api/src/application/tenant-access.ts`); the database guarantees the *chain* is unambiguous, not that a given caller may traverse it |
+| 20 | Cross-community references are impossible (except by design to global players) | Every tournament-side FK chain terminates at a single `tournaments.community_id`; a registration or team member may reference *any* global player, which is intentional (§3.4) — **application-level** join-based authorization is the enforcement mechanism, not a database constraint (see `apps/api/src/application/tenant-access.ts`); the database guarantees the *chain* is unambiguous, not that a given caller may traverse it |
 
 ---
 
@@ -958,3 +1043,23 @@ Both scenarios — a fresh empty database running all migrations, and an existin
 database running only the new ones — were exercised directly against Postgres before this was
 considered done; a expand-only migration that skips straight to `NOT NULL` would fail the moment it
 hit a database with existing rows.
+
+**Worked example — the player directory** (`0007`–`0008`, contract pending): players become global
+master identities.
+
+1. **Expand** (`0007_player_directory_expand`, drizzle-generated): adds `clubs`,
+   `player_affiliations`, `player_stewardships`, `community_player_profiles`,
+   `players.grade_label/grade_scheme`, and nullable snapshot columns on `registrations` /
+   `team_members`. The only non-additive change relaxes `players.community_id` to nullable +
+   `ON DELETE SET NULL` (it becomes provenance). Player, registration, team and team-member ids and
+   FKs are untouched.
+2. **Backfill** (`0008_player_directory_backfill`, hand-written, idempotent): provenance community →
+   `BACKFILL_PROVENANCE` stewardship; legacy private fields → that community's private profile only;
+   registration/team-member snapshots rebuilt from current data and marked `source: 'BACKFILL'`. No
+   clubs are created from free text. Re-runnable after cutover with `npm run db:backfill:players`.
+3. **Cutover**: API + web release that reads/writes only the new structures.
+4. **Contract** (future `0009`, not yet written): drop legacy `players.gender/birth_date/club/
+   contact_email/contact_phone` once `npm run db:audit:players` reports no problems in production.
+
+`npm run db:audit:players` is a read-only integrity report (missing stewardship/profiles/snapshots,
+duplicate primary affiliations, snapshot/row id mismatches).

@@ -5,7 +5,7 @@ import {
   reasonSchema,
 } from '../common/primitives.js';
 import { paymentStatusSchema, registrationStatusSchema } from '../enums.js';
-import { playerAdminSchema } from './player.js';
+import { registrationPlayerSnapshotSchema } from './player.js';
 
 /**
  * Registration resources (api-design.md §5.4).
@@ -15,14 +15,16 @@ import { playerAdminSchema } from './player.js';
  * a self-service flow later.
  *
  * Registrations are admin-only and have no public projection — they carry payment
- * status and internal notes.
+ * status and internal notes. Players appear as their event-time snapshot, which holds
+ * shared identity only: a tournament's organiser never sees another community's
+ * private data about a player it registers.
  */
 
 export const registrationSchema = z.object({
   id: entityIdSchema,
   categoryId: entityIdSchema,
   status: registrationStatusSchema,
-  players: z.array(playerAdminSchema).min(1).max(2),
+  players: z.array(registrationPlayerSnapshotSchema).min(1).max(2),
   teamId: entityIdSchema.nullable(),
   paymentStatus: paymentStatusSchema,
   notes: z.string().nullable(),

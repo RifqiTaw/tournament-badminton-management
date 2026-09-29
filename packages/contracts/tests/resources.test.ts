@@ -11,6 +11,12 @@ import {
   createInvitationRequestSchema,
   createPlayerRequestSchema,
   createRegistrationRequestSchema,
+  playerDirectoryDetailSchema,
+  registrationPlayerSnapshotSchema,
+  searchPlayerDirectoryQuerySchema,
+  teamMemberPlayerSchema,
+  updatePlayerRequestSchema,
+  upsertCommunityPlayerProfileRequestSchema,
   createTournamentRequestSchema,
   executeDrawRequestSchema,
   generateBracketRequestSchema,
@@ -335,8 +341,10 @@ describe('category contract', () => {
 });
 
 describe('player contract', () => {
-  it('accepts a name-only player', () => {
-    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'Budi Santoso' }).success).toBe(true);
+  it('accepts a name-only player and defaults to no club rather than the acting community', () => {
+    const result = createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'Budi Santoso' });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.club).toEqual({ kind: 'NONE' });
   });
 
   it('requires a full name', () => {
@@ -344,24 +352,65 @@ describe('player contract', () => {
     expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: '   ' }).success).toBe(false);
   });
 
-  it('requires a communityId', () => {
+  it('requires the acting communityId', () => {
     expect(createPlayerRequestSchema.safeParse({ fullName: 'Budi Santoso' }).success).toBe(false);
   });
 
-  it('validates the email format when supplied', () => {
-    expect(
-      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', contactEmail: 'not-an-email' })
-        .success,
-    ).toBe(false);
-    expect(
-      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', contactEmail: 'a@b.com' }).success,
-    ).toBe(true);
+  it('accepts an existing club, a new club, or no club', () => {
+    for (const club of [{ kind: 'NONE' }, { kind: 'EXISTING', clubId: 'club-1' }, { kind: 'NEW', name: 'PB Bedahulu', city: 'Denpasar' }]) {
+      expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', club }).success).toBe(true);
+    }
+    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', club: { kind: 'NEW', name: ' ' } }).success).toBe(false);
+    expect(createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', club: { kind: 'EXISTING' } }).success).toBe(false);
   });
 
-  it('rejects an unknown gender', () => {
+  it('keeps private data inside the private profile and validates it', () => {
     expect(
-      createPlayerRequestSchema.safeParse({ fullName: 'A', gender: 'UNKNOWN' }).success,
+      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', privateProfile: { contactEmail: 'not-an-email' } }).success,
     ).toBe(false);
+    expect(
+      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', privateProfile: { contactEmail: 'a@b.com', gender: 'FEMALE' } }).success,
+    ).toBe(true);
+    expect(
+      createPlayerRequestSchema.safeParse({ communityId: 'community-1', fullName: 'A', privateProfile: { gender: 'UNKNOWN' } }).success,
+    ).toBe(false);
+  });
+
+  it('keeps a shared update free of private fields and rejects an empty update', () => {
+    expect(updatePlayerRequestSchema.safeParse({}).success).toBe(false);
+    const parsed = updatePlayerRequestSchema.safeParse({ gradeLabel: 'C2', contactEmail: 'a@b.com' });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data).not.toHaveProperty('contactEmail');
+  });
+
+  it('requires an acting community and bounds directory pagination', () => {
+    expect(searchPlayerDirectoryQuerySchema.safeParse({ q: 'Rifqi' }).success).toBe(false);
+    const parsed = searchPlayerDirectoryQuerySchema.safeParse({ communityId: 'c1', page: '2' });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data).toMatchObject({ page: 2, pageSize: 20, scope: 'ALL' });
+    expect(searchPlayerDirectoryQuerySchema.safeParse({ communityId: 'c1', pageSize: '500' }).success).toBe(false);
+    expect(searchPlayerDirectoryQuerySchema.safeParse({ communityId: 'c1', scope: 'EVERYTHING' }).success).toBe(false);
+  });
+
+  it('exposes no private field in the directory projection', () => {
+    const shape = Object.keys(playerDirectoryDetailSchema.shape);
+    for (const field of ['contactEmail', 'contactPhone', 'birthDate', 'gender', 'notes']) expect(shape).not.toContain(field);
+  });
+
+  it('requires at least one field for a private profile update', () => {
+    expect(upsertCommunityPlayerProfileRequestSchema.safeParse({}).success).toBe(false);
+    expect(upsertCommunityPlayerProfileRequestSchema.safeParse({ notes: null }).success).toBe(true);
+  });
+
+  it('accepts only a known snapshot version and source', () => {
+    const snapshot = {
+      schemaVersion: 1, source: 'REGISTRATION', capturedAt: '2026-09-29T10:00:00.000Z', playerId: 'p1', fullName: 'Rifqi',
+      displayName: null, gradeLabel: 'C2', gradeScheme: null, club: { id: null, name: 'PB Bedahulu' }, city: 'Denpasar', country: 'ID',
+    };
+    expect(registrationPlayerSnapshotSchema.safeParse(snapshot).success).toBe(true);
+    expect(registrationPlayerSnapshotSchema.safeParse({ ...snapshot, schemaVersion: 2 }).success).toBe(false);
+    expect(registrationPlayerSnapshotSchema.safeParse({ ...snapshot, source: 'GUESS' }).success).toBe(false);
+    expect(Object.keys(registrationPlayerSnapshotSchema.shape)).not.toContain('contactPhone');
   });
 });
 
@@ -391,7 +440,13 @@ describe('registration contract', () => {
   });
 });
 
+const memberPlayer = { id: 'p1', fullName: 'A', displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null };
+
 describe('team contract', () => {
+  it('keeps a team member free of private fields', () => {
+    expect(Object.keys(teamMemberPlayerSchema.shape).sort()).toEqual(['city', 'club', 'country', 'displayName', 'fullName', 'gradeLabel', 'gradeScheme', 'id']);
+  });
+
   it('accepts a doubles team with two members', () => {
     const result = teamSchema.safeParse({
       id: 't1',
@@ -401,18 +456,15 @@ describe('team contract', () => {
       seed: 1,
       clubName: 'Garuda',
       members: [
-        { position: 1, player: { id: 'p1', fullName: 'Budi', displayName: null, club: null, city: null, country: null } },
-        { position: 2, player: { id: 'p2', fullName: 'Andi', displayName: null, club: null, city: null, country: null } },
+        { position: 1, player: { ...memberPlayer, id: 'p1', fullName: 'Budi' } },
+        { position: 2, player: { ...memberPlayer, id: 'p2', fullName: 'Andi' } },
       ],
     });
     expect(result.success).toBe(true);
   });
 
   it('rejects a team with three members', () => {
-    const member = {
-      position: 1,
-      player: { id: 'p1', fullName: 'A', displayName: null, club: null, city: null, country: null },
-    };
+    const member = { position: 1, player: memberPlayer };
     expect(
       teamSchema.safeParse({
         id: 't1',
@@ -435,9 +487,7 @@ describe('team contract', () => {
         status: 'ACTIVE',
         seed: null,
         clubName: null,
-        members: [
-          { position: 3, player: { id: 'p1', fullName: 'A', displayName: null, club: null, city: null, country: null } },
-        ],
+        members: [{ position: 3, player: memberPlayer }],
       }).success,
     ).toBe(false);
   });

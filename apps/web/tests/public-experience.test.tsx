@@ -13,7 +13,7 @@ const category: CategoryDetail = {
   id: 'category-1', tournamentId: tournament.id, name: 'Open Singles', code: 'OS', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', status: 'GROUP_STAGE', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
   formatSummary: { scoring: 'Best of 3 to 21', groupStage: '1 group of 2', knockout: 'Bracket of 2' },
 };
-const player = (id: string, fullName: string) => ({ id, fullName, displayName: null, club: null, city: null, country: null });
+const player = (id: string, fullName: string) => ({ id, fullName, displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null });
 const teams: Team[] = [
   { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: 'North Club', members: [{ position: 1, player: player('player-a', 'Alice') }] },
   { id: 'team-b', categoryId: category.id, displayName: 'Bravo', status: 'ACTIVE', seed: 2, clubName: 'South Club', members: [{ position: 1, player: player('player-b', 'Bob') }] },

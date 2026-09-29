@@ -7,12 +7,15 @@ import {
   bracketPreviewSchema,
   bracketViewSchema,
   categoryStandingsSchema,
+  clubSummarySchema,
+  communityPlayerPrivateProfileSchema,
   configurationValidationResultSchema,
   courtSchema,
   drawResultSchema,
   groupSchema,
   matchSummarySchema,
-  playerAdminSchema,
+  playerDirectoryDetailSchema,
+  playerDirectorySummarySchema,
   qualificationResultSchema,
   registrationSchema,
   stageSchema,
@@ -20,12 +23,14 @@ import {
   tournamentConfigurationSchema,
   tournamentSummarySchema,
   withdrawalPlanSchema,
+  type AddPlayerAffiliationInput,
   type AssignScorerRequest,
   type AutoScheduleRequest,
   type CancelTournamentRequest,
   type CreateCategoryRequest,
+  type CreateClubRequest,
   type CreateCourtRequest,
-  type CreatePlayerRequest,
+  type CreatePlayerInput,
   type CreateRegistrationRequest,
   type CreateStagePlanRequest,
   type CreateTournamentRequest,
@@ -35,13 +40,15 @@ import {
   type ListRegistrationsQuery,
   type RecordTieBreakRequest,
   type ScheduleMatchRequest,
-  type SearchPlayersQuery,
+  type SearchClubsInput,
+  type SearchPlayerDirectoryInput,
   type TournamentConfiguration,
   type UpdateCategoryRequest,
   type UpdateCourtRequest,
   type UpdatePlayerRequest,
   type UpdateTeamRequest,
   type UpdateTournamentRequest,
+  type UpsertCommunityPlayerProfileRequest,
 } from "@tournament/contracts";
 import { z } from "zod";
 
@@ -229,27 +236,111 @@ export const adminApi = {
         )
       ).data,
   },
+  /**
+   * The global player directory. `communityId` is always the ACTING community (the one
+   * the caller administers), never "the player's community" — players belong to none.
+   */
   players: {
-    list: (
-      api: ApiClient,
-      query: SearchPlayersQuery & { communityId: string },
-    ) =>
-      api.collection(`/admin/players${queryString(query)}`, playerAdminSchema, {
-        auth: true,
-      }),
-    create: async (api: ApiClient, body: CreatePlayerRequest) =>
+    search: (api: ApiClient, query: SearchPlayerDirectoryInput) =>
+      api.collection(
+        `/admin/players${queryString(query)}`,
+        playerDirectorySummarySchema,
+        { auth: true },
+      ),
+    get: async (api: ApiClient, id: string, communityId: string) =>
       (
-        await api.request("/admin/players", playerAdminSchema, {
+        await api.request(
+          `/admin/players/${id}${queryString({ communityId })}`,
+          playerDirectoryDetailSchema,
+          { auth: true },
+        )
+      ).data,
+    /** Reuse the same `idempotencyKey` when retrying so a retry cannot create a second player. */
+    create: async (
+      api: ApiClient,
+      body: CreatePlayerInput,
+      idempotencyKey: string,
+    ) =>
+      (
+        await api.request("/admin/players", playerDirectoryDetailSchema, {
           method: "POST",
           body,
+          headers: { "Idempotency-Key": idempotencyKey },
           auth: true,
         })
       ).data,
-    update: async (api: ApiClient, id: string, body: UpdatePlayerRequest) =>
+    update: async (
+      api: ApiClient,
+      id: string,
+      communityId: string,
+      body: UpdatePlayerRequest,
+    ) =>
       (
-        await api.request(`/admin/players/${id}`, playerAdminSchema, {
-          method: "PATCH",
+        await api.request(
+          `/admin/players/${id}${queryString({ communityId })}`,
+          playerDirectoryDetailSchema,
+          { method: "PATCH", body, auth: true },
+        )
+      ).data,
+    addAffiliation: async (
+      api: ApiClient,
+      id: string,
+      communityId: string,
+      body: AddPlayerAffiliationInput,
+    ) =>
+      (
+        await api.request(
+          `/admin/players/${id}/affiliations${queryString({ communityId })}`,
+          playerDirectoryDetailSchema,
+          { method: "POST", body, headers: idempotentHeaders(), auth: true },
+        )
+      ).data,
+    endAffiliation: async (
+      api: ApiClient,
+      id: string,
+      affiliationId: string,
+      communityId: string,
+    ) =>
+      (
+        await api.request(
+          `/admin/players/${id}/affiliations/${affiliationId}/end${queryString({ communityId })}`,
+          playerDirectoryDetailSchema,
+          { method: "POST", auth: true },
+        )
+      ).data,
+    profile: async (api: ApiClient, communityId: string, playerId: string) =>
+      (
+        await api.request(
+          `/admin/communities/${communityId}/player-profiles/${playerId}`,
+          communityPlayerPrivateProfileSchema,
+          { auth: true },
+        )
+      ).data,
+    saveProfile: async (
+      api: ApiClient,
+      communityId: string,
+      playerId: string,
+      body: UpsertCommunityPlayerProfileRequest,
+    ) =>
+      (
+        await api.request(
+          `/admin/communities/${communityId}/player-profiles/${playerId}`,
+          communityPlayerPrivateProfileSchema,
+          { method: "PUT", body, auth: true },
+        )
+      ).data,
+  },
+  clubs: {
+    search: (api: ApiClient, query: SearchClubsInput) =>
+      api.collection(`/admin/clubs${queryString(query)}`, clubSummarySchema, {
+        auth: true,
+      }),
+    create: async (api: ApiClient, body: CreateClubRequest) =>
+      (
+        await api.request("/admin/clubs", clubSummarySchema, {
+          method: "POST",
           body,
+          headers: idempotentHeaders(),
           auth: true,
         })
       ).data,
@@ -288,6 +379,14 @@ export const adminApi = {
             headers: idempotentHeaders(),
             auth: true,
           },
+        )
+      ).data,
+    refreshSnapshot: async (api: ApiClient, id: string) =>
+      (
+        await api.request(
+          `/admin/registrations/${id}/refresh-snapshot`,
+          registrationSchema,
+          { method: "POST", auth: true },
         )
       ).data,
     waitlist: async (api: ApiClient, id: string) =>

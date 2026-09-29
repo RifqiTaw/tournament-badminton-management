@@ -118,21 +118,29 @@ brackets, standings and champions all belong to a category, not to the tournamen
 
 ### 3.3 Player
 
-**Responsibility** — A human competitor. Exists independently of any single tournament so that
-history, identity, and club affiliation survive across events.
+**Responsibility** — A human competitor and a **global** master identity. Exists independently of
+any single tournament *and of any single community*, so that history, identity, and club
+affiliation survive across events and organisers. Any community may register any player.
 
-**Important attributes**
+**Important attributes** (shared, visible to every organiser)
 
 - `id`, `fullName`, `displayName`
-- `gender` — needed to validate category eligibility (e.g. Mixed Doubles)
-- `birthDate` — needed for age-restricted categories
-- `club`, `city`, `country`
-- `contactEmail`, `contactPhone` *(admin-visible only, never exposed on public endpoints)*
+- `gradeLabel`, `gradeScheme` — informational grade (no eligibility engine yet)
+- `city`, `country`
+- current club, via `PlayerAffiliation` → `Club` (a club is not a community)
+
+**Community-private attributes** (`CommunityPlayerProfile`, one per community)
+
+- `contactEmail`, `contactPhone`, `birthDate`, `gender`, `notes` — visible only to that community's
+  OWNER/ADMIN; never on shared, registration, team or public responses. Gender and birth date
+  matter for future eligibility rules (e.g. Mixed Doubles, age groups); where such a rule reads
+  them from is an open design question.
 
 **Relationships**
 
-- belongs to many `Team` (via `TeamMember`)
-- referenced by `Registration`
+- belongs to many `Team` (via `TeamMember`, which freezes an event-time snapshot)
+- referenced by `Registration` (which captures an event-time snapshot)
+- shared identity editable only by communities holding a `PlayerStewardship`
 
 **Invariants**
 

@@ -1,4 +1,6 @@
 import {
+  actingCommunityQuerySchema,
+  addPlayerAffiliationRequestSchema,
   assignScorerRequestSchema,
   assignSeedsRequestSchema,
   autoScheduleRequestSchema,
@@ -7,6 +9,7 @@ import {
   confirmRegistrationRequestSchema,
   correctMatchRequestSchema,
   createCategoryRequestSchema,
+  createClubRequestSchema,
   createCourtRequestSchema,
   createPlayerRequestSchema,
   createRegistrationRequestSchema,
@@ -28,7 +31,8 @@ import {
   replaceConfigurationRequestSchema,
   resetStageRequestSchema,
   scheduleMatchRequestSchema,
-  searchPlayersQuerySchema,
+  searchClubsQuerySchema,
+  searchPlayerDirectoryQuerySchema,
   updateBracketSlotRequestSchema,
   updateCategoryRequestSchema,
   updateCourtRequestSchema,
@@ -37,6 +41,7 @@ import {
   updateRegistrationRequestSchema,
   updateTeamRequestSchema,
   updateTournamentRequestSchema,
+  upsertCommunityPlayerProfileRequestSchema,
   validateCategoryRequestSchema,
   withdrawTeamRequestSchema,
 } from '@tournament/contracts';
@@ -45,6 +50,7 @@ import { z } from 'zod';
 
 import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
+import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
@@ -57,6 +63,8 @@ import { validate } from '../../middleware/validation.js';
 
 const idParams = z.object({ id: entityIdSchema });
 const groupParams = z.object({ groupId: entityIdSchema });
+const affiliationParams = z.object({ id: entityIdSchema, affiliationId: entityIdSchema });
+const profileParams = z.object({ communityId: entityIdSchema, playerId: entityIdSchema });
 const auditQuery = z.object({
   tournamentId: entityIdSchema,
   entityType: z.string().max(100).optional(),
@@ -74,6 +82,7 @@ export function adminRoutes(
   standings: StandingsService,
   matches: MatchService,
   users: UserService,
+  directory: PlayerDirectoryService,
 ) {
   const router = Router();
   const idem = idempotent(context);
@@ -105,14 +114,36 @@ export function adminRoutes(
   router.post('/categories/:id/configuration/override', validate('params', idParams), validate('body', overrideConfigurationRequestSchema), tenant('category'), idem, async (request, response) => success(response, await tournaments.replaceConfiguration(String(request.params.id), request.body, request.principal!, true, request.requestId)));
   router.get('/configuration/defaults', (_request, response) => success(response, tournaments.defaults()));
 
-  router.get('/players', validate('query', searchPlayersQuerySchema), community({ in: 'query', field: 'communityId' }), async (request, response) => collection(response, await registrations.listPlayers(request.query)));
-  router.post('/players', validate('body', createPlayerRequestSchema), community({ in: 'body', field: 'communityId' }), async (request, response) => success(response, await registrations.createPlayer(request.body), 201));
-  router.patch('/players/:id', validate('params', idParams), validate('body', updatePlayerRequestSchema), tenant('player'), async (request, response) => success(response, await registrations.updatePlayer(String(request.params.id), request.body)));
+  // Player directory. Players are global identities: every route names the ACTING
+  // community (query `communityId`, or body for creates) and requires OWNER/ADMIN in it.
+  // Search/read/register work for any player; shared-identity writes additionally need
+  // the acting community's stewardship (checked in the service); private profiles are
+  // only reachable through the community named in the URL.
+  const acting = community({ in: 'query', field: 'communityId' });
+  router.get('/players', validate('query', searchPlayerDirectoryQuerySchema), acting, async (request, response) => {
+    const query = request.query as unknown as z.infer<typeof searchPlayerDirectoryQuerySchema>;
+    const result = await directory.search(query);
+    collection(response, result.items, result.pagination);
+  });
+  router.post('/players', validate('body', createPlayerRequestSchema), community({ in: 'body', field: 'communityId' }), idem, async (request, response) => success(response, await directory.create(request.body, request.principal!), 201));
+  router.get('/players/:id', validate('params', idParams), validate('query', actingCommunityQuerySchema), acting, async (request, response) => success(response, await directory.get(String(request.params.id), request.communityId!)));
+  router.patch('/players/:id', validate('params', idParams), validate('query', actingCommunityQuerySchema), validate('body', updatePlayerRequestSchema), acting, async (request, response) => success(response, await directory.updateShared(String(request.params.id), request.communityId!, request.body)));
+  router.post('/players/:id/affiliations', validate('params', idParams), validate('query', actingCommunityQuerySchema), validate('body', addPlayerAffiliationRequestSchema), acting, idem, async (request, response) => success(response, await directory.addAffiliation(String(request.params.id), request.communityId!, request.body, request.principal!)));
+  router.post('/players/:id/affiliations/:affiliationId/end', validate('params', affiliationParams), validate('query', actingCommunityQuerySchema), acting, async (request, response) => success(response, await directory.endAffiliation(String(request.params.id), String(request.params.affiliationId), request.communityId!)));
+  router.get('/communities/:communityId/player-profiles/:playerId', validate('params', profileParams), community('communityId'), async (request, response) => success(response, await directory.getProfile(request.communityId!, String(request.params.playerId))));
+  router.put('/communities/:communityId/player-profiles/:playerId', validate('params', profileParams), validate('body', upsertCommunityPlayerProfileRequestSchema), community('communityId'), async (request, response) => success(response, await directory.upsertProfile(request.communityId!, String(request.params.playerId), request.body)));
+  router.get('/clubs', validate('query', searchClubsQuerySchema), acting, async (request, response) => {
+    const query = request.query as unknown as z.infer<typeof searchClubsQuerySchema>;
+    const result = await directory.searchClubs(query);
+    collection(response, result.items, result.pagination);
+  });
+  router.post('/clubs', validate('body', createClubRequestSchema), community({ in: 'body', field: 'communityId' }), idem, async (request, response) => success(response, await directory.createClub(request.body, request.principal!), 201));
 
   router.get('/categories/:id/registrations', validate('params', idParams), validate('query', listRegistrationsQuerySchema), tenant('category'), async (request, response) => collection(response, await registrations.listRegistrations(String(request.params.id), request.query)));
   router.post('/categories/:id/registrations', validate('params', idParams), validate('body', createRegistrationRequestSchema), tenant('category'), async (request, response) => success(response, await registrations.createRegistration(String(request.params.id), request.body), 201));
   router.patch('/registrations/:id', validate('params', idParams), validate('body', updateRegistrationRequestSchema), tenant('registration'), async (request, response) => success(response, await registrations.updateRegistration(String(request.params.id), request.body)));
   router.post('/registrations/:id/confirm', validate('params', idParams), validate('body', confirmRegistrationRequestSchema), tenant('registration'), idem, async (request, response) => success(response, await registrations.confirmRegistration(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.post('/registrations/:id/refresh-snapshot', validate('params', idParams), tenant('registration'), async (request, response) => success(response, await registrations.refreshRegistrationSnapshot(String(request.params.id))));
   router.post('/registrations/:id/reject', validate('params', idParams), validate('body', rejectRegistrationRequestSchema), tenant('registration'), async (request, response) => success(response, await registrations.setRegistrationStatus(String(request.params.id), 'REJECTED', request.principal!, request.body, request.requestId)));
   router.post('/registrations/:id/waitlist', validate('params', idParams), tenant('registration'), async (request, response) => success(response, await registrations.setRegistrationStatus(String(request.params.id), 'WAITLISTED', request.principal!, undefined, request.requestId)));
   router.delete('/registrations/:id', validate('params', idParams), tenant('registration'), async (request, response) => success(response, await registrations.setRegistrationStatus(String(request.params.id), 'CANCELLED', request.principal!, undefined, request.requestId)));

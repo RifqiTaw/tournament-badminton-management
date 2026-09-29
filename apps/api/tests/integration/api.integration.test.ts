@@ -4,16 +4,23 @@ import {
   bracketRounds,
   bracketSlots,
   brackets,
+  clubs,
   communities,
   communityMemberships,
+  communityPlayerProfiles,
   courts,
   createDatabase,
   groupMemberships,
   groups,
   matches,
   matchSets,
+  playerAffiliations,
+  players,
+  playerStewardships,
   refreshSessions,
+  registrations,
   stages,
+  teamMembers,
   teams,
   testDatabaseUrl,
   tournamentCategories,
@@ -53,7 +60,8 @@ async function resetDatabase(): Promise<void> {
       idempotency_records, refresh_sessions, audit_log, scorer_assignments,
       tie_break_decisions, standings_snapshots, match_sets, matches,
       bracket_slots, bracket_rounds, brackets, group_memberships, groups,
-      stages, team_members, registrations, teams, players,
+      stages, team_members, registrations, teams,
+      player_affiliations, clubs, player_stewardships, community_player_profiles, players,
       tournament_configurations, tournament_categories, courts, tournaments, users
     restart identity cascade
   `);
@@ -878,6 +886,315 @@ describe('tenant isolation (MC-10)', () => {
     const replay = await request(app).post(`/api/v1/invitations/${inviteToken}/accept`).set(bearer(inviteeLogin.token));
     expect(replay.status).toBe(400);
     expect(replay.body.error.code).toBe('VALIDATION_FAILED');
+  });
+});
+
+describe('player directory (global players)', () => {
+  async function organiser(email: string) {
+    const member = await seedMember('ADMIN', email);
+    const { token } = await login(member.email, member.password);
+    return { ...member, token, headers: bearer(token) };
+  }
+
+  async function categoryFor(owner: { token: string; communityId: string }, discipline: 'SINGLES' | 'DOUBLES' = 'SINGLES') {
+    const tournament = await request(app)
+      .post('/api/v1/admin/tournaments')
+      .set(bearer(owner.token))
+      .send({ name: `Open ${randomUUID()}`, slug: `open-${randomUUID()}`, communityId: owner.communityId });
+    expect(tournament.status, JSON.stringify(tournament.body)).toBe(201);
+    const category = await request(app)
+      .post(`/api/v1/admin/tournaments/${tournament.body.data.id as string}/categories`)
+      .set(bearer(owner.token))
+      .send({ name: discipline, code: discipline === 'SINGLES' ? 'S' : 'D', discipline, format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    return category.body.data.id as string;
+  }
+
+  async function createPlayer(owner: { headers: Record<string, string>; communityId: string }, body: Record<string, unknown>, key?: string) {
+    return request(app)
+      .post('/api/v1/admin/players')
+      .set({ ...owner.headers, ...(key === undefined ? {} : { 'Idempotency-Key': key }) })
+      .send({ communityId: owner.communityId, ...body });
+  }
+
+  const privateValues = ['rifqi@private.test', '+62-811-0000', '1999-02-03', 'Knee injury'];
+  const leaks = (payload: unknown) => privateValues.filter((value) => JSON.stringify(payload).includes(value));
+
+  it('creates a global player with creator stewardship and no registration', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const created = await createPlayer(bedahulu, { fullName: 'Rifqi Taufiqurrohman', gradeLabel: 'C2', city: 'Denpasar' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data).toMatchObject({ fullName: 'Rifqi Taufiqurrohman', gradeLabel: 'C2', club: null, isManagedByActingCommunity: true, affiliations: [] });
+
+    const playerId = created.body.data.id as string;
+    const stewards = await connection.db.select().from(playerStewardships).where(eq(playerStewardships.playerId, playerId));
+    expect(stewards).toEqual([expect.objectContaining({ communityId: bedahulu.communityId, grantReason: 'CREATED' })]);
+    expect(await connection.db.select().from(registrations)).toHaveLength(0);
+    expect(await connection.db.select().from(teams)).toHaveLength(0);
+  });
+
+  it('lets another community find and register the same player without duplicating it or gaining stewardship', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const huraHore = await organiser('hura-hore@example.test');
+    const created = await createPlayer(bedahulu, { fullName: 'Rifqi Taufiqurrohman', gradeLabel: 'C2', club: { kind: 'NEW', name: 'PB Bedahulu' } });
+    const playerId = created.body.data.id as string;
+
+    const found = await request(app).get('/api/v1/admin/players').query({ communityId: huraHore.communityId, q: 'rifqi' }).set(huraHore.headers);
+    expect(found.status).toBe(200);
+    expect(found.body.data).toEqual([expect.objectContaining({ id: playerId, gradeLabel: 'C2', club: expect.objectContaining({ name: 'PB Bedahulu' }), isManagedByActingCommunity: false })]);
+
+    const categoryId = await categoryFor(huraHore);
+    const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: playerId });
+    expect(registration.status, JSON.stringify(registration.body)).toBe(201);
+    expect(registration.body.data.players).toEqual([expect.objectContaining({ playerId, fullName: 'Rifqi Taufiqurrohman', source: 'REGISTRATION' })]);
+
+    expect(await connection.db.select().from(players)).toHaveLength(1);
+    const stewards = await connection.db.select().from(playerStewardships).where(eq(playerStewardships.playerId, playerId));
+    expect(stewards.map((row) => row.communityId)).toEqual([bedahulu.communityId]);
+
+    const registered = await request(app).get('/api/v1/admin/players').query({ communityId: huraHore.communityId, scope: 'REGISTERED' }).set(huraHore.headers);
+    expect(registered.body.data.map((row: { id: string }) => row.id)).toEqual([playerId]);
+    const managed = await request(app).get('/api/v1/admin/players').query({ communityId: huraHore.communityId, scope: 'MANAGED' }).set(huraHore.headers);
+    expect(managed.body.data).toEqual([]);
+  });
+
+  it('keeps each community private profile private and shared identity steward-only', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const huraHore = await organiser('hura-hore@example.test');
+    const created = await createPlayer(bedahulu, {
+      fullName: 'Rifqi',
+      privateProfile: { contactEmail: privateValues[0], contactPhone: privateValues[1], birthDate: privateValues[2], gender: 'MALE', notes: privateValues[3] },
+    });
+    const playerId = created.body.data.id as string;
+    expect(leaks(created.body)).toEqual([]);
+
+    const own = await request(app).get(`/api/v1/admin/communities/${bedahulu.communityId}/player-profiles/${playerId}`).set(bedahulu.headers);
+    expect(own.status).toBe(200);
+    expect(own.body.data).toMatchObject({ contactEmail: privateValues[0], gender: 'MALE', notes: privateValues[3] });
+
+    const search = await request(app).get('/api/v1/admin/players').query({ communityId: huraHore.communityId, q: 'Rifqi' }).set(huraHore.headers);
+    const detail = await request(app).get(`/api/v1/admin/players/${playerId}`).query({ communityId: huraHore.communityId }).set(huraHore.headers);
+    expect(detail.status).toBe(200);
+    expect(leaks(search.body)).toEqual([]);
+    expect(leaks(detail.body)).toEqual([]);
+    expect(Object.keys(detail.body.data)).not.toContain('contactEmail');
+
+    // Direct-ID routes cannot bypass privacy, whichever community the caller names.
+    const foreignProfile = await request(app).get(`/api/v1/admin/communities/${bedahulu.communityId}/player-profiles/${playerId}`).set(huraHore.headers);
+    expect(foreignProfile.status).toBe(403);
+    const spoofedActing = await request(app).get(`/api/v1/admin/players/${playerId}`).query({ communityId: bedahulu.communityId }).set(huraHore.headers);
+    expect(spoofedActing.status).toBe(403);
+    const ownEmpty = await request(app).get(`/api/v1/admin/communities/${huraHore.communityId}/player-profiles/${playerId}`).set(huraHore.headers);
+    expect(ownEmpty.status).toBe(200);
+    expect(ownEmpty.body.data).toMatchObject({ contactEmail: null, updatedAt: null });
+    expect(leaks(ownEmpty.body)).toEqual([]);
+
+    const editShared = await request(app).patch(`/api/v1/admin/players/${playerId}`).query({ communityId: huraHore.communityId }).set(huraHore.headers).send({ fullName: 'Hijacked' });
+    expect(editShared.status).toBe(403);
+    expect(editShared.body.error.code).toBe('FORBIDDEN');
+    const affiliate = await request(app).post(`/api/v1/admin/players/${playerId}/affiliations`).query({ communityId: huraHore.communityId }).set(huraHore.headers).send({ club: { kind: 'NEW', name: 'Hura Hore' } });
+    expect(affiliate.status).toBe(403);
+    expect((await connection.db.select().from(players).where(eq(players.id, playerId)))[0]?.fullName).toBe('Rifqi');
+
+    // Hura Hore may keep its own private profile; it never touches Bedahulu's, and
+    // saving it grants no stewardship.
+    const saved = await request(app).put(`/api/v1/admin/communities/${huraHore.communityId}/player-profiles/${playerId}`).set(huraHore.headers).send({ contactPhone: '+62-999', notes: 'Hura Hore note' });
+    expect(saved.status).toBe(200);
+    const profiles = await connection.db.select().from(communityPlayerProfiles).where(eq(communityPlayerProfiles.playerId, playerId));
+    expect(profiles).toHaveLength(2);
+    expect(profiles.find((row) => row.communityId === bedahulu.communityId)).toMatchObject({ contactPhone: privateValues[1], notes: privateValues[3] });
+    expect(await connection.db.select().from(playerStewardships).where(eq(playerStewardships.playerId, playerId))).toHaveLength(1);
+
+    const categoryId = await categoryFor(huraHore);
+    await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: playerId }).expect(201);
+    const listed = await request(app).get(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers);
+    expect(leaks(listed.body)).toEqual([]);
+    expect(JSON.stringify(listed.body)).not.toContain('+62-999');
+
+    const stewardEdit = await request(app).patch(`/api/v1/admin/players/${playerId}`).query({ communityId: bedahulu.communityId }).set(bedahulu.headers).send({ gradeLabel: 'B2' });
+    expect(stewardEdit.status).toBe(200);
+    expect(stewardEdit.body.data.gradeLabel).toBe('B2');
+  });
+
+  it('keeps club independent from community and supports independent players', async () => {
+    const events = await organiser('bali-events@example.test');
+    const bedahulu = await organiser('bedahulu@example.test');
+    const club = await request(app).post('/api/v1/admin/clubs').set(bedahulu.headers).send({ communityId: bedahulu.communityId, name: 'PB Bedahulu', city: 'Gianyar' });
+    expect(club.status).toBe(201);
+    const communityCount = (await connection.db.select().from(communities)).length;
+
+    const affiliated = await createPlayer(events, { fullName: 'Rifqi', club: { kind: 'EXISTING', clubId: club.body.data.id } });
+    expect(affiliated.status).toBe(201);
+    expect(affiliated.body.data.club).toEqual({ id: club.body.data.id, name: 'PB Bedahulu' });
+    expect(affiliated.body.data.affiliations).toEqual([expect.objectContaining({ isPrimary: true, endedAt: null, club: expect.objectContaining({ name: 'PB Bedahulu' }) })]);
+
+    const independent = await createPlayer(events, { fullName: 'Made Independent' });
+    expect(independent.body.data.club).toBeNull();
+    const withNewClub = await createPlayer(events, { fullName: 'Budi', club: { kind: 'NEW', name: 'Hura Hore' } });
+    expect(withNewClub.body.data.club).toEqual(expect.objectContaining({ name: 'Hura Hore' }));
+
+    // Creating a club never creates or links a community.
+    expect((await connection.db.select().from(communities)).length).toBe(communityCount);
+    expect((await connection.db.select().from(clubs)).map((row) => row.name).sort()).toEqual(['Hura Hore', 'PB Bedahulu']);
+    const found = await request(app).get('/api/v1/admin/clubs').query({ communityId: events.communityId, q: 'bedah' }).set(events.headers);
+    expect(found.body.data).toEqual([expect.objectContaining({ name: 'PB Bedahulu', city: 'Gianyar' })]);
+
+    const missingClub = await createPlayer(events, { fullName: 'Ghost', club: { kind: 'EXISTING', clubId: randomUUID() } });
+    expect(missingClub.status).toBe(404);
+    expect(await connection.db.select().from(players).where(eq(players.fullName, 'Ghost'))).toHaveLength(0);
+  });
+
+  it('registers doubles across communities and preserves distinct-player validation', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const huraHore = await organiser('hura-hore@example.test');
+    const one = (await createPlayer(bedahulu, { fullName: 'Rifqi' })).body.data.id as string;
+    const two = (await createPlayer(huraHore, { fullName: 'Made' })).body.data.id as string;
+    const categoryId = await categoryFor(huraHore, 'DOUBLES');
+
+    const same = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: one, playerTwoId: one });
+    expect(same.status).toBe(400);
+    const single = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: one });
+    expect(single.status).toBe(400);
+
+    const pair = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: one, playerTwoId: two });
+    expect(pair.status, JSON.stringify(pair.body)).toBe(201);
+    const confirmed = await request(app).post(`/api/v1/admin/registrations/${pair.body.data.id as string}/confirm`).set(huraHore.headers).send({});
+    expect(confirmed.status).toBe(200);
+    const teamsList = await request(app).get(`/api/v1/admin/categories/${categoryId}/teams`).set(huraHore.headers);
+    expect(teamsList.body.data[0]).toMatchObject({ displayName: 'Rifqi / Made', members: [{ position: 1, player: expect.objectContaining({ id: one }) }, { position: 2, player: expect.objectContaining({ id: two }) }] });
+  });
+
+  it('keeps a quick-created player when registration fails and never duplicates it on retry', async () => {
+    const huraHore = await organiser('hura-hore@example.test');
+    const categoryId = await categoryFor(huraHore, 'DOUBLES');
+    const created = await createPlayer(huraHore, { fullName: 'Quick Player' }, 'quick-create-1');
+    expect(created.status).toBe(201);
+    const playerId = created.body.data.id as string;
+
+    const failed = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(huraHore.headers).send({ playerOneId: playerId });
+    expect(failed.status).toBe(400);
+
+    const retried = await createPlayer(huraHore, { fullName: 'Quick Player' }, 'quick-create-1');
+    expect(retried.status).toBe(201);
+    expect(retried.body.data.id).toBe(playerId);
+    expect(await connection.db.select().from(players)).toHaveLength(1);
+    expect(await connection.db.select().from(playerStewardships)).toHaveLength(1);
+  });
+
+  it('never rewrites confirmed history when the master player changes', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const created = await createPlayer(bedahulu, { fullName: 'Rifqi', gradeLabel: 'C2', club: { kind: 'NEW', name: 'PB Bedahulu' } });
+    const playerId = created.body.data.id as string;
+    const categoryId = await categoryFor(bedahulu);
+    const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(bedahulu.headers).send({ playerOneId: playerId });
+    await request(app).post(`/api/v1/admin/registrations/${registration.body.data.id as string}/confirm`).set(bedahulu.headers).send({}).expect(200);
+
+    await request(app).patch(`/api/v1/admin/players/${playerId}`).query({ communityId: bedahulu.communityId }).set(bedahulu.headers).send({ fullName: 'Rifqi T.', gradeLabel: 'B2' }).expect(200);
+    const moved = await request(app).post(`/api/v1/admin/players/${playerId}/affiliations`).query({ communityId: bedahulu.communityId }).set(bedahulu.headers).send({ club: { kind: 'NEW', name: 'PB Sanur' } });
+    expect(moved.status).toBe(200);
+    expect(moved.body.data.club).toEqual(expect.objectContaining({ name: 'PB Sanur' }));
+    expect(moved.body.data.affiliations).toEqual([
+      expect.objectContaining({ club: expect.objectContaining({ name: 'PB Sanur' }), endedAt: null }),
+      expect.objectContaining({ club: expect.objectContaining({ name: 'PB Bedahulu' }), endedAt: expect.any(String) }),
+    ]);
+
+    const teamsList = await request(app).get(`/api/v1/admin/categories/${categoryId}/teams`).set(bedahulu.headers);
+    expect(teamsList.body.data[0]).toMatchObject({ displayName: 'Rifqi', clubName: 'PB Bedahulu' });
+    expect(teamsList.body.data[0].members[0].player).toMatchObject({ id: playerId, fullName: 'Rifqi', gradeLabel: 'C2', club: 'PB Bedahulu' });
+    const regs = await request(app).get(`/api/v1/admin/categories/${categoryId}/registrations`).set(bedahulu.headers);
+    expect(regs.body.data[0].players[0]).toMatchObject({ fullName: 'Rifqi', gradeLabel: 'C2', club: expect.objectContaining({ name: 'PB Bedahulu' }) });
+    const stored = await connection.db.select().from(teamMembers);
+    expect(stored[0]?.snapshot).toMatchObject({ fullName: 'Rifqi', gradeLabel: 'C2' });
+
+    const refreshConfirmed = await request(app).post(`/api/v1/admin/registrations/${registration.body.data.id as string}/refresh-snapshot`).set(bedahulu.headers);
+    expect(refreshConfirmed.status).toBe(409);
+  });
+
+  it('refreshes a pending snapshot only on explicit request', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const playerId = (await createPlayer(bedahulu, { fullName: 'Rifqi', gradeLabel: 'C2' })).body.data.id as string;
+    const categoryId = await categoryFor(bedahulu);
+    const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(bedahulu.headers).send({ playerOneId: playerId });
+    await request(app).patch(`/api/v1/admin/players/${playerId}`).query({ communityId: bedahulu.communityId }).set(bedahulu.headers).send({ gradeLabel: 'C1' }).expect(200);
+
+    const untouched = await request(app).get(`/api/v1/admin/categories/${categoryId}/registrations`).set(bedahulu.headers);
+    expect(untouched.body.data[0].players[0]).toMatchObject({ gradeLabel: 'C2', source: 'REGISTRATION' });
+    const refreshed = await request(app).post(`/api/v1/admin/registrations/${registration.body.data.id as string}/refresh-snapshot`).set(bedahulu.headers);
+    expect(refreshed.status).toBe(200);
+    expect(refreshed.body.data.players[0]).toMatchObject({ gradeLabel: 'C1', source: 'REFRESH' });
+  });
+
+  it('paginates the directory in the database and hides archived players from new selection', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    for (const fullName of ['Ayu', 'Budi', 'Citra']) await createPlayer(bedahulu, { fullName });
+    const first = await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId, pageSize: 2 }).set(bedahulu.headers);
+    expect(first.body.data.map((row: { fullName: string }) => row.fullName)).toEqual(['Ayu', 'Budi']);
+    expect(first.body.meta.pagination).toEqual({ page: 1, pageSize: 2, total: 3, totalPages: 2 });
+    const second = await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId, pageSize: 2, page: 2 }).set(bedahulu.headers);
+    expect(second.body.data.map((row: { fullName: string }) => row.fullName)).toEqual(['Citra']);
+
+    const citra = (await connection.db.select().from(players).where(eq(players.fullName, 'Citra')))[0]!;
+    await connection.db.update(players).set({ deletedAt: new Date().toISOString() }).where(eq(players.id, citra.id));
+    const afterArchive = await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId, q: 'citra' }).set(bedahulu.headers);
+    expect(afterArchive.body.data).toEqual([]);
+    const categoryId = await categoryFor(bedahulu);
+    const archived = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(bedahulu.headers).send({ playerOneId: citra.id });
+    expect(archived.status).toBe(404);
+
+    const outsider = await seedUser('outsider@example.test');
+    const { token } = await login(outsider.email, outsider.password);
+    const denied = await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId }).set(bearer(token));
+    expect(denied.status).toBe(403);
+    const unscoped = await request(app).get('/api/v1/admin/players').set(bedahulu.headers);
+    expect(unscoped.status).toBe(400);
+  });
+
+  it('grants directory access only to organisers and private data only through the named community', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const created = await createPlayer(bedahulu, { fullName: 'Rifqi', privateProfile: { contactEmail: privateValues[0], notes: privateValues[3] } }, 'private-create');
+    const playerId = created.body.data.id as string;
+    const replay = await createPlayer(bedahulu, { fullName: 'Rifqi', privateProfile: { contactEmail: privateValues[0], notes: privateValues[3] } }, 'private-create');
+    expect(replay.body.data.id).toBe(playerId);
+    expect(leaks(replay.body)).toEqual([]);
+
+    // A MEMBER of the community, a scorer with no membership, and an anonymous caller
+    // have no organiser directory privileges.
+    const member = await seedUser('member@example.test');
+    await grantMembership(bedahulu.communityId, member.id, 'MEMBER');
+    const memberHeaders = bearer((await login(member.email, member.password)).token);
+    expect((await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId }).set(memberHeaders)).status).toBe(403);
+    expect((await request(app).post('/api/v1/admin/players').set(memberHeaders).send({ communityId: bedahulu.communityId, fullName: 'X' })).status).toBe(403);
+    expect((await request(app).get(`/api/v1/admin/communities/${bedahulu.communityId}/player-profiles/${playerId}`).set(memberHeaders)).status).toBe(403);
+    const scorer = await seedUser('scorer-only@example.test');
+    const scorerHeaders = bearer((await login(scorer.email, scorer.password)).token);
+    expect((await request(app).get(`/api/v1/admin/players/${playerId}`).query({ communityId: bedahulu.communityId }).set(scorerHeaders)).status).toBe(403);
+    expect((await request(app).get('/api/v1/admin/players').query({ communityId: bedahulu.communityId })).status).toBe(401);
+
+    // A user who administers BOTH communities still gets private data only for the
+    // community explicitly named in the request.
+    const huraHore = await organiser('hura-hore@example.test');
+    await grantMembership(bedahulu.communityId, huraHore.id, 'ADMIN');
+    const viaHura = await request(app).get(`/api/v1/admin/communities/${huraHore.communityId}/player-profiles/${playerId}`).set(huraHore.headers);
+    expect(viaHura.status).toBe(200);
+    expect(leaks(viaHura.body)).toEqual([]);
+    const detailViaHura = await request(app).get(`/api/v1/admin/players/${playerId}`).query({ communityId: huraHore.communityId }).set(huraHore.headers);
+    expect(detailViaHura.body.data.isManagedByActingCommunity).toBe(false);
+    expect(leaks(detailViaHura.body)).toEqual([]);
+    const viaBedahulu = await request(app).get(`/api/v1/admin/communities/${bedahulu.communityId}/player-profiles/${playerId}`).set(huraHore.headers);
+    expect(viaBedahulu.body.data).toMatchObject({ contactEmail: privateValues[0] });
+    const editViaHura = await request(app).patch(`/api/v1/admin/players/${playerId}`).query({ communityId: huraHore.communityId }).set(huraHore.headers).send({ gradeLabel: 'A1' });
+    expect(editViaHura.status).toBe(403);
+  });
+
+  it('ends an affiliation, leaving an independent player with history', async () => {
+    const bedahulu = await organiser('bedahulu@example.test');
+    const created = await createPlayer(bedahulu, { fullName: 'Rifqi', club: { kind: 'NEW', name: 'PB Bedahulu' } });
+    const affiliationId = created.body.data.affiliations[0].id as string;
+    const ended = await request(app).post(`/api/v1/admin/players/${created.body.data.id as string}/affiliations/${affiliationId}/end`).query({ communityId: bedahulu.communityId }).set(bedahulu.headers);
+    expect(ended.status).toBe(200);
+    expect(ended.body.data.club).toBeNull();
+    expect(ended.body.data.affiliations).toEqual([expect.objectContaining({ id: affiliationId, endedAt: expect.any(String) })]);
+    expect(await connection.db.select().from(playerAffiliations)).toHaveLength(1);
   });
 });
 

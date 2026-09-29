@@ -19,6 +19,8 @@
     "db:migrate": "npm run db:migrate --workspace @tournament/database",
     "db:seed": "npm run db:seed --workspace @tournament/database",
     "db:seed:admin": "npm run db:seed:admin --workspace @tournament/database",
+    "db:backfill:players": "npm run db:backfill:players --workspace @tournament/database",
+    "db:audit:players": "npm run db:audit:players --workspace @tournament/database",
     "db:test": "npm run db:migrate:test --workspace @tournament/database && npm run test:integration --workspace @tournament/database"
   },
   "devDependencies": {
