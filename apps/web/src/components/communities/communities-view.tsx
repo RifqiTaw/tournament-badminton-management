@@ -5,7 +5,7 @@ import {
   createCommunityRequestSchema,
   type CreateCommunityRequest,
 } from "@tournament/contracts";
-import { Plus, Users } from "lucide-react";
+import { ClipboardList, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -41,10 +41,13 @@ import {
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { EmptyState } from "@/components/ui/states";
+import { useAdminResource } from "@/hooks/use-admin-resource";
 import { communitiesApi } from "@/lib/api/communities";
+import { scorerApi } from "@/lib/api/scorer";
 
 export function CommunitiesView() {
   const {
+    api,
     communities,
     communitiesStatus,
     currentCommunityId,
@@ -52,6 +55,10 @@ export function CommunitiesView() {
   } = useAuth();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const assignedMatches = useAdminResource(
+    () => scorerApi.assigned(api).then((result) => result.data),
+    [api],
+  );
 
   function switchTo(communityId: string) {
     setCurrentCommunityId(communityId);
@@ -89,6 +96,28 @@ export function CommunitiesView() {
           </Dialog>
         }
       />
+      {assignedMatches.data && assignedMatches.data.length > 0 && (
+        <Card className="mb-6 border-emerald-200 bg-emerald-50">
+          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
+            <div>
+              <p className="font-semibold text-emerald-900">
+                You have {assignedMatches.data.length} assigned match
+                {assignedMatches.data.length === 1 ? "" : "es"}
+              </p>
+              <p className="text-sm text-emerald-700">
+                Open the scorer workspace to start or continue recording
+                results.
+              </p>
+            </div>
+            <Button asChild>
+              <Link href="/scorer">
+                <ClipboardList className="size-4" />
+                Go to scorer workspace
+              </Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
       {communitiesStatus !== "ready" ? (
         <p className="text-sm text-slate-500">Loading your communities…</p>
       ) : communities.length === 0 ? (

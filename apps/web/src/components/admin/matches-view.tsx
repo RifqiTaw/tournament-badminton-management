@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { errorMessage } from '@/components/admin/feedback';
 import { Field, selectClassName } from '@/components/admin/form-field';
+import { TournamentPicker } from '@/components/admin/tournament-picker';
 import { useAuth } from '@/components/auth/auth-provider';
 import { PageHeading } from '@/components/page-heading';
 import { Badge } from '@/components/ui/badge';
@@ -24,11 +25,13 @@ export function MatchesView() {
   const tournamentId = searchParams.get('tournamentId') ?? undefined;
   const categoryId = searchParams.get('categoryId') ?? undefined;
   const [status, setStatus] = useState('');
-  const resource = useAdminResource(() => adminApi.matches.list(api, { tournamentId, categoryId, status: status || undefined } as Parameters<typeof adminApi.matches.list>[1]).then((result) => result.data), [api, tournamentId, categoryId, status]);
+  const hasFilter = tournamentId !== undefined || categoryId !== undefined;
+  const resource = useAdminResource(() => hasFilter ? adminApi.matches.list(api, { tournamentId, categoryId, status: status || undefined } as Parameters<typeof adminApi.matches.list>[1]).then((result) => result.data) : Promise.resolve([]), [api, tournamentId, categoryId, status, hasFilter]);
   const subscription = categoryId === undefined
     ? tournamentId === undefined ? null : { scope: 'TOURNAMENT' as const, id: tournamentId }
     : { scope: 'CATEGORY' as const, id: categoryId };
   useRealtimeInvalidation(subscription, () => { void resource.reload(); });
+  if (!hasFilter) return <><PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." /><TournamentPicker description="Choose a tournament to view its matches." linkFor={(id) => `/admin/matches?tournamentId=${id}`} /></>;
   return <><PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." /><div className="mb-5 max-w-xs"><Field label="Status filter"><select className={selectClassName} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="SCHEDULED">Scheduled</option><option value="READY">Ready</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></select></Field></div>{resource.loading ? <LoadingState label="Loading matches…" /> : resource.error ? <ErrorState description={errorMessage(resource.error)} /> : resource.data?.length === 0 ? <EmptyState title="No matches found" /> : <MatchTable matches={resource.data ?? []} tournamentId={tournamentId} />}</>;
 }
 
