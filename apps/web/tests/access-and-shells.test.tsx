@@ -46,7 +46,8 @@ describe('route access and responsive shells', () => {
   it('keeps the public tournament shell accessible without a session', () => {
     render(<PublicShell><p>Published tournaments</p></PublicShell>);
     expect(screen.getByText('Published tournaments')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Staff sign in' })).toHaveAttribute('href', '/login');
+    // Sign-in is open to everyone; organiser authority comes from community membership.
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
   });
 
   it('renders the responsive admin and scorer navigation foundations', () => {
