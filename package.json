@@ -13,7 +13,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
     "build": "npm run build --workspace @tournament/domain --workspace @tournament/contracts --workspace @tournament/database --workspace @tournament/api --workspace @tournament/web",
-    "postinstall": "npm run build && npm run db:migrate",
+    "postinstall": "node scripts/postinstall.js",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:generate": "npm run db:generate --workspace @tournament/database",
