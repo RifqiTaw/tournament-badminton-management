@@ -19,6 +19,10 @@ const environmentSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    MIGRATE_ON_START: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((value) => value === 'true'),
   })
   // The refresh token is an httpOnly cookie; without `Secure` it would be transmitted
   // over plain HTTP too. `COOKIE_SECURE` defaults to `false` so local HTTP development
