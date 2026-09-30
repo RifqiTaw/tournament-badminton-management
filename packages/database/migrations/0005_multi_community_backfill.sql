@@ -37,7 +37,7 @@ BEGIN
 
   INSERT INTO community_memberships (id, community_id, user_id, role, created_at, updated_at)
   SELECT
-    gen_random_uuid(),
+    md5(random()::text || clock_timestamp()::text)::uuid,
     default_community_id,
     u.id,
     CASE WHEN u.role = 'ADMIN' THEN 'OWNER' ELSE 'MEMBER' END::community_role,

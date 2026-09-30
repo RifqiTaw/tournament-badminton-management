@@ -9,6 +9,7 @@ import {
   bracketRounds,
   bracketSlots,
   courts,
+  lockAdvisoryKey,
   lockMatchById,
   matchFromPersistence,
   matches,
@@ -241,7 +242,7 @@ export function createMatchService(context: ApplicationContext) {
         const teamIds = [row.homeTeamId, row.awayTeamId].filter((teamId): teamId is string => teamId !== null);
         if (teamIds.length > 0) {
           for (const teamId of [...teamIds].sort()) {
-            await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`live-team:${teamId}`}, 0))`);
+            await lockAdvisoryKey(transaction, `live-team:${teamId}`);
           }
           const teamConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), or(inArray(matches.homeTeamId, teamIds), inArray(matches.awayTeamId, teamIds)))).limit(1);
           if (teamConflict.length > 0) fail('TEAM_ALREADY_PLAYING', 'A team is already playing another live match');

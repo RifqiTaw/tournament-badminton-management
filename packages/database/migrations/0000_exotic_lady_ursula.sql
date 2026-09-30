@@ -227,8 +227,7 @@ CREATE TABLE "scorer_assignments" (
 	"tournament_id" uuid NOT NULL,
 	"court_id" uuid,
 	"category_id" uuid,
-	"assigned_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "uniq_scorer_assignment_scope" UNIQUE NULLS NOT DISTINCT("user_id","tournament_id","court_id","category_id")
+	"assigned_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "stages" (
@@ -492,4 +491,4 @@ $$ LANGUAGE plpgsql;
 --> statement-breakpoint
 CREATE TRIGGER audit_log_append_only
 BEFORE UPDATE OR DELETE ON audit_log
-FOR EACH ROW EXECUTE FUNCTION prevent_audit_log_mutation();
+FOR EACH ROW EXECUTE PROCEDURE prevent_audit_log_mutation();

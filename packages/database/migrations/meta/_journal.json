@@ -64,6 +64,13 @@
       "when": 1790676771833,
       "tag": "0008_player_directory_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1790809548676,
+      "tag": "0009_scorer_assignment_scope_index",
+      "breakpoints": true
     }
   ]
 }

@@ -22,12 +22,19 @@ export async function lockMatchById(transaction: Transaction, matchId: string) {
   return rows[0];
 }
 
+/**
+ * Transaction-scoped advisory lock on an arbitrary string key. The 64-bit lock id is taken from
+ * md5 rather than hashtextextended(), which only exists on PostgreSQL 11+.
+ */
+export async function lockAdvisoryKey(transaction: Transaction, key: string): Promise<void> {
+  await transaction.execute(sql`select pg_advisory_xact_lock(('x' || substr(md5(${key}), 1, 16))::bit(64)::bigint)`);
+}
+
 /** Acquires a transaction-scoped lock for serial allocation within an ownership scope. */
 export async function lockConfigurationScope(
   transaction: Transaction,
   tournamentId: string,
   categoryId: string | null,
 ): Promise<void> {
-  const scope = `${tournamentId}:${categoryId ?? 'default'}`;
-  await transaction.execute(sql`select pg_advisory_xact_lock(hashtextextended(${scope}, 0))`);
+  await lockAdvisoryKey(transaction, `${tournamentId}:${categoryId ?? 'default'}`);
 }
