@@ -2,13 +2,13 @@ import { randomBytes } from 'node:crypto';
 
 import type { LoginRequest, RegisterRequest } from '@tournament/contracts';
 import { communities, communityMemberships, refreshSessions, scorerAssignments, users } from '@tournament/database';
-import argon2 from 'argon2';
 import { and, eq, gt, isNull } from 'drizzle-orm';
 import { SignJWT, jwtVerify } from 'jose';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { hashValue, toIsoString } from './context.js';
 import { fail } from './errors.js';
+import { hashPassword, verifyPassword } from './passwords.js';
 
 function jwtKey(secret: string): Uint8Array {
   return new TextEncoder().encode(secret);
@@ -67,7 +67,7 @@ export function createAuthService(context: ApplicationContext) {
       });
       if (existing !== undefined) fail('VALIDATION_FAILED', 'An account with this email already exists');
 
-      const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
+      const passwordHash = await hashPassword(input.password);
       const rows = await context.db.insert(users).values({
         id: context.id(),
         email: input.email.toLowerCase(),
@@ -85,7 +85,7 @@ export function createAuthService(context: ApplicationContext) {
       const user = await context.db.query.users.findFirst({
         where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
       });
-      if (user === undefined || !user.isActive || !(await argon2.verify(user.passwordHash, input.password))) {
+      if (user === undefined || !user.isActive || !(await verifyPassword(user.passwordHash, input.password))) {
         fail('UNAUTHORIZED', 'Invalid email or password');
       }
 
