@@ -931,7 +931,13 @@ export const scorerAssignments = pgTable(
   (table) => [
     foreignKey({ name: 'fk_assignments_court_tournament', columns: [table.courtId, table.tournamentId], foreignColumns: [courts.id, courts.tournamentId] }).onDelete('cascade'),
     foreignKey({ name: 'fk_assignments_category_tournament', columns: [table.categoryId, table.tournamentId], foreignColumns: [tournamentCategories.id, tournamentCategories.tournamentId] }).onDelete('cascade'),
-    unique('uniq_scorer_assignment_scope').on(table.userId, table.tournamentId, table.courtId, table.categoryId).nullsNotDistinct(),
+    // Equivalent to UNIQUE NULLS NOT DISTINCT, which needs PostgreSQL 15+; this works on older servers.
+    uniqueIndex('uniq_scorer_assignment_scope').on(
+      table.userId,
+      table.tournamentId,
+      sql`coalesce(${table.courtId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+      sql`coalesce(${table.categoryId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
     index('idx_scorer_assignments_user').on(table.userId, table.tournamentId),
   ],
 );

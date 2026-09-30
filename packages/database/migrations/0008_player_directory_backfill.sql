@@ -15,7 +15,7 @@
 
 -- 1. The provenance community becomes the initial steward.
 INSERT INTO player_stewardships (id, community_id, player_id, grant_reason, granted_by, granted_at)
-SELECT gen_random_uuid(), p.community_id, p.id, 'BACKFILL_PROVENANCE', NULL, p.created_at
+SELECT md5(random()::text || clock_timestamp()::text)::uuid, p.community_id, p.id, 'BACKFILL_PROVENANCE', NULL, p.created_at
 FROM players p
 WHERE p.community_id IS NOT NULL
 ON CONFLICT (community_id, player_id) DO NOTHING;
@@ -23,7 +23,7 @@ ON CONFLICT (community_id, player_id) DO NOTHING;
 
 -- 2. Private fields move to the provenance community's private profile only.
 INSERT INTO community_player_profiles (id, community_id, player_id, contact_email, contact_phone, birth_date, gender, notes, created_at, updated_at)
-SELECT gen_random_uuid(), p.community_id, p.id, p.contact_email, p.contact_phone, p.birth_date, p.gender, NULL, p.created_at, now()
+SELECT md5(random()::text || clock_timestamp()::text)::uuid, p.community_id, p.id, p.contact_email, p.contact_phone, p.birth_date, p.gender, NULL, p.created_at, now()
 FROM players p
 WHERE p.community_id IS NOT NULL
   AND (p.contact_email IS NOT NULL OR p.contact_phone IS NOT NULL OR p.birth_date IS NOT NULL OR p.gender IS NOT NULL)
