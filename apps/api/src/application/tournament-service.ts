@@ -15,6 +15,7 @@ import type {
 import {
   auditLog,
   courts,
+  externalLinks,
   matches,
   standingsSnapshots,
   stages,
@@ -23,6 +24,7 @@ import {
   tournamentConfigurations,
   tournaments,
 } from '@tournament/database';
+import type { Transaction } from '@tournament/database';
 import {
   DEFAULT_EXAMPLE_CONFIGURATION,
   applyConfigurationChange,
@@ -35,9 +37,14 @@ import {
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, max, ne, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
-import { toIsoStringOrNull } from './context.js';
+import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
+
+/** Tournament statuses in which categories may still be added. */
+export function acceptsCategories(status: typeof tournaments.$inferSelect['status']): boolean {
+  return status === 'DRAFT' || status === 'REGISTRATION_OPEN';
+}
 
 function configurationDocuments(configuration: TournamentConfiguration) {
   return {
@@ -169,7 +176,16 @@ export function createTournamentService(context: ApplicationContext) {
       courts: courtRows.map((court) => ({ id: court.id, name: court.name, displayOrder: court.displayOrder, status: court.status })),
       categoryCount: categoryCounts[0]?.value ?? 0,
     };
-    return admin ? { ...value, drawSeed: row.drawSeed, hasBeenReopened: row.hasBeenReopened, createdBy: row.createdBy, communityId: row.communityId } : value;
+    if (!admin) return value;
+    const link = (await context.db.select({ externalId: externalLinks.externalId, lastSyncedAt: externalLinks.lastSyncedAt }).from(externalLinks).where(and(eq(externalLinks.entityType, 'EVENT'), eq(externalLinks.localId, row.id), eq(externalLinks.scopeId, row.communityId))).limit(1))[0];
+    return {
+      ...value,
+      drawSeed: row.drawSeed,
+      hasBeenReopened: row.hasBeenReopened,
+      createdBy: row.createdBy,
+      communityId: row.communityId,
+      tms: link === undefined ? null : { eventId: Number(link.externalId), lastSyncedAt: toIsoString(link.lastSyncedAt) },
+    };
   }
 
   async function categoryDetail(row: typeof tournamentCategories.$inferSelect, admin: boolean) {
@@ -220,7 +236,7 @@ export function createTournamentService(context: ApplicationContext) {
     return configurationFromRow(row);
   }
 
-  return {
+  const service = {
     async listTournaments(query: ListTournamentsQuery, publicOnly = false) {
       const filters = [
         ...(query.status === undefined ? [] : [eq(tournaments.status, query.status)]),
@@ -244,10 +260,13 @@ export function createTournamentService(context: ApplicationContext) {
       return detail(row, false);
     },
 
-    async createTournament(input: CreateTournamentRequest, actor: Principal, requestId?: string) {
+    /**
+     * Inserts a tournament (with its default configuration and audit row) inside the
+     * caller's transaction. The caller publishes realtime changes after commit.
+     */
+    async insertTournament(transaction: Transaction, input: CreateTournamentRequest, actor: Principal, requestId?: string) {
       const id = context.id();
-      const created = await context.db.transaction(async (transaction) => {
-        const rows = await transaction.insert(tournaments).values({
+      const rows = await transaction.insert(tournaments).values({
           id,
           communityId: input.communityId,
           slug: input.slug,
@@ -260,14 +279,17 @@ export function createTournamentService(context: ApplicationContext) {
           timezone: input.timezone,
           drawSeed: input.drawSeed ?? randomInt(0, 2_147_483_647),
           createdBy: actor.id,
-        }).returning();
-        const row = rows[0];
-        if (row === undefined) fail('INTERNAL_ERROR', 'Tournament insert returned no row');
-        await createConfigurationVersion(transaction, id, null, DEFAULT_EXAMPLE_CONFIGURATION);
-        await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'TOURNAMENT', entityId: id, tournamentId: id, afterState: row, requestId });
-        return detail(row, true);
-      });
-      await context.realtime.tournamentChanged(id);
+      }).returning();
+      const row = rows[0];
+      if (row === undefined) fail('INTERNAL_ERROR', 'Tournament insert returned no row');
+      await createConfigurationVersion(transaction, id, null, DEFAULT_EXAMPLE_CONFIGURATION);
+      await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'TOURNAMENT', entityId: id, tournamentId: id, afterState: row, requestId });
+      return row;
+    },
+
+    async createTournament(input: CreateTournamentRequest, actor: Principal, requestId?: string) {
+      const created = await context.db.transaction(async (transaction) => detail(await service.insertTournament(transaction, input, actor, requestId), true));
+      await context.realtime.tournamentChanged(created.id);
       return created;
     },
 
@@ -362,14 +384,16 @@ export function createTournamentService(context: ApplicationContext) {
       return categoryDetail(category, admin);
     },
 
-    async createCategory(tournamentId: string, input: CreateCategoryRequest, actor: Principal, requestId?: string) {
-      const tournament = await loadTournament(tournamentId);
-      if (tournament.status !== 'DRAFT' && tournament.status !== 'REGISTRATION_OPEN') fail('INVALID_STATE_TRANSITION', 'Categories can only be created before registration closes');
+    /**
+     * Inserts a category (with its configuration and audit row) inside the caller's
+     * transaction. The caller checks the tournament still accepts categories and
+     * publishes realtime changes after commit.
+     */
+    async insertCategory(transaction: Transaction, tournamentId: string, input: CreateCategoryRequest, actor: Principal, requestId?: string) {
       const configuration = input.configuration ?? defaultForFormat(input.format);
       unwrapDomain(validateStructure(configuration));
       const id = context.id();
-      const row = await context.db.transaction(async (transaction) => {
-        const inserted = await transaction.insert(tournamentCategories).values({
+      const inserted = await transaction.insert(tournamentCategories).values({
           id,
           tournamentId,
           name: input.name,
@@ -379,14 +403,19 @@ export function createTournamentService(context: ApplicationContext) {
           minTeams: input.minTeams,
           maxTeams: input.maxTeams,
           displayOrder: input.displayOrder ?? 0,
-        }).returning();
-        const created = inserted[0];
-        if (created === undefined) fail('INTERNAL_ERROR', 'Category insert returned no row');
-        await createConfigurationVersion(transaction, tournamentId, id, configuration);
-        await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'CATEGORY', entityId: id, tournamentId, categoryId: id, afterState: created, requestId });
-        return created;
-      });
-      await context.realtime.categoryChanged(id);
+      }).returning();
+      const created = inserted[0];
+      if (created === undefined) fail('INTERNAL_ERROR', 'Category insert returned no row');
+      await createConfigurationVersion(transaction, tournamentId, id, configuration);
+      await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'CATEGORY', entityId: id, tournamentId, categoryId: id, afterState: created, requestId });
+      return created;
+    },
+
+    async createCategory(tournamentId: string, input: CreateCategoryRequest, actor: Principal, requestId?: string) {
+      const tournament = await loadTournament(tournamentId);
+      if (!acceptsCategories(tournament.status)) fail('INVALID_STATE_TRANSITION', 'Categories can only be created before registration closes');
+      const row = await context.db.transaction((transaction) => service.insertCategory(transaction, tournamentId, input, actor, requestId));
+      await context.realtime.categoryChanged(row.id);
       return categoryDetail(row, true);
     },
 
@@ -511,6 +540,7 @@ export function createTournamentService(context: ApplicationContext) {
       return context.db.select().from(auditLog).where(filters.length === 0 ? undefined : and(...filters)).orderBy(desc(auditLog.occurredAt));
     },
   };
+  return service;
 }
 
 export type TournamentService = ReturnType<typeof createTournamentService>;

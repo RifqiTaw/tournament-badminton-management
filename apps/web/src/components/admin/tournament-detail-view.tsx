@@ -1,7 +1,13 @@
 "use client";
 
 import { updateTournamentRequestSchema } from "@tournament/contracts";
-import { CalendarRange, ListChecks, MapPin, Settings2 } from "lucide-react";
+import {
+  CalendarRange,
+  ListChecks,
+  MapPin,
+  RefreshCw,
+  Settings2,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -10,6 +16,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
+import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
 import { PageHeading } from "@/components/page-heading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -126,6 +133,27 @@ export function TournamentDetailView({
         description={`${tournament.slug} · ${tournament.timezone}`}
         action={<Badge>{tournament.status.replaceAll("_", " ")}</Badge>}
       />
+      {tournament.tms && (
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+          <p>
+            Registrations come from TMS event #{tournament.tms.eventId} · last
+            synced {new Date(tournament.tms.lastSyncedAt).toLocaleString()}.
+            Refresh to pull new payments, pairs and withdrawals.
+          </p>
+          <TmsSyncDialog
+            communityId={tournament.communityId}
+            eventId={tournament.tms.eventId}
+            eventName={tournament.name}
+            onSynced={() => void resource.reload()}
+            trigger={
+              <Button size="sm" variant="outline">
+                <RefreshCw className="size-4" />
+                Refresh from TMS
+              </Button>
+            }
+          />
+        </div>
+      )}
       <div className="mb-6 grid gap-3 sm:grid-cols-3">
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/categories`}

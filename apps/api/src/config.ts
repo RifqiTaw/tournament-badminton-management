@@ -2,6 +2,9 @@ import { z } from 'zod';
 
 const portSchema = z.coerce.number().int().min(1).max(65535);
 
+/** `KEY=` in an env file means "not set", not an empty value. */
+const emptyAsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (value === '' ? undefined : value), schema);
+
 const environmentSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -19,6 +22,9 @@ const environmentSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((value) => value === 'true'),
+    /** TMS registration app. Both unset disables the integration (its routes answer INTEGRATION_NOT_CONFIGURED). */
+    TMS_API_BASE_URL: emptyAsUnset(z.string().url().optional()),
+    TMS_API_PASSKEY: emptyAsUnset(z.string().min(1).optional()),
     MIGRATE_ON_START: z
       .enum(['true', 'false'])
       .default('false')

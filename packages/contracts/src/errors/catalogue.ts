@@ -288,6 +288,18 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'This action is audited and requires a written reason',
     retryable: false,
   },
+  INTEGRATION_NOT_CONFIGURED: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The external integration is not configured on this server',
+    retryable: false,
+  },
+  INTEGRATION_FAILED: {
+    status: 500,
+    category: ErrorCategory.INTERNAL,
+    summary: 'The external system failed or returned unreadable data',
+    retryable: true,
+  },
   RATE_LIMITED: {
     status: 429,
     category: ErrorCategory.INTERNAL,

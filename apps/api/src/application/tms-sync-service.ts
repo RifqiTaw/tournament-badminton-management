@@ -1,0 +1,620 @@
+import type { Discipline, TmsCategoryPlan, TmsEventSummary, TmsSkippedRegistration, TmsSyncPlan } from '@tournament/contracts';
+import type { Database, Transaction } from '@tournament/database';
+import {
+  clubs,
+  communities,
+  communityPlayerProfiles,
+  externalLinks,
+  playerAffiliations,
+  players,
+  playerStewardships,
+  registrations,
+  teamMembers,
+  teams,
+  tournamentCategories,
+  tournaments,
+} from '@tournament/database';
+import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+
+import { tmsPlayerSchema, tmsRegistrationSchema, type TmsClient, type TmsEvent, type TmsPlayer } from '../integrations/tms-client.js';
+import type { ApplicationContext, Principal } from './context.js';
+import { toIsoString } from './context.js';
+import { fail } from './errors.js';
+import { writeAudit } from './persistence.js';
+import type { RegistrationService } from './registration-service.js';
+import { acceptsCategories, type TournamentService } from './tournament-service.js';
+
+type Queryable = Database | Transaction;
+type EntityType = 'EVENT' | 'CATEGORY' | 'REGISTRATION' | 'PLAYER' | 'CLUB';
+type RegistrationRow = typeof registrations.$inferSelect;
+
+/** A TMS registration that passed validation, ready to map onto local rows. */
+interface DesiredRegistration {
+  readonly externalId: number;
+  readonly categoryExternalId: number;
+  readonly paid: boolean;
+  readonly teamName: string | null;
+  readonly clubName: string | null;
+  /** Ordered: player_1 first. */
+  readonly players: readonly TmsPlayer[];
+}
+
+interface DesiredCategory {
+  readonly externalId: number;
+  readonly name: string;
+  readonly discipline: Discipline;
+  readonly order: number;
+}
+
+interface NormalisedEvent {
+  readonly categories: readonly DesiredCategory[];
+  readonly registrations: readonly DesiredRegistration[];
+  readonly skipped: readonly TmsSkippedRegistration[];
+  /** TMS community id → name, for player club affiliations. */
+  readonly communityNames: ReadonlyMap<number, string>;
+}
+
+const TIMEZONE = 'Asia/Makassar';
+const ACTIVE_REGISTRATION = ['PENDING', 'CONFIRMED', 'WAITLISTED'] as const;
+
+function lower(value: string | null): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+function disciplineOf(matchFormat: string | null): Discipline | null {
+  const format = lower(matchFormat);
+  if (format === 'double' || format === 'doubles' || format === 'ganda') return 'DOUBLES';
+  if (format === 'single' || format === 'singles' || format === 'tunggal') return 'SINGLES';
+  return null;
+}
+
+function pairLabel(people: readonly { name: string }[]): string {
+  return people.map((person) => person.name).join(' / ');
+}
+
+/** Reads the TMS payload into validated registrations; everything unusable is reported, never guessed. */
+export function normaliseEvent(event: TmsEvent): NormalisedEvent & { readonly confirmed: number; readonly paid: number } {
+  const skipped: TmsSkippedRegistration[] = [];
+  const categories = new Map<number, DesiredCategory>();
+  const communityNames = new Map<number, string>();
+  const candidates: DesiredRegistration[] = [];
+  let confirmed = 0;
+  let paid = 0;
+
+  for (const raw of event.registrations) {
+    const rawId = typeof raw === 'object' && raw !== null && typeof (raw as { id?: unknown }).id === 'number' ? (raw as { id: number }).id : 0;
+    const parsed = tmsRegistrationSchema.safeParse(raw);
+    if (!parsed.success) {
+      skipped.push({ registrationId: rawId, reason: 'The registration data from TMS could not be read' });
+      continue;
+    }
+    const registration = parsed.data;
+    if (registration.community !== null) communityNames.set(registration.community.id, registration.community.name.trim());
+    // Only registrations TMS has confirmed are imported; payment decides team vs pending.
+    if (lower(registration.final_status) !== 'confirmed') continue;
+    confirmed += 1;
+    const isPaid = lower(registration.step) === 'paid';
+    if (isPaid) paid += 1;
+    const category = registration.tournament_category;
+    const discipline = disciplineOf(category.match_format);
+    if (discipline === null) {
+      skipped.push({ registrationId: registration.id, reason: `Category "${category.name}" has an unknown match format "${category.match_format ?? ''}"` });
+      continue;
+    }
+    const people = registration.players.map((player) => tmsPlayerSchema.safeParse(player));
+    if (people.some((player) => !player.success)) {
+      skipped.push({ registrationId: registration.id, reason: 'A player in this registration could not be read' });
+      continue;
+    }
+    const roster = people
+      .flatMap((player) => (player.success ? [player.data] : []))
+      .sort((a, b) => (a.pivot?.role ?? '').localeCompare(b.pivot?.role ?? '') || a.id - b.id);
+    const required = discipline === 'DOUBLES' ? 2 : 1;
+    if (roster.length !== required) {
+      skipped.push({ registrationId: registration.id, reason: `${discipline === 'DOUBLES' ? 'Doubles' : 'Singles'} needs ${required} player(s) but TMS lists ${roster.length}` });
+      continue;
+    }
+    if (new Set(roster.map((player) => player.id)).size !== roster.length) {
+      skipped.push({ registrationId: registration.id, reason: 'The same player is listed twice' });
+      continue;
+    }
+    categories.set(category.id, { externalId: category.id, name: category.name.slice(0, 120), discipline, order: category.order_index ?? category.id });
+    candidates.push({
+      externalId: registration.id,
+      categoryExternalId: category.id,
+      paid: isPaid,
+      teamName: registration.team_name?.trim() || null,
+      clubName: registration.community?.name.trim() || null,
+      players: roster,
+    });
+  }
+
+  // A player can be in only one team per category: paid registrations win, then the oldest.
+  const accepted: DesiredRegistration[] = [];
+  const taken = new Map<string, number>();
+  for (const candidate of [...candidates].sort((a, b) => Number(b.paid) - Number(a.paid) || a.externalId - b.externalId)) {
+    const clash = candidate.players.find((player) => taken.has(`${candidate.categoryExternalId}:${player.id}`));
+    if (clash !== undefined) {
+      skipped.push({ registrationId: candidate.externalId, reason: `${clash.name} is already in TMS registration #${taken.get(`${candidate.categoryExternalId}:${clash.id}`)} in this category` });
+      continue;
+    }
+    for (const player of candidate.players) taken.set(`${candidate.categoryExternalId}:${player.id}`, candidate.externalId);
+    accepted.push(candidate);
+  }
+
+  return {
+    categories: [...categories.values()].sort((a, b) => a.order - b.order),
+    registrations: accepted.sort((a, b) => a.externalId - b.externalId),
+    skipped: skipped.sort((a, b) => a.registrationId - b.registrationId),
+    communityNames,
+    confirmed,
+    paid,
+  };
+}
+
+/** `Grade B - Ganda Umum` → `B_GU`; `Open - Ganda Umum` → `OPEN_GU`. */
+export function categoryCode(name: string): string {
+  const [head = '', ...rest] = name.split(/\s+-\s+/);
+  const grade = /^grade\s+(\S+)$/i.exec(head.trim());
+  const first = (grade?.[1] ?? head).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const initials = rest.join(' ').split(/\s+/).map((word) => word.charAt(0).toUpperCase()).join('').replace(/[^A-Z0-9]/g, '');
+  return [first, initials].filter(Boolean).join('_').slice(0, 12) || 'TMS';
+}
+
+export function slugify(value: string): string {
+  return value
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 100)
+    .replace(/-+$/g, '');
+}
+
+class DryRun extends Error {
+  public constructor(public readonly plan: TmsSyncPlan) {
+    super('dry run');
+  }
+}
+
+export function createTmsSyncService(
+  context: ApplicationContext,
+  tournamentService: TournamentService,
+  registrationService: RegistrationService,
+  client: TmsClient | null,
+) {
+  function requireClient(): TmsClient {
+    if (client === null) fail('INTEGRATION_NOT_CONFIGURED', 'TMS sync is not configured: set TMS_API_BASE_URL and TMS_API_PASSKEY on the API server');
+    return client;
+  }
+
+  async function findLink(db: Queryable, entityType: EntityType, externalId: number, scopeId: string | null) {
+    const rows = await db.select().from(externalLinks).where(and(
+      eq(externalLinks.source, 'TMS'),
+      eq(externalLinks.entityType, entityType),
+      eq(externalLinks.externalId, String(externalId)),
+      scopeId === null ? isNull(externalLinks.scopeId) : eq(externalLinks.scopeId, scopeId),
+    )).limit(1);
+    return rows[0];
+  }
+
+  async function saveLink(db: Transaction, entityType: EntityType, externalId: number, scopeId: string | null, localId: string) {
+    const existing = await findLink(db, entityType, externalId, scopeId);
+    const now = context.now().toISOString();
+    if (existing === undefined) {
+      await db.insert(externalLinks).values({ id: context.id(), source: 'TMS', entityType, externalId: String(externalId), scopeId, localId, lastSyncedAt: now });
+    } else {
+      await db.update(externalLinks).set({ localId, lastSyncedAt: now }).where(eq(externalLinks.id, existing.id));
+    }
+  }
+
+  /**
+   * TMS lists an event only until it is synced, and serves it by id only after: an event
+   * this community already imported is read through refresh, a new one from the list.
+   * Each falls back to the other (e.g. TMS was never told about an earlier import).
+   */
+  async function loadEvent(communityId: string, eventId: number): Promise<TmsEvent> {
+    const tms = requireClient();
+    const fromList = async () => (await tms.listEvents()).find((event) => event.id === eventId) ?? null;
+    const imported = (await findLink(context.db, 'EVENT', eventId, communityId)) !== undefined;
+    const event = imported
+      ? (await tms.refreshEvent(eventId)) ?? (await fromList())
+      : (await fromList()) ?? (await tms.refreshEvent(eventId));
+    if (event === null) fail('NOT_FOUND', `TMS event #${eventId} was not found, or is no longer active in TMS`);
+    return event;
+  }
+
+  async function uniqueSlug(db: Transaction, event: TmsEvent): Promise<string> {
+    const base = slugify(event.name) || `tms-event-${event.id}`;
+    for (let attempt = 1; ; attempt += 1) {
+      const candidate = attempt === 1 ? base : `${base}-${attempt}`;
+      const rows = await db.select({ id: tournaments.id }).from(tournaments).where(eq(tournaments.slug, candidate)).limit(1);
+      if (rows.length === 0) return candidate;
+    }
+  }
+
+  async function uniqueCode(db: Transaction, tournamentId: string, name: string): Promise<string> {
+    const base = categoryCode(name);
+    for (let attempt = 1; ; attempt += 1) {
+      const suffix = attempt === 1 ? '' : String(attempt);
+      const candidate = `${base.slice(0, 12 - suffix.length)}${suffix}`;
+      const rows = await db.select({ id: tournamentCategories.id }).from(tournamentCategories).where(and(eq(tournamentCategories.tournamentId, tournamentId), eq(tournamentCategories.code, candidate))).limit(1);
+      if (rows.length === 0) return candidate;
+    }
+  }
+
+  /** The local club for a TMS community: linked, else an existing club of the same name, else a new one. */
+  async function resolveClub(db: Transaction, externalId: number, name: string, communityId: string, actor: Principal): Promise<string> {
+    const link = await findLink(db, 'CLUB', externalId, null);
+    if (link !== undefined) {
+      const linked = await db.select({ id: clubs.id }).from(clubs).where(eq(clubs.id, link.localId)).limit(1);
+      if (linked.length > 0) return link.localId;
+    }
+    const sameName = await db.select({ id: clubs.id }).from(clubs).where(sql`lower(${clubs.name}) = ${name.toLowerCase()}`).limit(1);
+    const clubId = sameName[0]?.id ?? context.id();
+    if (sameName.length === 0) await db.insert(clubs).values({ id: clubId, name, createdByCommunityId: communityId, createdBy: actor.id });
+    await saveLink(db, 'CLUB', externalId, null, clubId);
+    return clubId;
+  }
+
+  /**
+   * Maps TMS players onto global players by TMS id only — never by name, which is far
+   * too ambiguous ("Eko", "Huda"). New players are stewarded by the importing community.
+   */
+  async function resolvePlayers(db: Transaction, normal: NormalisedEvent, communityId: string, actor: Principal, plan: TmsSyncPlan) {
+    const local = new Map<number, string>();
+    const unique = new Map<number, TmsPlayer>();
+    for (const registration of normal.registrations) for (const player of registration.players) unique.set(player.id, player);
+    for (const player of unique.values()) {
+      const fullName = player.name.slice(0, 200);
+      const gradeLabel = player.grade?.slice(0, 40) ?? null;
+      const link = await findLink(db, 'PLAYER', player.id, null);
+      const existing = link === undefined ? undefined : (await db.select().from(players).where(and(eq(players.id, link.localId), isNull(players.deletedAt))).limit(1))[0];
+      if (existing !== undefined) {
+        local.set(player.id, existing.id);
+        plan.playersMatched += 1;
+        const stewarded = (await db.select({ id: playerStewardships.id }).from(playerStewardships).where(and(eq(playerStewardships.communityId, communityId), eq(playerStewardships.playerId, existing.id))).limit(1)).length > 0;
+        if (stewarded && (existing.fullName !== fullName || existing.gradeLabel !== gradeLabel)) {
+          await db.update(players).set({ fullName, gradeLabel, gradeScheme: 'TMS', updatedAt: context.now().toISOString() }).where(eq(players.id, existing.id));
+          plan.playersToUpdate += 1;
+        }
+        await saveLink(db, 'PLAYER', player.id, null, existing.id);
+        continue;
+      }
+      const playerId = context.id();
+      await db.insert(players).values({ id: playerId, originCommunityId: communityId, fullName, gradeLabel, gradeScheme: gradeLabel === null ? null : 'TMS' });
+      await db.insert(playerStewardships).values({ id: context.id(), communityId, playerId, grantReason: 'CREATED', grantedBy: actor.id });
+      const clubName = player.community_id === null ? undefined : normal.communityNames.get(player.community_id);
+      if (player.community_id !== null && clubName) {
+        const clubId = await resolveClub(db, player.community_id, clubName.slice(0, 200), communityId, actor);
+        await db.insert(playerAffiliations).values({ id: context.id(), playerId, clubId, isPrimary: true, recordedByCommunityId: communityId, recordedBy: actor.id });
+      }
+      const gender = lower(player.gender) === 'l' ? 'MALE' : lower(player.gender) === 'p' ? 'FEMALE' : null;
+      if (gender !== null) await db.insert(communityPlayerProfiles).values({ id: context.id(), communityId, playerId, gender });
+      await saveLink(db, 'PLAYER', player.id, null, playerId);
+      local.set(player.id, playerId);
+      plan.playersToCreate += 1;
+    }
+    return local;
+  }
+
+  /** Active registrations or teams in this category that already hold one of these players. */
+  async function occupied(db: Transaction, categoryId: string, playerIds: readonly string[]): Promise<boolean> {
+    const teamRows = await db.select({ id: teamMembers.id }).from(teamMembers).where(and(eq(teamMembers.categoryId, categoryId), inArray(teamMembers.playerId, [...playerIds]))).limit(1);
+    if (teamRows.length > 0) return true;
+    const registrationRows = await db.select({ id: registrations.id }).from(registrations).where(and(
+      eq(registrations.categoryId, categoryId),
+      inArray(registrations.status, [...ACTIVE_REGISTRATION]),
+      or(inArray(registrations.playerOneId, [...playerIds]), inArray(registrations.playerTwoId, [...playerIds])),
+    )).limit(1);
+    return registrationRows.length > 0;
+  }
+
+  async function hasCapacity(db: Transaction, category: typeof tournamentCategories.$inferSelect): Promise<boolean> {
+    if (category.maxTeams === null) return true;
+    const active = await db.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, category.id), eq(teams.status, 'ACTIVE')));
+    return (active[0]?.value ?? 0) < category.maxTeams;
+  }
+
+  async function run(communityId: string, eventId: number, actor: Principal, apply: boolean, requestId?: string): Promise<TmsSyncPlan> {
+    const event = await loadEvent(communityId, eventId);
+    const normal = normaliseEvent(event);
+    const touchedCategories = new Set<string>();
+    let createdTournament = false;
+
+    const execute = async (db: Transaction): Promise<TmsSyncPlan> => {
+      // One sync per community and event at a time.
+      await db.execute(sql`select pg_advisory_xact_lock(hashtext(${`tms-event:${communityId}:${eventId}`}))`);
+      const plan: TmsSyncPlan = {
+        eventId,
+        eventName: event.name,
+        tournamentId: null,
+        tournamentAction: 'UPDATE',
+        categories: [],
+        playersToCreate: 0,
+        playersMatched: 0,
+        playersToUpdate: 0,
+        skipped: [...normal.skipped],
+        warnings: [],
+        applied: apply,
+      };
+
+      // --- Tournament ------------------------------------------------------------------
+      const eventLink = await findLink(db, 'EVENT', eventId, communityId);
+      let tournament = eventLink === undefined
+        ? undefined
+        : (await db.select().from(tournaments).where(and(eq(tournaments.id, eventLink.localId), eq(tournaments.communityId, communityId))).limit(1))[0];
+      const endDate = event.start_date !== null && event.end_date !== null && event.end_date < event.start_date ? null : event.end_date;
+      if (tournament === undefined) {
+        const community = (await db.select({ name: communities.name }).from(communities).where(eq(communities.id, communityId)).limit(1))[0];
+        const created = await tournamentService.insertTournament(db, {
+          communityId,
+          name: event.name.slice(0, 200),
+          slug: await uniqueSlug(db, event),
+          ...(event.description === null ? {} : { description: event.description.slice(0, 4000) }),
+          ...(event.start_date === null ? {} : { startDate: event.start_date }),
+          ...(endDate === null ? {} : { endDate }),
+          ...(event.location === null ? {} : { venue: event.location.slice(0, 200) }),
+          ...(community === undefined ? {} : { organizerName: community.name.slice(0, 200) }),
+          timezone: TIMEZONE,
+        }, actor, requestId);
+        tournament = created;
+        plan.tournamentAction = 'CREATE';
+        createdTournament = true;
+      } else if (tournament.status !== 'COMPLETED' && tournament.status !== 'CANCELLED') {
+        const changes = {
+          name: event.name.slice(0, 200),
+          description: event.description?.slice(0, 4000) ?? null,
+          venue: event.location?.slice(0, 200) ?? null,
+          startDate: event.start_date,
+          endDate,
+        };
+        const before = tournament;
+        if (Object.entries(changes).some(([key, value]) => before[key as keyof typeof changes] !== value)) {
+          const updated = await db.update(tournaments).set({ ...changes, updatedAt: context.now().toISOString() }).where(eq(tournaments.id, before.id)).returning();
+          tournament = updated[0] ?? before;
+          await writeAudit(context, db, actor, { action: 'UPDATE', entityType: 'TOURNAMENT', entityId: before.id, tournamentId: before.id, beforeState: before, afterState: tournament, reason: 'Synced from TMS', requestId });
+        }
+      }
+      if (endDate !== event.end_date) plan.warnings.push('TMS reports an end date before the start date; the end date was left empty.');
+      await saveLink(db, 'EVENT', eventId, communityId, tournament.id);
+      plan.tournamentId = tournament.id;
+      const tournamentId = tournament.id;
+
+      const localPlayers = await resolvePlayers(db, normal, communityId, actor, plan);
+      const playerIdsOf = (registration: DesiredRegistration) => registration.players.map((player) => localPlayers.get(player.id)!);
+
+      // Every registration this tournament imported before, keyed by TMS id.
+      const linkRows = await db.select().from(externalLinks).where(and(eq(externalLinks.source, 'TMS'), eq(externalLinks.entityType, 'REGISTRATION'), eq(externalLinks.scopeId, tournamentId)));
+      const linkedRows = linkRows.length === 0 ? [] : await db.select().from(registrations).where(inArray(registrations.id, linkRows.map((link) => link.localId)));
+      const linked = new Map<number, RegistrationRow>();
+      for (const link of linkRows) {
+        const row = linkedRows.find((candidate) => candidate.id === link.localId);
+        if (row !== undefined) linked.set(Number(link.externalId), row);
+      }
+      const desiredIds = new Set(normal.registrations.map((registration) => registration.externalId));
+      const skippedIds = new Set(normal.skipped.map((entry) => entry.registrationId));
+      const handled = new Set<string>();
+      const categoryPlans = new Map<string, TmsCategoryPlan>();
+
+      // --- Categories ------------------------------------------------------------------
+      const localCategories = new Map<number, typeof tournamentCategories.$inferSelect>();
+      for (const [index, desired] of normal.categories.entries()) {
+        const entry: TmsCategoryPlan = { externalId: desired.externalId, name: desired.name, categoryId: null, action: 'SYNC', teamsToCreate: 0, pendingToCreate: 0, registrationsToCancel: 0, unchanged: 0, differences: [] };
+        plan.categories.push(entry);
+        const link = await findLink(db, 'CATEGORY', desired.externalId, tournamentId);
+        let category = link === undefined ? undefined : (await db.select().from(tournamentCategories).where(and(eq(tournamentCategories.id, link.localId), eq(tournamentCategories.tournamentId, tournamentId))).limit(1))[0];
+        const waiting = normal.registrations.filter((registration) => registration.categoryExternalId === desired.externalId).length;
+        if (category === undefined) {
+          if (!acceptsCategories(tournament.status)) {
+            entry.action = 'BLOCKED';
+            entry.differences.push(`New in TMS with ${waiting} registration(s), but this tournament no longer accepts new categories.`);
+            continue;
+          }
+          category = await tournamentService.insertCategory(db, tournamentId, {
+            name: desired.name,
+            code: await uniqueCode(db, tournamentId, desired.name),
+            discipline: desired.discipline,
+            format: 'GROUP_KNOCKOUT',
+            minTeams: 2,
+            displayOrder: index,
+          }, actor, requestId);
+          await saveLink(db, 'CATEGORY', desired.externalId, tournamentId, category.id);
+          entry.action = 'CREATE';
+        } else if (category.discipline !== desired.discipline) {
+          entry.action = 'BLOCKED';
+          entry.categoryId = category.id;
+          entry.differences.push(`TMS says ${desired.discipline.toLowerCase()} but this category is ${category.discipline.toLowerCase()}; its ${waiting} registration(s) were not synced.`);
+          continue;
+        } else if (category.status !== 'DRAFT' && category.status !== 'REGISTRATION') {
+          entry.action = 'LOCKED';
+        }
+        entry.categoryId = category.id;
+        localCategories.set(desired.externalId, category);
+        categoryPlans.set(category.id, entry);
+      }
+
+      const planFor = (categoryId: string) => categoryPlans.get(categoryId);
+      /** Withdraws an imported registration unless its category's draw is done (then only reported). */
+      const cancel = async (row: RegistrationRow, why: string, label: string) => {
+        handled.add(row.id);
+        const owner = planFor(row.categoryId);
+        const status = (await db.select({ status: tournamentCategories.status }).from(tournamentCategories).where(eq(tournamentCategories.id, row.categoryId)).limit(1))[0]?.status;
+        if (status !== 'DRAFT' && status !== 'REGISTRATION') {
+          const note = `${why}: ${label} — not withdrawn because the draw is done.`;
+          if (owner === undefined) plan.warnings.push(note);
+          else owner.differences.push(note);
+          return false;
+        }
+        await registrationService.setStatusIn(db, row.id, 'CANCELLED', actor, { reason: `${why} (TMS sync)` }, requestId);
+        touchedCategories.add(row.categoryId);
+        if (owner !== undefined) owner.registrationsToCancel += 1;
+        return true;
+      };
+      const isActive = (row: RegistrationRow) => (ACTIVE_REGISTRATION as readonly string[]).includes(row.status);
+      const samePairIn = (row: RegistrationRow, categoryId: string, playerIds: readonly string[]) =>
+        row.categoryId === categoryId
+        && [row.playerOneId, row.playerTwoId].filter((id): id is string => id !== null).sort().join() === [...playerIds].sort().join();
+      const confirm = async (registrationId: string, desired: DesiredRegistration) => {
+        await registrationService.confirmIn(db, registrationId, { ...(desired.teamName === null ? {} : { teamDisplayName: desired.teamName.slice(0, 200) }), clubName: desired.clubName }, actor, requestId);
+      };
+
+      // --- Registrations, pass 1: withdraw what TMS changed or dropped ------------------
+      // Done before anything is created, so a pair swap in TMS (A/B + C/D → A/C + B/D)
+      // frees every player first.
+      for (const desired of normal.registrations) {
+        const category = localCategories.get(desired.categoryExternalId);
+        const existing = linked.get(desired.externalId);
+        if (category === undefined || existing === undefined || !isActive(existing)) continue;
+        if (samePairIn(existing, category.id, playerIdsOf(desired))) continue;
+        if (planFor(category.id)?.action === 'LOCKED') continue; // reported in pass 2
+        await cancel(existing, 'Changed in TMS', pairLabel(desired.players));
+      }
+      for (const [externalId, row] of linked) {
+        // Unreadable rows are left alone: a temporary data problem must not withdraw a team.
+        if (desiredIds.has(externalId) || skippedIds.has(externalId) || !isActive(row)) continue;
+        await cancel(row, 'No longer confirmed in TMS', `TMS registration #${externalId}`);
+      }
+
+      // --- Registrations, pass 2: create, confirm, or report ---------------------------
+      for (const desired of normal.registrations) {
+        const category = localCategories.get(desired.categoryExternalId);
+        if (category === undefined) continue; // BLOCKED: already reported on the category
+        const entry = planFor(category.id)!;
+        const label = pairLabel(desired.players);
+        const playerIds = playerIdsOf(desired);
+        const existing = linked.get(desired.externalId);
+        const kept = existing !== undefined && isActive(existing) && !handled.has(existing.id) && samePairIn(existing, category.id, playerIds);
+
+        if (entry.action === 'LOCKED') {
+          if (!kept) entry.differences.push(existing !== undefined && isActive(existing) ? `Players changed in TMS: now ${label}` : `New in TMS${desired.paid ? ' (paid)' : ' (waiting payment)'}: ${label}`);
+          else if (desired.paid && existing.status !== 'CONFIRMED') entry.differences.push(`Now paid in TMS, but the draw is done: ${label}`);
+          else entry.unchanged += 1;
+          continue;
+        }
+
+        if (kept) {
+          handled.add(existing.id);
+          if (desired.paid && existing.paymentStatus !== 'PAID') {
+            await db.update(registrations).set({ paymentStatus: 'PAID' }).where(eq(registrations.id, existing.id));
+            touchedCategories.add(category.id);
+          }
+          if (desired.paid && existing.status !== 'CONFIRMED') {
+            if (!(await hasCapacity(db, category))) {
+              plan.warnings.push(`${category.name} is full (${category.maxTeams} teams): ${label} stays pending.`);
+              entry.unchanged += 1;
+              continue;
+            }
+            await confirm(existing.id, desired);
+            entry.teamsToCreate += 1;
+          } else {
+            entry.unchanged += 1;
+          }
+          continue;
+        }
+
+        if (await occupied(db, category.id, playerIds)) {
+          plan.skipped.push({ registrationId: desired.externalId, reason: `${label}: a player is already registered in ${category.name} (added outside TMS)` });
+          continue;
+        }
+        const created = await registrationService.insertRegistration(db, category.id, {
+          playerOneId: playerIds[0]!,
+          ...(playerIds[1] === undefined ? {} : { playerTwoId: playerIds[1] }),
+          paymentStatus: desired.paid ? 'PAID' : 'UNPAID',
+          notes: `Imported from TMS registration #${desired.externalId}`,
+        });
+        await saveLink(db, 'REGISTRATION', desired.externalId, tournamentId, created.id);
+        handled.add(created.id);
+        touchedCategories.add(category.id);
+        if (desired.paid && (await hasCapacity(db, category))) {
+          await confirm(created.id, desired);
+          entry.teamsToCreate += 1;
+        } else {
+          if (desired.paid) plan.warnings.push(`${category.name} is full (${category.maxTeams} teams): ${label} was added as pending.`);
+          entry.pendingToCreate += 1;
+        }
+      }
+
+      for (const entry of plan.categories) {
+        if (entry.categoryId !== null) touchedCategories.add(entry.categoryId);
+      }
+      if (!apply) throw new DryRun(plan);
+      return plan;
+    };
+
+    let plan: TmsSyncPlan;
+    try {
+      plan = await context.db.transaction(execute);
+    } catch (cause) {
+      if (cause instanceof DryRun) return cause.plan;
+      throw cause;
+    }
+
+    await context.realtime.tournamentChanged(plan.tournamentId!);
+    for (const categoryId of touchedCategories) await context.realtime.categoryChanged(categoryId);
+    if (createdTournament) {
+      try {
+        await requireClient().markSynced(eventId);
+      } catch (cause) {
+        plan.warnings.push(`Imported, but TMS could not be told the event was synced: ${cause instanceof Error ? cause.message : 'unknown error'}.`);
+      }
+    }
+    return plan;
+  }
+
+  return {
+    async listEvents(communityId: string): Promise<TmsEventSummary[]> {
+      const events = await requireClient().listEvents();
+      const imported = await context.db
+        .select({ externalId: externalLinks.externalId, lastSyncedAt: externalLinks.lastSyncedAt, tournament: tournaments })
+        .from(externalLinks)
+        .innerJoin(tournaments, and(eq(tournaments.id, externalLinks.localId), eq(tournaments.communityId, communityId)))
+        .where(and(eq(externalLinks.source, 'TMS'), eq(externalLinks.entityType, 'EVENT'), eq(externalLinks.scopeId, communityId)))
+        .orderBy(desc(externalLinks.lastSyncedAt));
+      const linkOf = (externalId: number) => {
+        const row = imported.find((candidate) => candidate.externalId === String(externalId));
+        return row === undefined ? null : { tournamentId: row.tournament.id, tournamentName: row.tournament.name, lastSyncedAt: toIsoString(row.lastSyncedAt) };
+      };
+      const listed: TmsEventSummary[] = events.map((event) => {
+        const normal = normaliseEvent(event);
+        return {
+          externalId: event.id,
+          name: event.name,
+          description: event.description,
+          venue: event.location,
+          startDate: event.start_date,
+          endDate: event.end_date,
+          tms: {
+            categories: normal.categories.map((category) => {
+              const inCategory = normal.registrations.filter((registration) => registration.categoryExternalId === category.externalId);
+              return { externalId: category.externalId, name: category.name, discipline: category.discipline, registrations: inCategory.length, paid: inCategory.filter((registration) => registration.paid).length };
+            }),
+            registrations: normal.confirmed,
+            paid: normal.paid,
+          },
+          link: linkOf(event.id),
+        };
+      });
+      // Synced events are no longer listed by TMS; show them from the local tournament.
+      const alreadySynced: TmsEventSummary[] = imported
+        .filter((row) => !events.some((event) => String(event.id) === row.externalId))
+        .map((row) => ({
+          externalId: Number(row.externalId),
+          name: row.tournament.name,
+          description: row.tournament.description,
+          venue: row.tournament.venue,
+          startDate: row.tournament.startDate,
+          endDate: row.tournament.endDate,
+          tms: null,
+          link: linkOf(Number(row.externalId)),
+        }));
+      return [...listed, ...alreadySynced];
+    },
+
+    /** Exactly what `sync` would do, computed by running it in a transaction that is rolled back. */
+    preview: (communityId: string, eventId: number, actor: Principal) => run(communityId, eventId, actor, false),
+    sync: (communityId: string, eventId: number, actor: Principal, requestId?: string) => run(communityId, eventId, actor, true, requestId),
+  };
+}
+
+export type TmsSyncService = ReturnType<typeof createTmsSyncService>;

@@ -988,6 +988,38 @@ export const idempotencyRecords = pgTable(
   ],
 );
 
+/**
+ * Which local row an entity imported from an external system (today only the TMS
+ * registration app) became, so a later sync updates that row instead of duplicating it.
+ * `local_id` is polymorphic (no FK): a link whose row was deleted is treated as absent.
+ * `scope_id` is the community (EVENT) or tournament (CATEGORY, REGISTRATION) the link
+ * belongs to; global entities (PLAYER, CLUB) have none.
+ */
+export const externalLinks = pgTable(
+  'external_links',
+  {
+    id: uuid('id').primaryKey(),
+    source: text('source').notNull(),
+    entityType: text('entity_type').notNull(),
+    externalId: text('external_id').notNull(),
+    scopeId: uuid('scope_id'),
+    localId: uuid('local_id').notNull(),
+    lastSyncedAt: timestamp('last_synced_at', { withTimezone: true, mode: 'string' }).notNull().defaultNow(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check('chk_external_links_source', sql`${table.source} in ('TMS')`),
+    check('chk_external_links_entity_type', sql`${table.entityType} in ('EVENT', 'CATEGORY', 'REGISTRATION', 'PLAYER', 'CLUB')`),
+    uniqueIndex('uniq_external_links_scope').on(
+      table.source,
+      table.entityType,
+      table.externalId,
+      sql`coalesce(${table.scopeId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
+    ),
+    index('idx_external_links_local').on(table.localId),
+  ],
+);
+
 export type TournamentConfigurationRow = typeof tournamentConfigurations.$inferSelect;
 export type MatchRow = typeof matches.$inferSelect;
 export type MatchSetRow = typeof matchSets.$inferSelect;

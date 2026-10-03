@@ -39,7 +39,7 @@ describe('admin category workflows', () => {
   });
 
   it('adds a player registration and can confirm it into a team', async () => {
-    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [snapshot], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null };
+    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [snapshot], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null, importedFrom: null };
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([directoryPlayer]));
     vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([registration]));

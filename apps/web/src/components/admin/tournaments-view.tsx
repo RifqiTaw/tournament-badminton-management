@@ -4,13 +4,14 @@ import {
   createTournamentRequestSchema,
   type TournamentSummary,
 } from "@tournament/contracts";
-import { ArrowRight, Plus, Search } from "lucide-react";
+import { ArrowRight, CloudDownload, Plus, Search } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
+import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
 import { PageHeading } from "@/components/page-heading";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -126,113 +127,128 @@ export function TournamentsView() {
         title="Tournaments"
         description="Create tournaments, monitor lifecycle status, and open each competition workspace."
         action={
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="size-4" />
-                New tournament
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Create tournament</DialogTitle>
-                <DialogDescription>
-                  Start in draft, then add categories before publishing
-                  registration.
-                </DialogDescription>
-              </DialogHeader>
-              <form
-                className="max-h-[70vh] space-y-4 overflow-y-auto px-1"
-                onSubmit={submit}
-              >
-                <Field label="Name">
-                  <Input
-                    value={form.name}
-                    onChange={(event) =>
-                      setForm({
-                        ...form,
-                        name: event.target.value,
-                        slug:
-                          form.slug ||
-                          event.target.value
-                            .toLowerCase()
-                            .replace(/[^a-z0-9]+/g, "-")
-                            .replace(/^-|-$/g, ""),
-                      })
-                    }
-                  />
-                </Field>
-                <Field label="Slug">
-                  <Input
-                    value={form.slug}
-                    onChange={(event) =>
-                      setForm({ ...form, slug: event.target.value })
-                    }
-                  />
-                </Field>
-                <Field label="Description">
-                  <Textarea
-                    value={form.description}
-                    onChange={(event) =>
-                      setForm({ ...form, description: event.target.value })
-                    }
-                  />
-                </Field>
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field label="Start date">
-                    <Input
-                      type="date"
-                      value={form.startDate}
-                      onChange={(event) =>
-                        setForm({ ...form, startDate: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="End date">
-                    <Input
-                      type="date"
-                      value={form.endDate}
-                      onChange={(event) =>
-                        setForm({ ...form, endDate: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Venue">
-                    <Input
-                      value={form.venue}
-                      onChange={(event) =>
-                        setForm({ ...form, venue: event.target.value })
-                      }
-                    />
-                  </Field>
-                  <Field label="Organiser">
-                    <Input
-                      value={form.organizerName}
-                      onChange={(event) =>
-                        setForm({ ...form, organizerName: event.target.value })
-                      }
-                    />
-                  </Field>
-                </div>
-                <Field label="Timezone">
-                  <Input
-                    value={form.timezone}
-                    onChange={(event) =>
-                      setForm({ ...form, timezone: event.target.value })
-                    }
-                  />
-                </Field>
-                <Feedback error={create.error} success={create.success} />
-                <Button
-                  className="w-full"
-                  disabled={create.pending}
-                  type="submit"
-                >
-                  {create.pending ? "Creating…" : "Create tournament"}
+          <div className="flex flex-wrap gap-2">
+            <TmsSyncDialog
+              communityId={currentCommunityId}
+              onSynced={() => void resource.reload()}
+              trigger={
+                <Button variant="outline">
+                  <CloudDownload className="size-4" />
+                  Sync from TMS
                 </Button>
-              </form>
-            </DialogContent>
-          </Dialog>
+              }
+            />
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger asChild>
+                <Button>
+                  <Plus className="size-4" />
+                  New tournament
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Create tournament</DialogTitle>
+                  <DialogDescription>
+                    Start in draft, then add categories before publishing
+                    registration.
+                  </DialogDescription>
+                </DialogHeader>
+                <form
+                  className="max-h-[70vh] space-y-4 overflow-y-auto px-1"
+                  onSubmit={submit}
+                >
+                  <Field label="Name">
+                    <Input
+                      value={form.name}
+                      onChange={(event) =>
+                        setForm({
+                          ...form,
+                          name: event.target.value,
+                          slug:
+                            form.slug ||
+                            event.target.value
+                              .toLowerCase()
+                              .replace(/[^a-z0-9]+/g, "-")
+                              .replace(/^-|-$/g, ""),
+                        })
+                      }
+                    />
+                  </Field>
+                  <Field label="Slug">
+                    <Input
+                      value={form.slug}
+                      onChange={(event) =>
+                        setForm({ ...form, slug: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Field label="Description">
+                    <Textarea
+                      value={form.description}
+                      onChange={(event) =>
+                        setForm({ ...form, description: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Start date">
+                      <Input
+                        type="date"
+                        value={form.startDate}
+                        onChange={(event) =>
+                          setForm({ ...form, startDate: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="End date">
+                      <Input
+                        type="date"
+                        value={form.endDate}
+                        onChange={(event) =>
+                          setForm({ ...form, endDate: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Venue">
+                      <Input
+                        value={form.venue}
+                        onChange={(event) =>
+                          setForm({ ...form, venue: event.target.value })
+                        }
+                      />
+                    </Field>
+                    <Field label="Organiser">
+                      <Input
+                        value={form.organizerName}
+                        onChange={(event) =>
+                          setForm({
+                            ...form,
+                            organizerName: event.target.value,
+                          })
+                        }
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Timezone">
+                    <Input
+                      value={form.timezone}
+                      onChange={(event) =>
+                        setForm({ ...form, timezone: event.target.value })
+                      }
+                    />
+                  </Field>
+                  <Feedback error={create.error} success={create.success} />
+                  <Button
+                    className="w-full"
+                    disabled={create.pending}
+                    type="submit"
+                  >
+                    {create.pending ? "Creating…" : "Create tournament"}
+                  </Button>
+                </form>
+              </DialogContent>
+            </Dialog>
+          </div>
         }
       />
       <div className="mb-5 flex max-w-md items-center gap-2">

@@ -87,6 +87,10 @@ export const TRANSPORT_ERROR_CODES = [
   'TOURNAMENT_COMPLETED',
   /** An audited action was attempted without a written reason. */
   'REASON_REQUIRED',
+  /** An external integration (e.g. the TMS registration app) is not configured on this server. */
+  'INTEGRATION_NOT_CONFIGURED',
+  /** An external integration did not answer, or answered with data that could not be read. */
+  'INTEGRATION_FAILED',
   /** Too many requests. */
   'RATE_LIMITED',
   /** Anything unanticipated. */
