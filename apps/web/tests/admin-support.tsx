@@ -33,7 +33,7 @@ export const category: AdminCategoryDetail = {
 export const tournament: AdminTournamentDetail = {
   id: 'tournament-1', slug: 'city-open', name: 'City Open', status: 'DRAFT', startDate: '2026-10-01', endDate: '2026-10-03',
   venue: 'Sports Hall', organizerName: 'Association', timezone: 'Asia/Makassar', description: 'Annual event', publishedAt: null,
-  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1', communityId: adminCommunity.id,
+  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1', communityId: adminCommunity.id, tms: null,
 };
 
 export function renderAsAdmin(ui: ReactElement) {

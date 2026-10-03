@@ -31,6 +31,8 @@ export const registrationSchema = z.object({
   submittedAt: isoDateTimeSchema,
   decidedAt: isoDateTimeSchema.nullable(),
   decidedBy: entityIdSchema.nullable(),
+  /** Set when the registration is managed by an external registration app (re-synced from it). */
+  importedFrom: z.enum(['TMS']).nullable(),
 });
 export type Registration = z.infer<typeof registrationSchema>;
 

@@ -250,6 +250,17 @@ export function RegistrationsTeams({
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {data.registrations.some(
+            (registration) => registration.importedFrom === "TMS",
+          ) && (
+            <p className="mb-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+              Registrations marked <strong>TMS</strong> are managed in the TMS
+              app: payments, pair changes and withdrawals arrive with the next
+              &ldquo;Refresh from TMS&rdquo; on the tournament page. Withdraw
+              them in TMS — one cancelled only here is added again on refresh
+              while TMS still confirms it.
+            </p>
+          )}
           {data.registrations.length === 0 ? (
             <EmptyState title="No registrations" />
           ) : (
@@ -267,6 +278,11 @@ export function RegistrationsTeams({
                   <TableRow key={registration.id}>
                     <TableCell>
                       {registration.players.map(snapshotText).join(" / ")}
+                      {registration.importedFrom === "TMS" && (
+                        <Badge className="ml-2" variant="secondary">
+                          TMS
+                        </Badge>
+                      )}
                     </TableCell>
                     <TableCell>
                       <Badge variant="outline">{registration.status}</Badge>

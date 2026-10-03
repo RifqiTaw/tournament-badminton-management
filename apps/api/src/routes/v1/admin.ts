@@ -31,6 +31,8 @@ import {
   replaceConfigurationRequestSchema,
   resetStageRequestSchema,
   scheduleMatchRequestSchema,
+  tmsEventsQuerySchema,
+  tmsSyncRequestSchema,
   searchClubsQuerySchema,
   searchPlayerDirectoryQuerySchema,
   updateBracketSlotRequestSchema,
@@ -54,6 +56,7 @@ import type { PlayerDirectoryService } from '../../application/player-directory-
 import type { RegistrationService } from '../../application/registration-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
+import type { TmsSyncService } from '../../application/tms-sync-service.js';
 import type { TournamentService } from '../../application/tournament-service.js';
 import { COMMUNITY_ADMIN_ROLES, requireCommunityRole, requireTenantAdmin } from '../../application/tenant-access.js';
 import type { UserService } from '../../application/user-service.js';
@@ -63,6 +66,7 @@ import { validate } from '../../middleware/validation.js';
 
 const idParams = z.object({ id: entityIdSchema });
 const groupParams = z.object({ groupId: entityIdSchema });
+const tmsEventParams = z.object({ eventId: z.coerce.number().int().min(0) });
 const affiliationParams = z.object({ id: entityIdSchema, affiliationId: entityIdSchema });
 const profileParams = z.object({ communityId: entityIdSchema, playerId: entityIdSchema });
 const auditQuery = z.object({
@@ -83,6 +87,7 @@ export function adminRoutes(
   matches: MatchService,
   users: UserService,
   directory: PlayerDirectoryService,
+  tms: TmsSyncService,
 ) {
   const router = Router();
   const idem = idempotent(context);
@@ -211,6 +216,12 @@ export function adminRoutes(
 
   router.post('/users/:id/assignments', validate('params', idParams), validate('body', createScorerAssignmentRequestSchema), tenant('tournament', { in: 'body', field: 'tournamentId' }), async (request, response) => success(response, await users.assign(String(request.params.id), request.body, request.communityId!), 201));
   router.get('/audit', validate('query', auditQuery), tenant('tournament', { in: 'query', field: 'tournamentId' }), async (request, response) => collection(response, await tournaments.audit(request.query)));
+
+  // TMS registration app: list its active events, preview a sync, and run it. The acting
+  // community (query or body `communityId`) receives the tournament; OWNER/ADMIN only.
+  router.get('/integrations/tms/events', validate('query', tmsEventsQuerySchema), community({ in: 'query', field: 'communityId' }), async (request, response) => collection(response, await tms.listEvents(request.communityId!)));
+  router.post('/integrations/tms/events/:eventId/preview', validate('params', tmsEventParams), validate('body', tmsSyncRequestSchema), community({ in: 'body', field: 'communityId' }), async (request, response) => success(response, await tms.preview(request.communityId!, Number(request.params.eventId), request.principal!)));
+  router.post('/integrations/tms/events/:eventId/sync', validate('params', tmsEventParams), validate('body', tmsSyncRequestSchema), community({ in: 'body', field: 'communityId' }), idem, async (request, response) => success(response, await tms.sync(request.communityId!, Number(request.params.eventId), request.principal!, request.requestId)));
 
   return router;
 }

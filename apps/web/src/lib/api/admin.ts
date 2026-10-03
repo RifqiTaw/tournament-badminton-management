@@ -22,6 +22,8 @@ import {
   teamSchema,
   tournamentConfigurationSchema,
   tournamentSummarySchema,
+  tmsEventSummarySchema,
+  tmsSyncPlanSchema,
   withdrawalPlanSchema,
   type AddPlayerAffiliationInput,
   type AssignScorerRequest,
@@ -630,6 +632,36 @@ export const adminApi = {
         matchSummarySchema,
         { method: "POST", body, headers: idempotentHeaders(), auth: true },
       ),
+  },
+  /** TMS registration app: its unsynced events plus this community's imports. */
+  tms: {
+    events: (api: ApiClient, communityId: string) =>
+      api.collection(
+        `/admin/integrations/tms/events${queryString({ communityId })}`,
+        tmsEventSummarySchema,
+        { auth: true },
+      ),
+    preview: async (api: ApiClient, eventId: number, communityId: string) =>
+      (
+        await api.request(
+          `/admin/integrations/tms/events/${eventId}/preview`,
+          tmsSyncPlanSchema,
+          { method: "POST", body: { communityId }, auth: true },
+        )
+      ).data,
+    sync: async (api: ApiClient, eventId: number, communityId: string) =>
+      (
+        await api.request(
+          `/admin/integrations/tms/events/${eventId}/sync`,
+          tmsSyncPlanSchema,
+          {
+            method: "POST",
+            body: { communityId },
+            headers: idempotentHeaders(),
+            auth: true,
+          },
+        )
+      ).data,
   },
 } as const;
 

@@ -10,6 +10,7 @@ import {
   communityPlayerProfiles,
   courts,
   createDatabase,
+  externalLinks,
   groupMemberships,
   groups,
   matches,
@@ -38,6 +39,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { createApplicationContext } from '../../src/application/context.js';
 import type { ApiConfig } from '../../src/config.js';
+import { tmsEventSchema, type TmsClient } from '../../src/integrations/tms-client.js';
 
 const connection = createDatabase(testDatabaseUrl());
 const config: ApiConfig = {
@@ -59,7 +61,7 @@ let app = createApp(createApplicationContext(config, connection.db, connection))
 async function resetDatabase(): Promise<void> {
   await connection.db.execute(sql`
     truncate table
-      idempotency_records, refresh_sessions, audit_log, scorer_assignments,
+      external_links, idempotency_records, refresh_sessions, audit_log, scorer_assignments,
       tie_break_decisions, standings_snapshots, match_sets, matches,
       bracket_slots, bracket_rounds, brackets, group_memberships, groups,
       stages, team_members, registrations, teams,
@@ -1289,3 +1291,205 @@ describe('player directory (global players)', () => {
   });
 });
 
+describe('TMS sync', () => {
+  type Fixture = { id: number; name: string; description: string | null; location: string; start_date: string; end_date: string; registrations: unknown[] };
+  const BEDAHULU = { id: 1, name: 'PB BEDAHULU' };
+  const HAPPY = { id: 3, name: 'HAPPY BC' };
+  const GRADE_B = { id: 20, name: 'Grade B - Ganda Umum', match_format: 'double', order_index: 20 };
+  const GRADE_C = { id: 32, name: 'Grade C - Ganda Umum', match_format: 'double', order_index: 32 };
+
+  function player(id: number, name: string, role: 'player_1' | 'player_2', community = BEDAHULU, grade = 'B1', gender = 'L') {
+    return { id, name, gender, community_id: community.id, grade: { id: 1, name: grade }, pivot: { role } };
+  }
+  function registration(id: number, category: typeof GRADE_B, people: unknown[], options: { step?: string; finalStatus?: string; community?: typeof BEDAHULU } = {}) {
+    return {
+      id, event_id: 7, community_id: (options.community ?? BEDAHULU).id, tournament_category_id: category.id, team_name: null,
+      step: options.step ?? 'paid', status: 'approve', final_status: options.finalStatus ?? 'confirmed',
+      community: options.community ?? BEDAHULU, tournament_category: category, players: people,
+    };
+  }
+  function event(): Fixture {
+    return {
+      id: 7, name: 'WBH Smash Battle Championship 2026', description: 'Membawa pasangan', location: 'Wijanto Badminton Hall',
+      start_date: '2026-11-04', end_date: '2026-11-06',
+      registrations: [
+        registration(1, GRADE_B, [player(101, 'Tamzil', 'player_1'), player(102, 'Gung Yoga', 'player_2')]),
+        registration(2, GRADE_B, [player(103, 'Wira', 'player_1', HAPPY), player(104, 'Ezra', 'player_2', HAPPY, 'B2', 'P')], { step: 'waiting payment', community: HAPPY }),
+        registration(3, GRADE_C, [player(105, 'Ferdin', 'player_1', HAPPY, 'C2'), player(106, 'Azrul', 'player_2', HAPPY, 'C3')], { community: HAPPY }),
+        registration(4, GRADE_C, [player(107, 'Novia', 'player_1')]),
+        registration(5, GRADE_B, [player(108, 'Rico', 'player_1'), player(109, 'Eko', 'player_2')], { finalStatus: 'pending' }),
+      ],
+    };
+  }
+
+  /** Behaves like TMS: the list holds only unsynced events, refresh serves only synced ones. */
+  function fakeTms(fixtures: Fixture[]) {
+    const synced = new Set<number>();
+    const markSynced: number[] = [];
+    const client: TmsClient = {
+      listEvents: async () => fixtures.filter((fixture) => !synced.has(fixture.id)).map((fixture) => tmsEventSchema.parse(fixture)),
+      refreshEvent: async (eventId) => {
+        const fixture = fixtures.find((candidate) => candidate.id === eventId && synced.has(eventId));
+        return fixture === undefined ? null : tmsEventSchema.parse(fixture);
+      },
+      markSynced: async (eventId) => { synced.add(eventId); markSynced.push(eventId); },
+    };
+    return { client, markSynced };
+  }
+
+  async function organiserWith(tms: TmsClient | null) {
+    app = createApp(createApplicationContext(config, connection.db, connection), { tmsClient: tms });
+    const owner = await seedMember('OWNER', `tms-${randomUUID()}@example.test`);
+    const { token } = await login(owner.email, owner.password);
+    const headers = bearer(token);
+    const call = (action: 'preview' | 'sync', eventId = 7) => request(app).post(`/api/v1/admin/integrations/tms/events/${eventId}/${action}`).set(headers).send({ communityId: owner.communityId });
+    return { owner, headers, call };
+  }
+
+  async function registrationsOf(categoryId: string) {
+    return connection.db.select().from(registrations).where(eq(registrations.categoryId, categoryId));
+  }
+
+  it('previews without writing, then imports: paid pairs become teams and unpaid pairs stay pending', async () => {
+    const fixture = event();
+    const tms = fakeTms([fixture]);
+    const { owner, headers, call } = await organiserWith(tms.client);
+
+    const listed = await request(app).get('/api/v1/admin/integrations/tms/events').query({ communityId: owner.communityId }).set(headers);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(listed.body.data).toEqual([expect.objectContaining({ externalId: 7, link: null, tms: expect.objectContaining({ registrations: 4, paid: 3 }) })]);
+
+    const preview = await call('preview');
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.data).toMatchObject({ applied: false, tournamentAction: 'CREATE', playersToCreate: 6, skipped: [{ registrationId: 4 }] });
+    expect(preview.body.data.categories).toEqual([
+      expect.objectContaining({ name: 'Grade B - Ganda Umum', action: 'CREATE', teamsToCreate: 1, pendingToCreate: 1 }),
+      expect.objectContaining({ name: 'Grade C - Ganda Umum', action: 'CREATE', teamsToCreate: 1, pendingToCreate: 0 }),
+    ]);
+    expect(await connection.db.select().from(tournaments)).toHaveLength(0);
+    expect(await connection.db.select().from(players)).toHaveLength(0);
+    expect(await connection.db.select().from(externalLinks)).toHaveLength(0);
+    expect(tms.markSynced).toEqual([]);
+
+    const synced = await call('sync');
+    expect(synced.status, JSON.stringify(synced.body)).toBe(200);
+    const plan = synced.body.data;
+    expect(plan).toMatchObject({ applied: true, playersToCreate: 6 });
+    // The preview predicted exactly what the sync then did.
+    const withoutIds = (entries: Array<Record<string, unknown>>) => entries.map((entry) => ({ ...entry, categoryId: null }));
+    expect(withoutIds(plan.categories)).toEqual(withoutIds(preview.body.data.categories));
+    expect(tms.markSynced).toEqual([7]);
+
+    const [tournament] = await connection.db.select().from(tournaments);
+    expect(tournament).toMatchObject({ id: plan.tournamentId, communityId: owner.communityId, name: fixture.name, slug: 'wbh-smash-battle-championship-2026', venue: 'Wijanto Badminton Hall', startDate: '2026-11-04', endDate: '2026-11-06', timezone: 'Asia/Makassar', status: 'DRAFT' });
+    const categories = await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.tournamentId, plan.tournamentId));
+    expect(categories.map((category) => [category.code, category.discipline, category.format]).sort()).toEqual([['B_GU', 'DOUBLES', 'GROUP_KNOCKOUT'], ['C_GU', 'DOUBLES', 'GROUP_KNOCKOUT']]);
+
+    const gradeB = categories.find((category) => category.code === 'B_GU')!;
+    const rows = await registrationsOf(gradeB.id);
+    expect(rows.map((row) => [row.status, row.paymentStatus]).sort()).toEqual([['CONFIRMED', 'PAID'], ['PENDING', 'UNPAID']]);
+    const [team] = await connection.db.select().from(teams).where(eq(teams.categoryId, gradeB.id));
+    expect(team).toMatchObject({ displayName: 'Tamzil / Gung Yoga', clubName: 'PB BEDAHULU' });
+
+    const tamzil = (await connection.db.select().from(players).where(eq(players.fullName, 'Tamzil')))[0]!;
+    expect(tamzil).toMatchObject({ gradeLabel: 'B1', gradeScheme: 'TMS', originCommunityId: owner.communityId });
+    const profile = (await connection.db.select().from(communityPlayerProfiles).where(eq(communityPlayerProfiles.playerId, tamzil.id)))[0];
+    expect(profile?.gender).toBe('MALE');
+    expect((await connection.db.select().from(clubs)).map((club) => club.name).sort()).toEqual(['HAPPY BC', 'PB BEDAHULU']);
+
+    const detail = await request(app).get(`/api/v1/admin/tournaments/${plan.tournamentId}`).set(headers);
+    expect(detail.body.data.tms).toEqual({ eventId: 7, lastSyncedAt: expect.any(String) });
+    const listedRegistrations = await request(app).get(`/api/v1/admin/categories/${gradeB.id}/registrations`).set(headers);
+    expect(listedRegistrations.body.data.map((row: { importedFrom: string | null }) => row.importedFrom)).toEqual(['TMS', 'TMS']);
+
+    // Synced events leave the TMS list; the import is still shown, from the local tournament.
+    const after = await request(app).get('/api/v1/admin/integrations/tms/events').query({ communityId: owner.communityId }).set(headers);
+    expect(after.body.data).toEqual([expect.objectContaining({ externalId: 7, tms: null, link: expect.objectContaining({ tournamentId: plan.tournamentId }) })]);
+  });
+
+  it('refreshes idempotently, follows TMS until the draw, then only reports differences', async () => {
+    const fixture = event();
+    const tms = fakeTms([fixture]);
+    const { call } = await organiserWith(tms.client);
+    const first = (await call('sync')).body.data;
+
+    const again = await call('sync');
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.data).toMatchObject({ tournamentAction: 'UPDATE', tournamentId: first.tournamentId, playersToCreate: 0, playersMatched: 6 });
+    expect(again.body.data.categories.map((entry: { action: string; teamsToCreate: number; unchanged: number }) => [entry.action, entry.teamsToCreate, entry.unchanged])).toEqual([['SYNC', 0, 2], ['SYNC', 0, 1]]);
+    expect(await connection.db.select().from(registrations)).toHaveLength(3);
+    expect(tms.markSynced).toEqual([7]);
+
+    // In TMS: Wira/Ezra pay, Tamzil/Gung Yoga withdraw, a new paid pair joins.
+    (fixture.registrations[1] as { step: string }).step = 'paid';
+    (fixture.registrations[0] as { final_status: string }).final_status = 'cancelled';
+    fixture.registrations.push(registration(6, GRADE_B, [player(110, 'Huda', 'player_1'), player(111, 'Nanda', 'player_2')]));
+    const refreshed = await call('sync');
+    expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
+    const gradeBPlan = refreshed.body.data.categories[0];
+    expect(gradeBPlan).toMatchObject({ action: 'SYNC', teamsToCreate: 2, registrationsToCancel: 1 });
+    const gradeB = await registrationsOf(gradeBPlan.categoryId);
+    expect(gradeB.map((row) => row.status).sort()).toEqual(['CANCELLED', 'CONFIRMED', 'CONFIRMED']);
+    expect((await connection.db.select().from(teams).where(eq(teams.categoryId, gradeBPlan.categoryId))).map((team) => team.displayName).sort()).toEqual(['Huda / Nanda', 'Wira / Ezra']);
+
+    // After the draw a category's teams are frozen: TMS changes are listed, not applied.
+    const gradeCId = refreshed.body.data.categories[1].categoryId as string;
+    await connection.db.update(tournamentCategories).set({ status: 'GROUP_STAGE' }).where(eq(tournamentCategories.id, gradeCId));
+    fixture.registrations.push(registration(7, GRADE_C, [player(112, 'Dediana', 'player_1'), player(113, 'Rico', 'player_2')]));
+    (fixture.registrations[2] as { final_status: string }).final_status = 'cancelled';
+    const locked = await call('sync');
+    expect(locked.status, JSON.stringify(locked.body)).toBe(200);
+    expect(locked.body.data.categories[1]).toMatchObject({ action: 'LOCKED', teamsToCreate: 0, registrationsToCancel: 0 });
+    expect(locked.body.data.categories[1].differences).toEqual(expect.arrayContaining([
+      expect.stringContaining('New in TMS (paid): Dediana / Rico'),
+      expect.stringContaining('not withdrawn because the draw is done'),
+    ]));
+    expect((await registrationsOf(gradeCId)).map((row) => row.status)).toEqual(['CONFIRMED']);
+  });
+
+  it('withdraws and re-adds pairs whose players were swapped in TMS before the draw', async () => {
+    const fixture = event();
+    fixture.registrations.push(registration(8, GRADE_B, [player(120, 'Bayu', 'player_1'), player(121, 'Dewa', 'player_2')]));
+    const tms = fakeTms([fixture]);
+    const { call } = await organiserWith(tms.client);
+    const categoryId = (await call('sync')).body.data.categories[0].categoryId as string;
+
+    // Tamzil/Gung Yoga + Bayu/Dewa become Tamzil/Bayu + Gung Yoga/Dewa.
+    (fixture.registrations[0] as { players: unknown[] }).players = [player(101, 'Tamzil', 'player_1'), player(120, 'Bayu', 'player_2')];
+    (fixture.registrations[5] as { players: unknown[] }).players = [player(102, 'Gung Yoga', 'player_1'), player(121, 'Dewa', 'player_2')];
+    const swapped = await call('sync');
+    expect(swapped.status, JSON.stringify(swapped.body)).toBe(200);
+    expect(swapped.body.data.skipped).toEqual([{ registrationId: 4, reason: expect.any(String) }]);
+    expect(swapped.body.data.categories[0]).toMatchObject({ teamsToCreate: 2, registrationsToCancel: 2 });
+    const names = (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).map((team) => team.displayName).sort();
+    expect(names).toEqual(['Gung Yoga / Dewa', 'Tamzil / Bayu']);
+  });
+
+  it('matches players across events by TMS id only, never by name', async () => {
+    const first = event();
+    const second: Fixture = { ...event(), id: 8, name: 'Race to Champions 2026', registrations: [
+      registration(20, GRADE_C, [player(101, 'Tamzil', 'player_1'), player(201, 'Tamzil', 'player_2')]),
+    ] };
+    const tms = fakeTms([first, second]);
+    const { call } = await organiserWith(tms.client);
+    await call('sync', 7).expect(200);
+    const result = await call('sync', 8);
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body.data).toMatchObject({ playersMatched: 1, playersToCreate: 1 });
+    expect(await connection.db.select().from(players).where(eq(players.fullName, 'Tamzil'))).toHaveLength(2);
+    expect(await connection.db.select().from(tournaments)).toHaveLength(2);
+  });
+
+  it('reports an unconfigured integration and keeps other communities out', async () => {
+    const unconfigured = await organiserWith(null);
+    const missing = await request(app).get('/api/v1/admin/integrations/tms/events').query({ communityId: unconfigured.owner.communityId }).set(unconfigured.headers);
+    expect(missing.status).toBe(409);
+    expect(missing.body.error.code).toBe('INTEGRATION_NOT_CONFIGURED');
+
+    const tms = fakeTms([event()]);
+    const { headers } = await organiserWith(tms.client);
+    const foreign = await request(app).post('/api/v1/admin/integrations/tms/events/7/sync').set(headers).send({ communityId: unconfigured.owner.communityId });
+    expect(foreign.status).toBe(403);
+    expect(await connection.db.select().from(tournaments)).toHaveLength(0);
+  });
+});

@@ -28,4 +28,5 @@ export * from './resources/match.js';
 export * from './resources/standings.js';
 export * from './resources/qualification.js';
 export * from './resources/bracket.js';
+export * from './resources/integration.js';
 export * from './realtime.js';

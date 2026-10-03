@@ -77,7 +77,7 @@ describe('admin player directory', () => {
   });
 
   it('quick-creates a player during registration and keeps it selected when registration fails', async () => {
-    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null };
+    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null, importedFrom: null };
     const quick = detail({ ...made, id: 'player-quick', fullName: 'Quick Player', gradeLabel: null });
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([]));

@@ -85,6 +85,8 @@ export const adminTournamentDetailSchema = tournamentDetailSchema.extend({
   hasBeenReopened: z.boolean(),
   createdBy: entityIdSchema.nullable(),
   communityId: entityIdSchema,
+  /** The TMS event this tournament was imported from, if any. */
+  tms: z.object({ eventId: z.number().int().min(0), lastSyncedAt: isoDateTimeSchema }).nullable(),
 });
 export type AdminTournamentDetail = z.infer<typeof adminTournamentDetailSchema>;
 
