@@ -527,8 +527,9 @@ export const adminApi = {
     standings: async (api: ApiClient, categoryId: string) =>
       (
         await api.request(
-          `/public/categories/${categoryId}/standings`,
+          `/admin/categories/${categoryId}/standings`,
           categoryStandingsSchema,
+          { auth: true },
         )
       ).data,
     qualification: async (api: ApiClient, categoryId: string) =>
@@ -549,8 +550,9 @@ export const adminApi = {
     bracket: async (api: ApiClient, categoryId: string) =>
       (
         await api.request(
-          `/public/categories/${categoryId}/bracket`,
+          `/admin/categories/${categoryId}/bracket`,
           bracketViewSchema,
+          { auth: true },
         )
       ).data,
   },

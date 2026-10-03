@@ -1,7 +1,7 @@
 'use client';
 
 import type { QualificationResult, RecordTieBreakRequest, StandingsTable } from '@tournament/contracts';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, Info } from 'lucide-react';
 import { useState } from 'react';
 
 import { Feedback, errorMessage } from '@/components/admin/feedback';
@@ -9,7 +9,7 @@ import { Field, selectClassName } from '@/components/admin/form-field';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ErrorState, LoadingState } from '@/components/ui/states';
+import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { Textarea } from '@/components/ui/textarea';
 import { useAdminMutation, useAdminResource } from '@/hooks/use-admin-resource';
@@ -20,9 +20,13 @@ import type { ApiClient } from '@/lib/api/client';
 export function StandingsQualification({ api, categoryId }: { api: ApiClient; categoryId: string }) {
   const resource = useAdminResource(async () => { const [standings, qualification, teams] = await Promise.all([adminApi.competition.standings(api, categoryId), adminApi.competition.qualification(api, categoryId), adminApi.teams.list(api, categoryId)]); return { standings, qualification, names: new Map(teams.data.map((team) => [team.id, team.displayName])) }; }, [api, categoryId]);
   useRealtimeInvalidation({ scope: 'CATEGORY', id: categoryId }, () => { void resource.reload(); });
-  if (resource.loading || !resource.data) return <LoadingState label="Loading standings and qualification…" />;
-  if (resource.error) return <ErrorState description={errorMessage(resource.error)} />;
-  return <div className="space-y-5"><QualificationCard qualification={resource.data.qualification} names={resource.data.names} />{resource.data.standings.tables.map((table) => <StandingsCard key={table.groupId} api={api} table={table} names={resource.data!.names} onResolved={() => resource.reload()} />)}</div>;
+  if (resource.error && !resource.data) return <ErrorState description={errorMessage(resource.error)} />;
+  if (!resource.data) return <LoadingState label="Loading standings and qualification…" />;
+  const { tables } = resource.data.standings;
+  // No groups exist until the group stage is activated (draw + fixtures); single-elimination categories never have any.
+  if (tables.length === 0) return <EmptyState title="No standings yet" description="Group standings appear after the group stage is activated in the Stages tab (draw the groups, then activate). Single-elimination categories have no group table — follow their progress in the Bracket tab." />;
+  const anyPlayed = tables.some((table) => table.rows.some((row) => row.played > 0));
+  return <div className="space-y-5">{!anyPlayed && <div role="status" className="flex gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900"><Info className="mt-0.5 size-4 shrink-0" />The groups are drawn but no match has finished yet. The tables below fill in automatically as results come in, and qualification resolves once every group match is complete.</div>}<QualificationCard qualification={resource.data.qualification} names={resource.data.names} />{tables.map((table) => <StandingsCard key={table.groupId} api={api} table={table} names={resource.data!.names} onResolved={() => resource.reload()} />)}</div>;
 }
 
 function QualificationCard({ qualification, names }: { qualification: QualificationResult; names: Map<string, string> }) {

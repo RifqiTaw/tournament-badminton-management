@@ -70,7 +70,7 @@ export function createMatchService(context: ApplicationContext) {
     const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
     const base = {
       ...summary(row),
-      sets: sets.map((set) => ({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner, startedAt: set.startedAt, completedAt: set.completedAt })),
+      sets: sets.map((set) => ({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner, startedAt: toIsoStringOrNull(set.startedAt), completedAt: toIsoStringOrNull(set.completedAt) })),
       walkoverAgainstTeamId: row.walkoverAgainstTeamId,
       retiredTeamId: row.retiredTeamId,
       startedAt: toIsoStringOrNull(row.startedAt),

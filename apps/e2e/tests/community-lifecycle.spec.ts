@@ -2,7 +2,7 @@ import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 
 import { apiLogin, matchesForCategory, stagesForCategory, teamsByName, type AdminMatchRef } from '../api-client.js';
 import { freshUser, type TestUser } from '../fixtures.js';
-import { confirmDialog, confirmOutcomeDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, scorePointsToWin, selectDirectoryPlayer } from '../helpers.js';
+import { activateGroupStageWithRandomDraw, confirmDialog, confirmOutcomeDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, scorePointsToWin, selectDirectoryPlayer } from '../helpers.js';
 
 /**
  * Proves the full multi-community model end to end (MC-11), through the real Admin,
@@ -149,9 +149,7 @@ test('User A registers, creates Community A, becomes its OWNER, and builds Tourn
   await test.step('Admin creates the stage plan and activates the group draw', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=stages`);
     await adminPage.getByRole('button', { name: 'Create stage plan', exact: true }).click();
-    const activateStage = adminPage.getByRole('button', { name: 'Activate stage', exact: true });
-    await expect(activateStage).toBeVisible();
-    await confirmDialog(adminPage, activateStage);
+    await activateGroupStageWithRandomDraw(adminPage);
     // Activation itself resolves, then the panel awaits its own group/fixture refetch
     // AND a realtime-triggered category refetch that can land in either order — the
     // default 10s can be tight on a freshly-started production server's first few
@@ -277,9 +275,11 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
     const activateKnockout = adminPage.getByRole('button', { name: 'Activate knockout stage', exact: true });
     await expect(activateKnockout).toBeVisible();
     await confirmDialog(adminPage, activateKnockout);
-    const generateBracket = adminPage.getByRole('button', { name: 'Generate bracket', exact: true });
-    await expect(generateBracket).toBeVisible();
-    await confirmDialog(adminPage, generateBracket);
+    // Qualifiers are placed by the category's seeding rules, then generated as shown.
+    await adminPage.getByRole('button', { name: 'Auto (seeding rules)', exact: true }).click();
+    await expect(adminPage.getByText(/Qualifiers to place \(0\)/)).toBeVisible();
+    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Generate bracket', exact: true }));
+    await expect(adminPage.getByText(/Bracket generated/)).toBeVisible({ timeout: 20_000 });
   });
 
   let finalMatchId = '';

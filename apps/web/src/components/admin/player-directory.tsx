@@ -23,6 +23,8 @@ import { useAdminMutation } from '@/hooks/use-admin-resource';
 import { adminApi } from '@/lib/api/admin';
 import type { ApiClient } from '@/lib/api/client';
 
+const PICKER_PAGE_SIZE = 50;
+
 export function clubText(club: PlayerClubLabel | null): string {
   if (club === null) return 'Independent';
   return club.id === null ? `${club.name} (unverified)` : club.name;
@@ -247,26 +249,25 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
 }) {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlayerDirectorySummary[] | null>(null);
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
 
-  async function search() {
-    setPending(true);
-    setError(null);
-    try {
-      setResults((await adminApi.players.search(api, { communityId, q: blankToUndefined(query), pageSize: 10 })).data);
-    } catch (cause) {
-      setError(errorMessage(cause));
-    } finally {
-      setPending(false);
-    }
-  }
+  // The list is shown straight away (first page of the directory, A–Z); typing just
+  // narrows it. Server-side search keeps this usable as the directory grows.
+  useEffect(() => {
+    if (value !== null) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      adminApi.players.search(api, { communityId, q: blankToUndefined(query), pageSize: PICKER_PAGE_SIZE })
+        .then((page) => { if (active) { setResults(page.data); setError(null); } })
+        .catch((cause: unknown) => { if (active) setError(errorMessage(cause)); });
+    }, query === '' ? 0 : 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [api, communityId, query, value]);
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== 'Enter') return;
-    event.preventDefault();
-    void search();
+    // Enter must not submit the surrounding registration form.
+    if (event.key === 'Enter') event.preventDefault();
   }
 
   const visible = results?.filter((player) => !excludeIds.includes(player.id)) ?? null;
@@ -277,10 +278,13 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
       <span className="font-medium text-emerald-900">{playerSummaryText(value)}</span>
       <Button type="button" size="sm" variant="ghost" onClick={() => onChange(null)}>Change</Button>
     </div> : <>
-      <div className="flex gap-2"><Input aria-label={`Search ${label.toLowerCase()}`} placeholder="Search master players" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /><Button type="button" variant="outline" disabled={pending} onClick={() => void search()}><Search className="size-4" />Search</Button></div>
-      {visible && (visible.length === 0
-        ? <p className="text-sm text-slate-500">No master player found.</p>
-        : <ul className="divide-y divide-slate-100 rounded-md border border-slate-100">{visible.map((player) => <li key={player.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm"><span>{playerSummaryText(player)}{player.isManagedByActingCommunity && <Badge variant="outline" className="ml-2">Managed</Badge>}</span><Button type="button" size="sm" variant="outline" onClick={() => onChange(player)}>Select</Button></li>)}</ul>)}
+      <div className="relative"><Search className="absolute left-3 top-3 size-4 text-slate-400" /><Input aria-label={`Search ${label.toLowerCase()}`} className="pl-9" placeholder="Filter master players by name" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /></div>
+      {visible === null
+        ? <p className="text-sm text-slate-500">Loading players…</p>
+        : visible.length === 0
+          ? <p className="text-sm text-slate-500">No master player found.</p>
+          : <ul role="listbox" aria-label={`${label} options`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-200">{visible.map((player) => <li key={player.id} role="option" aria-selected={false}><button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50 focus:bg-emerald-50 focus:outline-none" onClick={() => onChange(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Managed</Badge>}</button></li>)}</ul>}
+      {results !== null && results.length === PICKER_PAGE_SIZE && <p className="text-xs text-slate-500">Showing the first {PICKER_PAGE_SIZE} players — type a name to narrow the list.</p>}
       {error && <Feedback error={error} />}
       <Button type="button" size="sm" variant="ghost" onClick={() => setCreating(true)}><UserPlus className="size-4" />Create new player</Button>
     </>}

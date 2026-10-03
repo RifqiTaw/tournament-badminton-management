@@ -57,6 +57,7 @@ describe('route access and responsive shells', () => {
     unmount();
 
     render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [], assignments: [] }}><ScorerShell><p>Scorer body</p></ScorerShell></AuthProvider>);
+    expect(screen.getAllByRole('link', { name: 'Communities' }).every((link) => link.getAttribute('href') === '/communities')).toBe(true);
     expect(screen.getByRole('navigation', { name: 'Scorer navigation' })).toBeInTheDocument();
     expect(screen.getByText('Scorer body')).toBeInTheDocument();
   });

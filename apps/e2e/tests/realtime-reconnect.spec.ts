@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { apiLogin, matchesForCategory, stagesForCategory } from '../api-client.js';
 import { freshUser } from '../fixtures.js';
-import { confirmDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, selectDirectoryPlayer } from '../helpers.js';
+import { activateGroupStageWithRandomDraw, confirmDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, selectDirectoryPlayer } from '../helpers.js';
 
 /**
  * Focused concurrency/failure coverage that the API integration suite cannot exercise
@@ -74,9 +74,7 @@ test('scorer client recovers authoritative state after a Socket.IO disconnect', 
 
     await adminPage.goto(`/admin/categories/${categoryId}?tab=stages`);
     await adminPage.getByRole('button', { name: 'Create stage plan', exact: true }).click();
-    const activateStage = adminPage.getByRole('button', { name: 'Activate stage', exact: true });
-    await expect(activateStage).toBeVisible();
-    await confirmDialog(adminPage, activateStage);
+    await activateGroupStageWithRandomDraw(adminPage);
     // See the same assertion in community-lifecycle.spec.ts: the post-activation
     // refetch is correct but can take longer than the default 10s on a freshly-started
     // production server.

@@ -8,7 +8,7 @@ import {
   reasonSchema,
 } from '../common/primitives.js';
 import { assignmentMethodSchema, stageStatusSchema, stageTypeSchema } from '../enums.js';
-import { tournamentConfigurationSchema } from './configuration.js';
+import { drawMethodSchema, tournamentConfigurationSchema } from './configuration.js';
 
 /**
  * Stage, draw and group-structure resources (api-design.md §5.6).
@@ -95,7 +95,13 @@ export const executeDrawRequestSchema = z.object({
    * the result stays reproducible (ADR-009).
    */
   drawSeed: z.number().int().min(0).optional(),
-  /** Required when the configured draw method is MANUAL: team id -> group index. */
+  /**
+   * Overrides the configured draw method for this draw only — e.g. an organiser who
+   * arranges the groups by hand sends `MANUAL` with a placement, while the category
+   * configuration keeps its default method. Mirrors `seedingStrategy` on brackets.
+   */
+  method: drawMethodSchema.optional(),
+  /** Required when the effective draw method is MANUAL: team id -> 0-based group index. */
   manualPlacement: z.record(entityIdSchema, countSchema).optional(),
 });
 export type ExecuteDrawRequest = z.infer<typeof executeDrawRequestSchema>;

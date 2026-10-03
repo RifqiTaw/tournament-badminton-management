@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 
 import { AuthProvider } from '@/components/auth/auth-provider';
 import { RealtimeProvider } from '@/components/realtime/realtime-provider';
+import { ToastProvider } from '@/components/ui/toast';
 
 import './globals.css';
 
@@ -12,5 +13,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
-  return <html lang="en"><body><AuthProvider><RealtimeProvider>{children}</RealtimeProvider></AuthProvider></body></html>;
+  return <html lang="en"><body><ToastProvider><AuthProvider><RealtimeProvider>{children}</RealtimeProvider></AuthProvider></ToastProvider></body></html>;
 }
