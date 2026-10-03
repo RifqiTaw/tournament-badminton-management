@@ -241,7 +241,7 @@ export function createStandingsService(context: ApplicationContext) {
           homeTeamId: match.homeTeamId,
           awayTeamId: match.awayTeamId,
           courtId: match.courtId,
-          scheduledAt: match.scheduledAt,
+          scheduledAt: toIsoStringOrNull(match.scheduledAt),
           status: match.status,
           resultType: match.resultType,
           winnerTeamId: match.winnerTeamId,

@@ -43,13 +43,18 @@ export async function createMasterPlayer(page: Page, fullName: string): Promise<
   await expect(page.getByRole('dialog')).toBeHidden();
 }
 
-/** Picks a player for a registration slot by searching the global master directory. */
+/** Picks a player for a registration slot from the master-directory list (filtered by name). */
 export async function selectDirectoryPlayer(page: Page, slot: 'Player one' | 'Player two', fullName: string): Promise<void> {
-  const search = page.getByLabel(`Search ${slot.toLowerCase()}`);
-  await search.fill(fullName);
-  await search.press('Enter');
-  await page.getByRole('listitem').filter({ hasText: fullName }).getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByLabel(`Search ${slot.toLowerCase()}`).fill(fullName);
+  await page.getByRole('listbox', { name: `${slot} options` }).getByRole('button', { name: new RegExp(fullName) }).click();
   await expect(page.getByLabel(`${slot} selected`)).toContainText(fullName);
+}
+
+/** Group stage: lay a random draw on the board, then activate exactly that board. */
+export async function activateGroupStageWithRandomDraw(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Random draw', exact: true }).click();
+  await expect(page.getByText(/Not in a group \(0\)/)).toBeVisible();
+  await confirmDialog(page, page.getByRole('button', { name: 'Activate group stage', exact: true }));
 }
 
 /** TeamOutcome (walkover/retirement): dialog defaults to the home team; its button says "Confirm outcome". */

@@ -115,7 +115,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     const result = unwrapDomain(executeGroupDraw({
       teams: domainTeams,
       groupStage: configuration.groupStage,
-      draw: configuration.draw,
+      draw: input.method === undefined ? configuration.draw : { ...configuration.draw, method: input.method },
       rng: createSeededRng(seed),
       ...(input.manualPlacement === undefined ? {} : { manualPlacement: new Map(Object.entries(input.manualPlacement)) }),
     }));

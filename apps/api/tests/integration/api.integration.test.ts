@@ -28,6 +28,7 @@ import {
   tournaments,
   users,
 } from '@tournament/database';
+import { bracketViewSchema, matchDetailSchema } from '@tournament/contracts';
 import { DEFAULT_EXAMPLE_CONFIGURATION } from '@tournament/domain';
 import argon2 from 'argon2';
 import { eq, sql } from 'drizzle-orm';
@@ -409,6 +410,95 @@ describe('end-to-end competition flow', () => {
     const champion = await request(app).get(`/api/v1/public/categories/${categoryId}/champion`);
     expect(champion.status).toBe(200);
     expect(champion.body.data.championTeamId).toBe(knockoutMatch.homeTeamId);
+  });
+
+  it('lets an organiser hand-place groups and bracket slots without changing the configured draw', async () => {
+    const admin = await seedMember('ADMIN', 'manual-draw-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Manual Open', slug: 'manual-open', drawSeed: 5, communityId: admin.communityId })).body.data.id as string;
+    const configuration = { ...twoTeamConfiguration(), groupStage: { ...twoTeamConfiguration().groupStage, groupCount: 2, teamsPerGroup: 2 } };
+    const categoryId = (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Open Singles', code: 'OS', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 4, configuration })).body.data.id as string;
+    const [alpha, bravo, charlie, delta] = ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((displayName, index) => ({ id: randomUUID(), categoryId, displayName, seed: index + 1 }));
+    await connection.db.insert(teams).values([alpha!, bravo!, charlie!, delta!]);
+    await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/publish`).set({ ...headers, 'Idempotency-Key': 'manual-publish' }).send({}).expect(200);
+    const stageRows = (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': 'manual-plan' }).send({})).body.data as Array<{ id: string; type: string }>;
+    const groupStageId = stageRows.find((stage) => stage.type === 'GROUP')!.id;
+    const knockoutStageId = stageRows.find((stage) => stage.type === 'KNOCKOUT')!.id;
+
+    const incomplete = await request(app).post(`/api/v1/admin/stages/${groupStageId}/preview-draw`).set(headers).send({ method: 'MANUAL' });
+    expect(incomplete.status).toBe(422);
+    expect(incomplete.body.error.code).toBe('INVALID_DRAW');
+
+    // Seeded snake would split 1/2 across groups; the organiser deliberately pairs them.
+    const placement = { [alpha!.id]: 0, [bravo!.id]: 0, [charlie!.id]: 1, [delta!.id]: 1 };
+    const activation = await request(app).post(`/api/v1/admin/stages/${groupStageId}/activate`).set({ ...headers, 'Idempotency-Key': 'manual-draw' }).send({ method: 'MANUAL', manualPlacement: placement });
+    expect(activation.status, JSON.stringify(activation.body)).toBe(200);
+    const groupsResponse = await request(app).get(`/api/v1/admin/stages/${groupStageId}/groups`).set(headers);
+    const groups = groupsResponse.body.data as Array<{ displayOrder: number; memberships: Array<{ teamId: string; assignmentMethod: string }> }>;
+    const membersOf = (order: number) => groups.find((group) => group.displayOrder === order)!.memberships.map((member) => member.teamId).sort();
+    expect(membersOf(0)).toEqual([alpha!.id, bravo!.id].sort());
+    expect(membersOf(1)).toEqual([charlie!.id, delta!.id].sort());
+    expect(groups.flatMap((group) => group.memberships).every((member) => member.assignmentMethod === 'MANUAL')).toBe(true);
+    const savedConfiguration = await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers);
+    expect(savedConfiguration.body.data.draw.method).toBe(configuration.draw.method);
+
+    const groupMatches = (await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as Array<{ id: string; homeTeamId: string; awayTeamId: string }>;
+    for (const match of groupMatches) {
+      await request(app).post(`/api/v1/scorer/matches/${match.id}/walkover`).set(headers).send({ walkoverAgainstTeamId: match.awayTeamId, expectedRevision: 0 }).expect(200);
+    }
+    await request(app).post(`/api/v1/admin/categories/${categoryId}/standings/recompute`).set({ ...headers, 'Idempotency-Key': 'manual-standings' }).send({}).expect(200);
+    await request(app).post(`/api/v1/admin/stages/${groupStageId}/complete`).set({ ...headers, 'Idempotency-Key': 'manual-group-complete' }).send({}).expect(200);
+    await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/activate`).set({ ...headers, 'Idempotency-Key': 'manual-ko-activate' }).send({}).expect(200);
+    const winners = groupMatches.map((match) => match.homeTeamId);
+    const generated = await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/bracket/generate`).set({ ...headers, 'Idempotency-Key': 'manual-bracket' }).send({ seedingStrategy: 'MANUAL', manualPlacement: { 1: winners[1], 2: winners[0] } });
+    expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+    const firstRound = (generated.body.data.bracket.slots as Array<{ roundNumber: number; slotIndex: number; teamId: string | null }>).filter((slot) => slot.roundNumber === 1).sort((a, b) => a.slotIndex - b.slotIndex);
+    expect(firstRound.map((slot) => slot.teamId)).toEqual([winners[1], winners[0]]);
+
+    // A scheduled knockout match must still satisfy the contract (timestamps as ISO-8601, not Postgres text).
+    const finalMatch = (generated.body.data.matches as Array<{ id: string }>)[0]!;
+    const scheduled = await request(app).patch(`/api/v1/admin/matches/${finalMatch.id}/schedule`).set(headers).send({ scheduledAt: '2026-10-01T09:30:00.000Z' }).expect(200);
+    const bracketView = await request(app).get(`/api/v1/admin/categories/${categoryId}/bracket`).set(headers);
+    expect(bracketView.status).toBe(200);
+    const parsed = bracketViewSchema.safeParse(bracketView.body.data);
+    expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
+    expect(parsed.data?.matches.find((match) => match.id === finalMatch.id)?.scheduledAt).toBe('2026-10-01T09:30:00.000Z');
+    await request(app).post(`/api/v1/scorer/matches/${finalMatch.id}/walkover`).set(headers).send({ walkoverAgainstTeamId: winners[0], expectedRevision: scheduled.body.data.revision }).expect(200);
+    const detail = await request(app).get(`/api/v1/admin/matches/${finalMatch.id}`).set(headers);
+    const parsedDetail = matchDetailSchema.safeParse(detail.body.data);
+    expect(parsedDetail.success, JSON.stringify(parsedDetail.error?.issues)).toBe(true);
+    const publicView = await request(app).get(`/api/v1/public/categories/${categoryId}/bracket`);
+    expect(bracketViewSchema.safeParse(publicView.body.data).success).toBe(true);
+  });
+
+  it('serves organisers standings and bracket for an unpublished tournament while the public routes stay hidden', async () => {
+    const admin = await seedMember('ADMIN', 'draft-standings-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Draft Open', slug: 'draft-open', drawSeed: 3, communityId: admin.communityId })).body.data.id as string;
+    const categoryId = (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Draft Singles', code: 'DS', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 2, configuration: twoTeamConfiguration() })).body.data.id as string;
+
+    const before = await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers);
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body.data.tables).toEqual([]);
+    await request(app).get(`/api/v1/public/categories/${categoryId}/standings`).expect(404);
+
+    await connection.db.insert(teams).values(['Alpha', 'Bravo'].map((displayName, index) => ({ id: randomUUID(), categoryId, displayName, seed: index + 1 })));
+    const stageRows = (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': 'draft-plan' }).send({})).body.data as Array<{ id: string; type: string }>;
+    const groupStageId = stageRows.find((stage) => stage.type === 'GROUP')!.id;
+    await request(app).post(`/api/v1/admin/stages/${groupStageId}/activate`).set({ ...headers, 'Idempotency-Key': 'draft-draw' }).send({}).expect(200);
+
+    const after = await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers);
+    expect(after.body.data.tables).toHaveLength(1);
+    expect(after.body.data.tables[0].rows.every((row: { played: number }) => row.played === 0)).toBe(true);
+    const bracket = await request(app).get(`/api/v1/admin/categories/${categoryId}/bracket`).set(headers);
+    expect(bracket.status).toBe(404);
+    expect(bracket.body.error.code).toBe('NOT_FOUND');
+
+    const outsider = await seedMember('ADMIN', 'draft-standings-outsider@example.test');
+    const outsiderToken = (await login(outsider.email, outsider.password)).token;
+    await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(bearer(outsiderToken)).expect(403);
   });
 
   it('maps invalid completed-score corrections without partially writing the match', async () => {

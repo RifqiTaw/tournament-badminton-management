@@ -18,6 +18,28 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useAdminResource } from '@/hooks/use-admin-resource';
 import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation';
 import { adminApi } from '@/lib/api/admin';
+import type { ApiClient } from '@/lib/api/client';
+
+export interface MatchLookups {
+  readonly tournamentId: string;
+  readonly teams: Map<string, string>;
+  readonly courts: Map<string, string>;
+  readonly categories: Map<string, string>;
+}
+
+/** Names for the ids a match carries: teams, courts and categories of its tournament. */
+export async function loadMatchLookups(api: ApiClient, scope: { tournamentId?: string | null; categoryId?: string | null }): Promise<MatchLookups | null> {
+  const tournamentId = scope.tournamentId ?? (scope.categoryId ? (await adminApi.categories.get(api, scope.categoryId)).tournamentId : null);
+  if (!tournamentId) return null;
+  const [categories, courts] = await Promise.all([adminApi.categories.list(api, tournamentId), adminApi.courts.list(api, tournamentId)]);
+  const teamPages = await Promise.all(categories.data.map((category) => adminApi.teams.list(api, category.id)));
+  return {
+    tournamentId,
+    teams: new Map(teamPages.flatMap((page) => page.data.map((team) => [team.id, team.displayName] as const))),
+    courts: new Map(courts.data.map((court) => [court.id, court.name])),
+    categories: new Map(categories.data.map((category) => [category.id, category.name])),
+  };
+}
 
 export function MatchesView() {
   const { api } = useAuth();
@@ -26,13 +48,31 @@ export function MatchesView() {
   const categoryId = searchParams.get('categoryId') ?? undefined;
   const [status, setStatus] = useState('');
   const hasFilter = tournamentId !== undefined || categoryId !== undefined;
-  const resource = useAdminResource(() => hasFilter ? adminApi.matches.list(api, { tournamentId, categoryId, status: status || undefined } as Parameters<typeof adminApi.matches.list>[1]).then((result) => result.data) : Promise.resolve([]), [api, tournamentId, categoryId, status, hasFilter]);
+  const resource = useAdminResource(async () => {
+    if (!hasFilter) return null;
+    const [matches, lookups] = await Promise.all([
+      adminApi.matches.list(api, { tournamentId, categoryId, status: status || undefined } as Parameters<typeof adminApi.matches.list>[1]).then((result) => result.data),
+      loadMatchLookups(api, { tournamentId, categoryId }),
+    ]);
+    return { matches, lookups };
+  }, [api, tournamentId, categoryId, status, hasFilter]);
   const subscription = categoryId === undefined
     ? tournamentId === undefined ? null : { scope: 'TOURNAMENT' as const, id: tournamentId }
     : { scope: 'CATEGORY' as const, id: categoryId };
   useRealtimeInvalidation(subscription, () => { void resource.reload(); });
-  if (!hasFilter) return <><PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." /><TournamentPicker description="Choose a tournament to view its matches." linkFor={(id) => `/admin/matches?tournamentId=${id}`} /></>;
-  return <><PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." /><div className="mb-5 max-w-xs"><Field label="Status filter"><select className={selectClassName} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="SCHEDULED">Scheduled</option><option value="READY">Ready</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></select></Field></div>{resource.loading ? <LoadingState label="Loading matches…" /> : resource.error ? <ErrorState description={errorMessage(resource.error)} /> : resource.data?.length === 0 ? <EmptyState title="No matches found" /> : <MatchTable matches={resource.data ?? []} tournamentId={tournamentId} />}</>;
+  const heading = <PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." />;
+  if (!hasFilter) return <>{heading}<TournamentPicker description="Choose a tournament to view its matches." linkFor={(id) => `/admin/matches?tournamentId=${id}`} /></>;
+  return <>{heading}<div className="mb-5 max-w-xs"><Field label="Status filter"><select className={selectClassName} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="SCHEDULED">Scheduled</option><option value="READY">Ready</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></select></Field></div>{!resource.data ? (resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Loading matches…" />) : resource.data.matches.length === 0 ? <EmptyState title="No matches found" /> : <MatchTable matches={resource.data.matches} lookups={resource.data.lookups} />}</>;
 }
 
-function MatchTable({ matches, tournamentId }: { matches: MatchSummary[]; tournamentId?: string }) { return <Card><CardContent className="pt-6"><Table><TableHeader><TableRow><TableHead>Round</TableHead><TableHead>Participants</TableHead><TableHead>Status</TableHead><TableHead>Schedule</TableHead><TableHead /></TableRow></TableHeader><TableBody>{matches.map((match) => <TableRow key={match.id}><TableCell><p className="font-medium">{match.roundLabel}</p><p className="text-xs text-slate-500">Revision {match.revision}</p></TableCell><TableCell className="font-mono text-xs">{match.homeTeamId ?? 'TBD'}<br />{match.awayTeamId ?? 'TBD'}</TableCell><TableCell><Badge variant="outline">{match.status}</Badge>{match.resultType && <p className="mt-1 text-xs text-slate-500">{match.resultType}</p>}</TableCell><TableCell>{match.scheduledAt ? new Date(match.scheduledAt).toLocaleString() : 'Unscheduled'}<p className="text-xs text-slate-500">Court: {match.courtId ?? '—'}</p></TableCell><TableCell><Button asChild size="sm" variant="outline"><Link href={`/admin/matches/${match.id}${tournamentId ? `?tournamentId=${encodeURIComponent(tournamentId)}` : ''}`}>Manage</Link></Button></TableCell></TableRow>)}</TableBody></Table></CardContent></Card>; }
+function MatchTable({ matches, lookups }: { matches: MatchSummary[]; lookups: MatchLookups | null }) {
+  const team = (id: string | null) => (id === null ? 'TBD' : lookups?.teams.get(id) ?? 'Unknown team');
+  const sorted = [...matches].sort((a, b) => (a.scheduledAt ?? '9999').localeCompare(b.scheduledAt ?? '9999'));
+  return <Card><CardContent className="pt-6"><Table><TableHeader><TableRow><TableHead>Category · round</TableHead><TableHead>Participants</TableHead><TableHead>Result</TableHead><TableHead>Schedule</TableHead><TableHead /></TableRow></TableHeader><TableBody>{sorted.map((match) => <TableRow key={match.id}>
+    <TableCell><p className="font-medium">{lookups?.categories.get(match.categoryId) ?? 'Category'}</p><p className="text-xs text-slate-500">{match.roundLabel}</p></TableCell>
+    <TableCell><p className={match.winnerTeamId === match.homeTeamId && match.winnerTeamId !== null ? 'font-semibold text-emerald-700' : ''}>{team(match.homeTeamId)}</p><p className="text-xs text-slate-400">vs</p><p className={match.winnerTeamId === match.awayTeamId && match.winnerTeamId !== null ? 'font-semibold text-emerald-700' : ''}>{team(match.awayTeamId)}</p></TableCell>
+    <TableCell><Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'outline'}>{match.status === 'IN_PROGRESS' ? 'LIVE' : match.status}</Badge>{(match.status === 'COMPLETED' || match.status === 'IN_PROGRESS') && <p className="mt-1 font-mono text-sm">{match.homeSetsWon}–{match.awaySetsWon}</p>}{match.resultType && match.resultType !== 'NORMAL' && <p className="mt-1 text-xs text-slate-500">{match.resultType}</p>}</TableCell>
+    <TableCell>{match.scheduledAt ? new Date(match.scheduledAt).toLocaleString() : 'Unscheduled'}<p className="text-xs text-slate-500">{match.courtId ? lookups?.courts.get(match.courtId) ?? 'Court' : 'No court'}</p></TableCell>
+    <TableCell><Button asChild size="sm" variant="outline"><Link href={`/admin/matches/${match.id}${lookups ? `?tournamentId=${encodeURIComponent(lookups.tournamentId)}` : ''}`}>Manage</Link></Button></TableCell>
+  </TableRow>)}</TableBody></Table></CardContent></Card>;
+}

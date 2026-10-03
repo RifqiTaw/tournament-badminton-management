@@ -37,6 +37,28 @@ interface InitialSession {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
+let refreshInFlight: Promise<Awaited<ReturnType<typeof refresh>>> | null = null;
+
+/**
+ * Refresh tokens are single-use: the server rotates them, so two refreshes sent with
+ * the same cookie make the later one fail with 401 and look like a logout. That race
+ * happened on every reload in development (StrictMode runs the restore effect twice)
+ * and across tabs. Calls in one tab share a single request, and tabs take turns via a
+ * Web Lock so each one sends the cookie the previous refresh just rotated.
+ */
+function restoreSession(api: ApiClient): Promise<Awaited<ReturnType<typeof refresh>>> {
+  if (refreshInFlight !== null) return refreshInFlight;
+  const request = () => refresh(api);
+  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
+  const pending: Promise<Awaited<ReturnType<typeof refresh>>> = locks === undefined
+    ? request()
+    // lib.dom types an async lock callback as a nested promise; `then` flattens it.
+    : locks.request('courtcontrol-auth-refresh', request).then((result) => result);
+  const shared = pending.finally(() => { refreshInFlight = null; });
+  refreshInFlight = shared;
+  return shared;
+}
+
 function storageKey(userId: string): string {
   return `courtcontrol.currentCommunityId.${userId}`;
 }
@@ -86,7 +108,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   useEffect(() => {
     if (initialSession !== undefined) return;
     let active = true;
-    void refresh(api)
+    void restoreSession(api)
       .then((session) => { if (active) acceptSession(session); })
       .catch((error: unknown) => {
         if (!active) return;

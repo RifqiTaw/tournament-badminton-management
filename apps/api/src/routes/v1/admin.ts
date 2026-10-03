@@ -165,6 +165,12 @@ export function adminRoutes(
   router.post('/groups/:groupId/tie-break', validate('params', groupParams), validate('body', recordTieBreakRequestSchema), tenant('group', 'groupId'), idem, async (request, response) => success(response, await standings.recordTieBreak(String(request.params.groupId), request.body, request.principal!, request.requestId)));
   router.post('/categories/:id/standings/recompute', validate('params', idParams), tenant('category'), idem, async (request, response) => success(response, await standings.recompute(String(request.params.id))));
   router.get('/categories/:id/qualification', validate('params', idParams), tenant('category'), async (request, response) => success(response, await standings.qualification(String(request.params.id))));
+  // Organiser views of the same data the public routes serve, available before the tournament is published.
+  router.get('/categories/:id/standings', validate('params', idParams), tenant('category'), async (request, response) => success(response, await standings.standings(String(request.params.id))));
+  router.get('/categories/:id/bracket', validate('params', idParams), tenant('category'), async (request, response) => {
+    const view = await standings.bracket(String(request.params.id));
+    success(response, { categoryId: view.categoryId, bracket: view.bracket, matches: view.matches, championTeamId: view.championTeamId });
+  });
   router.post('/stages/:id/bracket/preview', validate('params', idParams), validate('body', generateBracketRequestSchema), tenant('stage'), async (request, response) => success(response, await stages.previewBracket(String(request.params.id), request.body)));
   router.post('/stages/:id/bracket/generate', validate('params', idParams), validate('body', generateBracketRequestSchema), tenant('stage'), idem, async (request, response) => success(response, await stages.generateBracket(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.patch('/bracket-slots/:id', validate('params', idParams), validate('body', updateBracketSlotRequestSchema), tenant('bracketSlot'), idem, async (request, response) => success(response, await stages.updateBracketSlot(String(request.params.id), request.body, request.principal!, request.requestId)));
