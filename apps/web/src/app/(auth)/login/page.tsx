@@ -9,7 +9,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-export const metadata = { title: "Sign in" };
+export const metadata = { title: "Masuk" };
 
 export default function LoginPage() {
   return (
@@ -19,16 +19,15 @@ export default function LoginPage() {
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-emerald-700">
             CourtControl
           </p>
-          <CardTitle>Sign in</CardTitle>
+          <CardTitle>Masuk</CardTitle>
           <CardDescription>
-            Use an administrator or scorer account issued by the tournament
-            organiser.
+            Gunakan akun admin atau pencatat skor dari penyelenggara turnamen.
           </CardDescription>
         </CardHeader>
         <CardContent>
           <Suspense
             fallback={
-              <p className="text-sm text-slate-500">Preparing sign in…</p>
+              <p className="text-sm text-slate-500">Menyiapkan halaman masuk…</p>
             }
           >
             <LoginForm />

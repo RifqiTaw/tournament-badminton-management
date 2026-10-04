@@ -108,16 +108,16 @@ export function createTmsClient(options: TmsClientOptions): TmsClient {
         signal: AbortSignal.timeout(options.timeoutMs ?? 20_000),
       });
     } catch (cause) {
-      const reason = cause instanceof Error && cause.name === 'TimeoutError' ? 'did not answer in time' : 'could not be reached';
+      const reason = cause instanceof Error && cause.name === 'TimeoutError' ? 'tidak menjawab tepat waktu' : 'tidak bisa dihubungi';
       fail('INTEGRATION_FAILED', `TMS ${reason}`, { path });
     }
-    if (response.status === 401 || response.status === 403) fail('INTEGRATION_FAILED', 'TMS rejected the configured passkey', { path, status: response.status });
+    if (response.status === 401 || response.status === 403) fail('INTEGRATION_FAILED', 'TMS menolak passkey yang dipasang', { path, status: response.status });
     if (response.status === 404 && notFoundIsEmpty) return undefined;
-    if (!response.ok) fail('INTEGRATION_FAILED', `TMS answered HTTP ${response.status}`, { path, status: response.status });
+    if (!response.ok) fail('INTEGRATION_FAILED', `TMS menjawab dengan HTTP ${response.status}`, { path, status: response.status });
     try {
       return await response.json();
     } catch {
-      fail('INTEGRATION_FAILED', 'TMS returned a response that is not JSON', { path });
+      fail('INTEGRATION_FAILED', 'Jawaban TMS bukan JSON yang valid', { path });
     }
   }
 
@@ -129,7 +129,7 @@ export function createTmsClient(options: TmsClientOptions): TmsClient {
       const body = await call('POST', '/events/refresh', { event_id: eventId }, true);
       if (body === undefined) return null;
       const event = eventsIn(body).find((candidate) => candidate.id === eventId);
-      if (event === undefined) fail('INTEGRATION_FAILED', `TMS refresh returned data for event #${eventId} that this app cannot read`, { path: '/events/refresh' });
+      if (event === undefined) fail('INTEGRATION_FAILED', `Data event TMS #${eventId} tidak bisa dibaca aplikasi ini`, { path: '/events/refresh' });
       return event;
     },
     async markSynced(eventId) {

@@ -12,15 +12,15 @@ import { useAuth } from './auth-provider';
 export function ProtectedRoute({ requireCommunityAdmin, children }: { requireCommunityAdmin?: boolean; children: ReactNode }) {
   const { status, communities, communitiesStatus } = useAuth();
 
-  if (status === 'loading') return <main className="mx-auto max-w-xl p-6"><LoadingState label="Restoring session…" /></main>;
+  if (status === 'loading') return <main className="mx-auto max-w-xl p-6"><LoadingState label="Memulihkan sesi…" /></main>;
   if (status === 'anonymous') {
-    return <AccessMessage title="Sign in required" description="This workspace is available only to authenticated tournament staff." action="Sign in" href="/login" />;
+    return <AccessMessage title="Perlu masuk dulu" description="Halaman ini hanya untuk panitia turnamen yang sudah masuk." action="Masuk" href="/login" />;
   }
   if (requireCommunityAdmin) {
-    if (communitiesStatus !== 'ready') return <main className="mx-auto max-w-xl p-6"><LoadingState label="Loading your communities…" /></main>;
+    if (communitiesStatus !== 'ready') return <main className="mx-auto max-w-xl p-6"><LoadingState label="Memuat komunitas Anda…" /></main>;
     const hasAdminCommunity = communities.some((community) => community.role === 'OWNER' || community.role === 'ADMIN');
     if (!hasAdminCommunity) {
-      return <AccessMessage title="No admin community yet" description="You need to own or administer a community before you can open the admin workspace. Create or join one to continue." action="Go to communities" href="/communities" />;
+      return <AccessMessage title="Belum jadi admin komunitas" description="Anda perlu menjadi pemilik atau admin sebuah komunitas untuk membuka halaman admin. Buat atau gabung ke komunitas untuk melanjutkan." action="Ke halaman komunitas" href="/communities" />;
     }
   }
   return children;

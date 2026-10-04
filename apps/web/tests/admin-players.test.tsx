@@ -22,10 +22,10 @@ describe('admin player directory', () => {
     renderAsAdmin(<PlayersView />);
     expect(await screen.findByText('Rifqi Taufiqurrohman')).toBeInTheDocument();
     expect(screen.getByText('PB Bedahulu')).toBeInTheDocument();
-    expect(screen.getByText('Independent')).toBeInTheDocument();
+    expect(screen.getByText('Tanpa klub')).toBeInTheDocument();
     expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: adminCommunity.id, scope: 'ALL', page: 1 }));
 
-    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Managed by this community' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Dikelola komunitas ini' }));
     await waitFor(() => expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ scope: 'MANAGED' })));
   });
 
@@ -35,19 +35,19 @@ describe('admin player directory', () => {
     vi.spyOn(adminApi.players, 'get').mockResolvedValue(detail({ ...rifqi, id: 'player-new', fullName: 'Rifqi', isManagedByActingCommunity: true }));
     vi.spyOn(adminApi.players, 'profile').mockResolvedValue({ ...emptyProfile, playerId: 'player-new' });
     renderAsAdmin(<PlayersView />);
-    fireEvent.click(await screen.findByRole('button', { name: 'New player' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Pemain baru' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Full name'), { target: { value: 'Rifqi' } });
-    fireEvent.change(within(dialog).getByLabelText('Phone'), { target: { value: '+62 811' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create player' }));
+    fireEvent.change(within(dialog).getByLabelText('Nama lengkap'), { target: { value: 'Rifqi' } });
+    fireEvent.change(within(dialog).getByLabelText('No. HP'), { target: { value: '+62 811' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Buat pemain' }));
 
-    const matches = await within(dialog).findByRole('region', { name: 'Possible existing players' });
+    const matches = await within(dialog).findByRole('region', { name: 'Kemungkinan pemain yang sudah ada' });
     expect(within(matches).getByText(/Rifqi Taufiqurrohman · C2 · PB Bedahulu/)).toBeInTheDocument();
-    expect(within(matches).getByRole('button', { name: 'Use existing' })).toBeInTheDocument();
+    expect(within(matches).getByRole('button', { name: 'Pakai yang ada' })).toBeInTheDocument();
     expect(create).not.toHaveBeenCalled();
     expect(search).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ q: 'Rifqi' }));
 
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create new anyway' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Tetap buat baru' }));
     await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     const [, body, key] = create.mock.calls[0]!;
     expect(body).toMatchObject({ communityId: adminCommunity.id, fullName: 'Rifqi', club: { kind: 'NONE' }, privateProfile: { contactPhone: '+62 811' } });
@@ -62,16 +62,16 @@ describe('admin player directory', () => {
     const update = vi.spyOn(adminApi.players, 'update');
     const saveProfile = vi.spyOn(adminApi.players, 'saveProfile').mockResolvedValue({ ...emptyProfile, notes: 'Prefers morning matches', updatedAt: '2026-09-24T10:00:00.000Z' });
     renderAsAdmin(<PlayersView />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Open' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Buka' }));
     const dialog = await screen.findByRole('dialog');
-    const shared = await within(dialog).findByRole('region', { name: 'Shared player information' });
-    expect(within(shared).getByLabelText('Full name')).toBeDisabled();
-    expect(within(shared).queryByRole('button', { name: 'Save shared information' })).not.toBeInTheDocument();
-    expect(within(dialog).queryByRole('button', { name: 'Change club' })).not.toBeInTheDocument();
+    const shared = await within(dialog).findByRole('region', { name: 'Data pemain bersama' });
+    expect(within(shared).getByLabelText('Nama lengkap')).toBeDisabled();
+    expect(within(shared).queryByRole('button', { name: 'Simpan data pemain' })).not.toBeInTheDocument();
+    expect(within(dialog).queryByRole('button', { name: 'Ganti klub' })).not.toBeInTheDocument();
 
-    const privateSection = within(dialog).getByRole('region', { name: `Private information for ${adminCommunity.name}` });
-    fireEvent.change(within(privateSection).getByLabelText('Private notes'), { target: { value: 'Prefers morning matches' } });
-    fireEvent.click(within(privateSection).getByRole('button', { name: 'Save private information' }));
+    const privateSection = within(dialog).getByRole('region', { name: `Data pribadi untuk ${adminCommunity.name}` });
+    fireEvent.change(within(privateSection).getByLabelText('Catatan pribadi'), { target: { value: 'Prefers morning matches' } });
+    fireEvent.click(within(privateSection).getByRole('button', { name: 'Simpan data pribadi' }));
     await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.anything(), adminCommunity.id, rifqi.id, expect.objectContaining({ notes: 'Prefers morning matches' })));
     expect(update).not.toHaveBeenCalled();
   });
@@ -89,19 +89,21 @@ describe('admin player directory', () => {
       .mockResolvedValueOnce({ ...registration, players: [{ schemaVersion: 1, source: 'REGISTRATION', capturedAt: '2026-09-24T10:00:00.000Z', playerId: quick.id, fullName: quick.fullName, displayName: null, gradeLabel: null, gradeScheme: null, club: null, city: 'Denpasar', country: 'ID' }] });
     renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Create new player' }));
+    // "Buat pemain baru" lives inside the picker's dropdown.
+    fireEvent.click(await screen.findByRole('button', { name: 'Pilih pemain 1…' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Buat pemain baru' }));
     const dialog = await screen.findByRole('dialog');
-    fireEvent.change(within(dialog).getByLabelText('Full name'), { target: { value: 'Quick Player' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Create player' }));
+    fireEvent.change(within(dialog).getByLabelText('Nama lengkap'), { target: { value: 'Quick Player' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Buat pemain' }));
     await waitFor(() => expect(createPlayer).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: tournament.communityId, fullName: 'Quick Player' }), expect.any(String)));
-    expect(await screen.findByLabelText('Player one selected')).toHaveTextContent('Quick Player');
+    expect(await screen.findByLabelText('Pemain 1 dipilih')).toHaveTextContent('Quick Player');
     expect(register).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add registration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah pendaftaran' }));
     expect(await screen.findByText(/Category is closed/)).toBeInTheDocument();
-    expect(screen.getByLabelText('Player one selected')).toHaveTextContent('Quick Player');
+    expect(screen.getByLabelText('Pemain 1 dipilih')).toHaveTextContent('Quick Player');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add registration' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah pendaftaran' }));
     await waitFor(() => expect(register).toHaveBeenCalledTimes(2));
     expect(register).toHaveBeenLastCalledWith(expect.anything(), category.id, expect.objectContaining({ playerOneId: quick.id }));
     expect(createPlayer).toHaveBeenCalledTimes(1);

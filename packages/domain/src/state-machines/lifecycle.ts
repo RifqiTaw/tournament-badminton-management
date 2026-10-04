@@ -47,7 +47,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.REGISTRATION_OPEN,
-            'only a DRAFT tournament can open registration',
+            'pendaftaran hanya bisa dibuka dari status draf',
           ),
         );
       }
@@ -57,7 +57,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.REGISTRATION_OPEN,
-            'at least one category must exist',
+            'buat minimal satu kategori dulu',
           ),
         );
       }
@@ -70,7 +70,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.REGISTRATION_CLOSED,
-            'registration is not open',
+            'pendaftaran belum dibuka',
           ),
         );
       }
@@ -83,7 +83,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.IN_PROGRESS,
-            'registration must be closed first',
+            'tutup pendaftaran dulu',
           ),
         );
       }
@@ -91,7 +91,7 @@ export function transitionTournament(
         return err(
           domainError(
             DomainErrorCode.INSUFFICIENT_TEAMS,
-            'Every category must meet its minimum team count before the tournament starts',
+            'Setiap kategori harus memenuhi jumlah tim minimal sebelum turnamen dimulai',
           ),
         );
       }
@@ -104,7 +104,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.COMPLETED,
-            'the tournament is not in progress',
+            'turnamen belum berlangsung',
           ),
         );
       }
@@ -114,7 +114,7 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.COMPLETED,
-            'every category must be completed first',
+            'semua kategori harus selesai dulu',
           ),
         );
       }
@@ -127,13 +127,13 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.CANCELLED,
-            'the tournament is already terminal',
+            'turnamen sudah selesai atau dibatalkan',
           ),
         );
       }
       if (command.reason.trim().length === 0) {
         return err(
-          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Cancelling requires a reason'),
+          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Pembatalan wajib disertai alasan'),
         );
       }
       return ok(TournamentStatus.CANCELLED);
@@ -147,20 +147,20 @@ export function transitionTournament(
             'tournament',
             current,
             TournamentStatus.IN_PROGRESS,
-            'only a COMPLETED tournament can be reopened',
+            'hanya turnamen yang sudah selesai yang bisa dibuka kembali',
           ),
         );
       }
       if (command.reason.trim().length === 0) {
         return err(
-          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Reopening requires a reason'),
+          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Membuka kembali wajib disertai alasan'),
         );
       }
       return ok(TournamentStatus.IN_PROGRESS);
 
     default:
       return err(
-        domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Unknown tournament command'),
+        domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Aksi turnamen tidak dikenal'),
       );
   }
 }
@@ -196,14 +196,14 @@ export function transitionCategory(
     case 'openRegistration':
       if (current !== CategoryStatus.DRAFT) {
         return err(
-          invalidStateTransition('category', current, CategoryStatus.REGISTRATION, 'not a draft'),
+          invalidStateTransition('category', current, CategoryStatus.REGISTRATION, 'kategori bukan draf'),
         );
       }
       if (!context.configurationValid) {
         return err(
           domainError(
             DomainErrorCode.INVALID_CONFIGURATION,
-            'The category configuration must be valid before registration opens',
+            'Pengaturan kategori harus valid sebelum pendaftaran dibuka',
           ),
         );
       }
@@ -216,7 +216,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.DRAW_COMPLETE,
-            'the category is not taking registrations',
+            'kategori tidak sedang menerima pendaftaran',
           ),
         );
       }
@@ -224,7 +224,7 @@ export function transitionCategory(
         return err(
           domainError(
             DomainErrorCode.INSUFFICIENT_TEAMS,
-            `This category needs at least ${context.minTeams} teams, it has ${context.confirmedTeams}`,
+            `Kategori ini butuh minimal ${context.minTeams} tim, sekarang ${context.confirmedTeams}`,
             { confirmedTeams: context.confirmedTeams, minTeams: context.minTeams },
           ),
         );
@@ -238,7 +238,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.GROUP_STAGE,
-            'the draw must be complete first',
+            'undian harus selesai dulu',
           ),
         );
       }
@@ -248,7 +248,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.GROUP_STAGE,
-            'this category has no group stage',
+            'kategori ini tidak punya fase grup',
           ),
         );
       }
@@ -268,7 +268,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.KNOCKOUT_STAGE,
-            'the category is not ready for a knockout stage',
+            'kategori belum siap untuk babak gugur',
           ),
         );
       }
@@ -276,7 +276,7 @@ export function transitionCategory(
         return err(
           domainError(
             DomainErrorCode.STAGE_NOT_COMPLETE,
-            'Every group match must be terminal before the knockout stage begins',
+            'Semua pertandingan grup harus selesai sebelum babak gugur dimulai',
           ),
         );
       }
@@ -284,7 +284,7 @@ export function transitionCategory(
         return err(
           domainError(
             DomainErrorCode.UNRESOLVED_TIE_BLOCKS_QUALIFICATION,
-            'An unresolved tie is blocking qualification',
+            'Ada hasil seri yang belum diputuskan sehingga kualifikasi tertahan',
           ),
         );
       }
@@ -298,7 +298,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.COMPLETED,
-            'the knockout stage must be running',
+            'babak gugur harus sedang berjalan',
           ),
         );
       }
@@ -308,7 +308,7 @@ export function transitionCategory(
             'category',
             current,
             CategoryStatus.COMPLETED,
-            'the champion has not been resolved',
+            'juara belum ditentukan',
           ),
         );
       }
@@ -316,7 +316,7 @@ export function transitionCategory(
 
     default:
       return err(
-        domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Unknown category command'),
+        domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Aksi kategori tidak dikenal'),
       );
   }
 }
@@ -347,7 +347,7 @@ export function transitionStage(
     case 'activate':
       if (current !== StageStatus.PENDING) {
         return err(
-          invalidStateTransition('stage', current, StageStatus.ACTIVE, 'the stage is not pending'),
+          invalidStateTransition('stage', current, StageStatus.ACTIVE, 'babak ini sudah dimulai'),
         );
       }
       // V1 has no overlapping stages: stage n+1 waits for stage n.
@@ -357,7 +357,7 @@ export function transitionStage(
             'stage',
             current,
             StageStatus.ACTIVE,
-            'the previous stage is not complete',
+            'babak sebelumnya belum selesai',
           ),
         );
       }
@@ -365,7 +365,7 @@ export function transitionStage(
         return err(
           domainError(
             DomainErrorCode.INVALID_CONFIGURATION,
-            'The configuration must pass contextual validation before a stage is activated',
+            'Pengaturan harus valid untuk jumlah tim saat ini sebelum babak diaktifkan',
           ),
         );
       }
@@ -374,14 +374,14 @@ export function transitionStage(
     case 'complete':
       if (current !== StageStatus.ACTIVE) {
         return err(
-          invalidStateTransition('stage', current, StageStatus.COMPLETED, 'the stage is not active'),
+          invalidStateTransition('stage', current, StageStatus.COMPLETED, 'babak ini tidak sedang berjalan'),
         );
       }
       if (!context.allMatchesTerminal) {
         return err(
           domainError(
             DomainErrorCode.STAGE_NOT_COMPLETE,
-            'Every match in the stage must be terminal before it completes',
+            'Semua pertandingan di babak ini harus selesai dulu',
           ),
         );
       }
@@ -395,19 +395,19 @@ export function transitionStage(
     case 'reset':
       if (current === StageStatus.PENDING) {
         return err(
-          invalidStateTransition('stage', current, StageStatus.PENDING, 'the stage is already pending'),
+          invalidStateTransition('stage', current, StageStatus.PENDING, 'babak ini belum dimulai'),
         );
       }
       if (command.reason.trim().length === 0) {
         return err(
-          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Resetting a stage requires a reason'),
+          domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Mengulang babak wajib disertai alasan'),
         );
       }
       if (context.hasCompletedMatches && !command.force) {
         return err(
           domainError(
             DomainErrorCode.INVALID_STATE_TRANSITION,
-            'This stage has completed matches; resetting requires an explicit force flag',
+            'Babak ini sudah punya pertandingan yang selesai; mengulang babak harus dipaksa secara eksplisit',
             { hasCompletedMatches: true },
           ),
         );
@@ -415,6 +415,6 @@ export function transitionStage(
       return ok(StageStatus.PENDING);
 
     default:
-      return err(domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Unknown stage command'));
+      return err(domainError(DomainErrorCode.INVALID_STATE_TRANSITION, 'Aksi babak tidak dikenal'));
   }
 }

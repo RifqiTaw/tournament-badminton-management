@@ -30,7 +30,7 @@ export function rateLimit(options: RateLimitOptions): RequestHandler {
     if (now < counter.blockedUntil) {
       const retryAfter = Math.ceil((counter.blockedUntil - now) / 1000);
       response.setHeader('retry-after', retryAfter);
-      next(new ApplicationError('RATE_LIMITED', 'Too many requests', { retryAfter }));
+      next(new ApplicationError('RATE_LIMITED', 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.', { retryAfter }));
       return;
     }
 
@@ -47,7 +47,7 @@ export function rateLimit(options: RateLimitOptions): RequestHandler {
       counter.blockedUntil = now + penaltyMs;
       const retryAfter = Math.max(1, Math.ceil(penaltyMs / 1000));
       response.setHeader('retry-after', retryAfter);
-      next(new ApplicationError('RATE_LIMITED', 'Too many requests', { retryAfter }));
+      next(new ApplicationError('RATE_LIMITED', 'Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.', { retryAfter }));
       return;
     }
 

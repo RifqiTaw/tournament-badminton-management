@@ -57,7 +57,7 @@ export function recomputeBracket(
     const slot = current.slots.find((candidate) => candidate.id === ref.sourceSlotId);
     if (slot === undefined) {
       return err(
-        invalidBracketState(`Match "${ref.match.id}" references unknown slot "${ref.sourceSlotId}"`, {
+        invalidBracketState(`Pertandingan merujuk ke posisi bagan yang tidak dikenal`, {
           matchId: ref.match.id,
           slotId: ref.sourceSlotId,
         }),

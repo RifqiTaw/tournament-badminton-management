@@ -128,7 +128,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
   async function loadActivePlayer(db: Queryable, id: string): Promise<PlayerRow> {
     const rows = await db.select().from(players).where(and(eq(players.id, id), isNull(players.deletedAt))).limit(1);
     const row = rows[0];
-    if (row === undefined) fail('NOT_FOUND', 'Player was not found');
+    if (row === undefined) fail('NOT_FOUND', 'Pemain tidak ditemukan');
     return row;
   }
 
@@ -136,7 +136,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
   async function requireSteward(db: Queryable, communityId: string, playerId: string): Promise<PlayerRow> {
     const player = await loadActivePlayer(db, playerId);
     if (!(await hasStewardship(db, communityId, playerId))) {
-      fail('FORBIDDEN', 'Only a community that stewards this player can change its shared identity');
+      fail('FORBIDDEN', 'Hanya komunitas yang mengelola pemain ini yang bisa mengubah datanya');
     }
     return player;
   }
@@ -150,7 +150,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
     if (selection.kind === 'EXISTING') {
       const rows = await transaction.select().from(clubs).where(eq(clubs.id, selection.clubId)).limit(1);
       const club = rows[0];
-      if (club === undefined) fail('NOT_FOUND', 'Club was not found', { clubId: selection.clubId });
+      if (club === undefined) fail('NOT_FOUND', 'Klub tidak ditemukan', { clubId: selection.clubId });
       return club;
     }
     const rows = await transaction.insert(clubs).values({
@@ -161,7 +161,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
       createdBy: actor.id,
     }).returning();
     const club = rows[0];
-    if (club === undefined) fail('INTERNAL_ERROR', 'Club insert returned no row');
+    if (club === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan klub');
     return club;
   }
 
@@ -363,7 +363,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
           .set({ endedAt: context.now().toISOString() })
           .where(and(eq(playerAffiliations.id, affiliationId), eq(playerAffiliations.playerId, playerId), isNull(playerAffiliations.endedAt)))
           .returning({ id: playerAffiliations.id });
-        if (rows.length === 0) fail('NOT_FOUND', 'No current affiliation with that id');
+        if (rows.length === 0) fail('NOT_FOUND', 'Klub aktif dengan id itu tidak ditemukan');
         return detail(transaction, playerId, actingCommunityId);
       });
     },
@@ -418,7 +418,7 @@ export function createPlayerDirectoryService(context: ApplicationContext) {
         createdBy: actor.id,
       }).returning();
       const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Club insert returned no row');
+      if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan klub');
       return clubSummary(row);
     },
   };

@@ -85,12 +85,13 @@ export function normaliseEvent(event: TmsEvent): NormalisedEvent & { readonly co
     const rawId = typeof raw === 'object' && raw !== null && typeof (raw as { id?: unknown }).id === 'number' ? (raw as { id: number }).id : 0;
     const parsed = tmsRegistrationSchema.safeParse(raw);
     if (!parsed.success) {
-      skipped.push({ registrationId: rawId, reason: 'The registration data from TMS could not be read' });
+      skipped.push({ registrationId: rawId, reason: 'Data pendaftaran dari TMS tidak bisa dibaca' });
       continue;
     }
     const registration = parsed.data;
     if (registration.community !== null) communityNames.set(registration.community.id, registration.community.name.trim());
-    // Only registrations TMS has confirmed are imported; payment decides team vs pending.
+    // Only registrations TMS has confirmed are imported, and each becomes a team: TMS
+    // has already checked them, so payment is recorded but never gates the import.
     if (lower(registration.final_status) !== 'confirmed') continue;
     confirmed += 1;
     const isPaid = lower(registration.step) === 'paid';
@@ -98,12 +99,12 @@ export function normaliseEvent(event: TmsEvent): NormalisedEvent & { readonly co
     const category = registration.tournament_category;
     const discipline = disciplineOf(category.match_format);
     if (discipline === null) {
-      skipped.push({ registrationId: registration.id, reason: `Category "${category.name}" has an unknown match format "${category.match_format ?? ''}"` });
+      skipped.push({ registrationId: registration.id, reason: `Kategori "${category.name}" punya jenis pertandingan yang tidak dikenal: "${category.match_format ?? ''}"` });
       continue;
     }
     const people = registration.players.map((player) => tmsPlayerSchema.safeParse(player));
     if (people.some((player) => !player.success)) {
-      skipped.push({ registrationId: registration.id, reason: 'A player in this registration could not be read' });
+      skipped.push({ registrationId: registration.id, reason: 'Data salah satu pemain di pendaftaran ini tidak bisa dibaca' });
       continue;
     }
     const roster = people
@@ -111,11 +112,11 @@ export function normaliseEvent(event: TmsEvent): NormalisedEvent & { readonly co
       .sort((a, b) => (a.pivot?.role ?? '').localeCompare(b.pivot?.role ?? '') || a.id - b.id);
     const required = discipline === 'DOUBLES' ? 2 : 1;
     if (roster.length !== required) {
-      skipped.push({ registrationId: registration.id, reason: `${discipline === 'DOUBLES' ? 'Doubles' : 'Singles'} needs ${required} player(s) but TMS lists ${roster.length}` });
+      skipped.push({ registrationId: registration.id, reason: `${discipline === 'DOUBLES' ? 'Ganda' : 'Tunggal'} butuh ${required} pemain, tetapi TMS mencantumkan ${roster.length}` });
       continue;
     }
     if (new Set(roster.map((player) => player.id)).size !== roster.length) {
-      skipped.push({ registrationId: registration.id, reason: 'The same player is listed twice' });
+      skipped.push({ registrationId: registration.id, reason: 'Pemain yang sama tercantum dua kali' });
       continue;
     }
     categories.set(category.id, { externalId: category.id, name: category.name.slice(0, 120), discipline, order: category.order_index ?? category.id });
@@ -129,13 +130,13 @@ export function normaliseEvent(event: TmsEvent): NormalisedEvent & { readonly co
     });
   }
 
-  // A player can be in only one team per category: paid registrations win, then the oldest.
+  // A player can be in only one team per category: the oldest registration wins.
   const accepted: DesiredRegistration[] = [];
   const taken = new Map<string, number>();
-  for (const candidate of [...candidates].sort((a, b) => Number(b.paid) - Number(a.paid) || a.externalId - b.externalId)) {
+  for (const candidate of [...candidates].sort((a, b) => a.externalId - b.externalId)) {
     const clash = candidate.players.find((player) => taken.has(`${candidate.categoryExternalId}:${player.id}`));
     if (clash !== undefined) {
-      skipped.push({ registrationId: candidate.externalId, reason: `${clash.name} is already in TMS registration #${taken.get(`${candidate.categoryExternalId}:${clash.id}`)} in this category` });
+      skipped.push({ registrationId: candidate.externalId, reason: `${clash.name} sudah ada di pendaftaran TMS #${taken.get(`${candidate.categoryExternalId}:${clash.id}`)} di kategori ini` });
       continue;
     }
     for (const player of candidate.players) taken.set(`${candidate.categoryExternalId}:${player.id}`, candidate.externalId);
@@ -184,7 +185,7 @@ export function createTmsSyncService(
   client: TmsClient | null,
 ) {
   function requireClient(): TmsClient {
-    if (client === null) fail('INTEGRATION_NOT_CONFIGURED', 'TMS sync is not configured: set TMS_API_BASE_URL and TMS_API_PASSKEY on the API server');
+    if (client === null) fail('INTEGRATION_NOT_CONFIGURED', 'Sinkronisasi TMS belum diatur: isi TMS_API_BASE_URL dan TMS_API_PASSKEY di server API');
     return client;
   }
 
@@ -220,7 +221,7 @@ export function createTmsSyncService(
     const event = imported
       ? (await tms.refreshEvent(eventId)) ?? (await fromList())
       : (await fromList()) ?? (await tms.refreshEvent(eventId));
-    if (event === null) fail('NOT_FOUND', `TMS event #${eventId} was not found, or is no longer active in TMS`);
+    if (event === null) fail('NOT_FOUND', `Event TMS #${eventId} tidak ditemukan, atau sudah tidak aktif di TMS`);
     return event;
   }
 
@@ -373,10 +374,10 @@ export function createTmsSyncService(
         if (Object.entries(changes).some(([key, value]) => before[key as keyof typeof changes] !== value)) {
           const updated = await db.update(tournaments).set({ ...changes, updatedAt: context.now().toISOString() }).where(eq(tournaments.id, before.id)).returning();
           tournament = updated[0] ?? before;
-          await writeAudit(context, db, actor, { action: 'UPDATE', entityType: 'TOURNAMENT', entityId: before.id, tournamentId: before.id, beforeState: before, afterState: tournament, reason: 'Synced from TMS', requestId });
+          await writeAudit(context, db, actor, { action: 'UPDATE', entityType: 'TOURNAMENT', entityId: before.id, tournamentId: before.id, beforeState: before, afterState: tournament, reason: 'Disinkronkan dari TMS', requestId });
         }
       }
-      if (endDate !== event.end_date) plan.warnings.push('TMS reports an end date before the start date; the end date was left empty.');
+      if (endDate !== event.end_date) plan.warnings.push('Di TMS tanggal selesai lebih awal dari tanggal mulai; tanggal selesai dikosongkan.');
       await saveLink(db, 'EVENT', eventId, communityId, tournament.id);
       plan.tournamentId = tournament.id;
       const tournamentId = tournament.id;
@@ -408,14 +409,14 @@ export function createTmsSyncService(
         if (category === undefined) {
           if (!acceptsCategories(tournament.status)) {
             entry.action = 'BLOCKED';
-            entry.differences.push(`New in TMS with ${waiting} registration(s), but this tournament no longer accepts new categories.`);
+            entry.differences.push(`Baru di TMS dengan ${waiting} pendaftaran, tetapi turnamen ini sudah tidak menerima kategori baru.`);
             continue;
           }
+          // No format: TMS does not know it, so the organiser picks one per category.
           category = await tournamentService.insertCategory(db, tournamentId, {
             name: desired.name,
             code: await uniqueCode(db, tournamentId, desired.name),
             discipline: desired.discipline,
-            format: 'GROUP_KNOCKOUT',
             minTeams: 2,
             displayOrder: index,
           }, actor, requestId);
@@ -424,7 +425,7 @@ export function createTmsSyncService(
         } else if (category.discipline !== desired.discipline) {
           entry.action = 'BLOCKED';
           entry.categoryId = category.id;
-          entry.differences.push(`TMS says ${desired.discipline.toLowerCase()} but this category is ${category.discipline.toLowerCase()}; its ${waiting} registration(s) were not synced.`);
+          entry.differences.push(`Di TMS kategori ini ${desired.discipline === 'DOUBLES' ? 'ganda' : 'tunggal'}, tetapi di sini ${category.discipline === 'DOUBLES' ? 'ganda' : 'tunggal'}; ${waiting} pendaftarannya tidak disinkronkan.`);
           continue;
         } else if (category.status !== 'DRAFT' && category.status !== 'REGISTRATION') {
           entry.action = 'LOCKED';
@@ -441,12 +442,12 @@ export function createTmsSyncService(
         const owner = planFor(row.categoryId);
         const status = (await db.select({ status: tournamentCategories.status }).from(tournamentCategories).where(eq(tournamentCategories.id, row.categoryId)).limit(1))[0]?.status;
         if (status !== 'DRAFT' && status !== 'REGISTRATION') {
-          const note = `${why}: ${label} — not withdrawn because the draw is done.`;
+          const note = `${why}: ${label} — tidak dibatalkan karena undian sudah dilakukan.`;
           if (owner === undefined) plan.warnings.push(note);
           else owner.differences.push(note);
           return false;
         }
-        await registrationService.setStatusIn(db, row.id, 'CANCELLED', actor, { reason: `${why} (TMS sync)` }, requestId);
+        await registrationService.setStatusIn(db, row.id, 'CANCELLED', actor, { reason: `${why} (sinkronisasi TMS)` }, requestId);
         touchedCategories.add(row.categoryId);
         if (owner !== undefined) owner.registrationsToCancel += 1;
         return true;
@@ -468,12 +469,12 @@ export function createTmsSyncService(
         if (category === undefined || existing === undefined || !isActive(existing)) continue;
         if (samePairIn(existing, category.id, playerIdsOf(desired))) continue;
         if (planFor(category.id)?.action === 'LOCKED') continue; // reported in pass 2
-        await cancel(existing, 'Changed in TMS', pairLabel(desired.players));
+        await cancel(existing, 'Diubah di TMS', pairLabel(desired.players));
       }
       for (const [externalId, row] of linked) {
         // Unreadable rows are left alone: a temporary data problem must not withdraw a team.
         if (desiredIds.has(externalId) || skippedIds.has(externalId) || !isActive(row)) continue;
-        await cancel(row, 'No longer confirmed in TMS', `TMS registration #${externalId}`);
+        await cancel(row, 'Tidak lagi terkonfirmasi di TMS', `pendaftaran TMS #${externalId}`);
       }
 
       // --- Registrations, pass 2: create, confirm, or report ---------------------------
@@ -487,8 +488,8 @@ export function createTmsSyncService(
         const kept = existing !== undefined && isActive(existing) && !handled.has(existing.id) && samePairIn(existing, category.id, playerIds);
 
         if (entry.action === 'LOCKED') {
-          if (!kept) entry.differences.push(existing !== undefined && isActive(existing) ? `Players changed in TMS: now ${label}` : `New in TMS${desired.paid ? ' (paid)' : ' (waiting payment)'}: ${label}`);
-          else if (desired.paid && existing.status !== 'CONFIRMED') entry.differences.push(`Now paid in TMS, but the draw is done: ${label}`);
+          if (!kept) entry.differences.push(existing !== undefined && isActive(existing) ? `Pemain diganti di TMS: sekarang ${label}` : `Baru di TMS: ${label}`);
+          else if (existing.status !== 'CONFIRMED') entry.differences.push(`Terkonfirmasi di TMS, tetapi undian sudah dilakukan: ${label}`);
           else entry.unchanged += 1;
           continue;
         }
@@ -499,9 +500,9 @@ export function createTmsSyncService(
             await db.update(registrations).set({ paymentStatus: 'PAID' }).where(eq(registrations.id, existing.id));
             touchedCategories.add(category.id);
           }
-          if (desired.paid && existing.status !== 'CONFIRMED') {
+          if (existing.status !== 'CONFIRMED') {
             if (!(await hasCapacity(db, category))) {
-              plan.warnings.push(`${category.name} is full (${category.maxTeams} teams): ${label} stays pending.`);
+              plan.warnings.push(`${category.name} sudah penuh (${category.maxTeams} tim): ${label} tetap menunggu.`);
               entry.unchanged += 1;
               continue;
             }
@@ -514,23 +515,23 @@ export function createTmsSyncService(
         }
 
         if (await occupied(db, category.id, playerIds)) {
-          plan.skipped.push({ registrationId: desired.externalId, reason: `${label}: a player is already registered in ${category.name} (added outside TMS)` });
+          plan.skipped.push({ registrationId: desired.externalId, reason: `${label}: salah satu pemain sudah terdaftar di ${category.name} (ditambahkan di luar TMS)` });
           continue;
         }
         const created = await registrationService.insertRegistration(db, category.id, {
           playerOneId: playerIds[0]!,
           ...(playerIds[1] === undefined ? {} : { playerTwoId: playerIds[1] }),
           paymentStatus: desired.paid ? 'PAID' : 'UNPAID',
-          notes: `Imported from TMS registration #${desired.externalId}`,
+          notes: `Diimpor dari pendaftaran TMS #${desired.externalId}`,
         });
         await saveLink(db, 'REGISTRATION', desired.externalId, tournamentId, created.id);
         handled.add(created.id);
         touchedCategories.add(category.id);
-        if (desired.paid && (await hasCapacity(db, category))) {
+        if (await hasCapacity(db, category)) {
           await confirm(created.id, desired);
           entry.teamsToCreate += 1;
         } else {
-          if (desired.paid) plan.warnings.push(`${category.name} is full (${category.maxTeams} teams): ${label} was added as pending.`);
+          plan.warnings.push(`${category.name} sudah penuh (${category.maxTeams} tim): ${label} ditambahkan sebagai menunggu.`);
           entry.pendingToCreate += 1;
         }
       }
@@ -556,7 +557,7 @@ export function createTmsSyncService(
       try {
         await requireClient().markSynced(eventId);
       } catch (cause) {
-        plan.warnings.push(`Imported, but TMS could not be told the event was synced: ${cause instanceof Error ? cause.message : 'unknown error'}.`);
+        plan.warnings.push(`Sudah diimpor, tetapi TMS gagal diberi tahu bahwa event sudah disinkronkan: ${cause instanceof Error ? cause.message : 'kesalahan tidak diketahui'}.`);
       }
     }
     return plan;

@@ -65,7 +65,7 @@ export function createAuthService(context: ApplicationContext) {
       const existing = await context.db.query.users.findFirst({
         where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
       });
-      if (existing !== undefined) fail('VALIDATION_FAILED', 'An account with this email already exists');
+      if (existing !== undefined) fail('VALIDATION_FAILED', 'Sudah ada akun dengan email ini');
 
       const passwordHash = await hashPassword(input.password);
       const rows = await context.db.insert(users).values({
@@ -75,7 +75,7 @@ export function createAuthService(context: ApplicationContext) {
         fullName: input.fullName,
       }).returning();
       const user = rows[0];
-      if (user === undefined) fail('INTERNAL_ERROR', 'User insert returned no row');
+      if (user === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan pengguna');
 
       const refresh = await context.db.transaction((transaction) => createRefreshSession(context, user.id, transaction));
       return { ...(await issueAccessToken(context, user)), user: publicUser(user), refreshToken: refresh.token };
@@ -86,7 +86,7 @@ export function createAuthService(context: ApplicationContext) {
         where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
       });
       if (user === undefined || !user.isActive || !(await verifyPassword(user.passwordHash, input.password))) {
-        fail('UNAUTHORIZED', 'Invalid email or password');
+        fail('UNAUTHORIZED', 'Email atau kata sandi salah');
       }
 
       const loggedInAt = context.now().toISOString();
@@ -115,11 +115,11 @@ export function createAuthService(context: ApplicationContext) {
           )
           .for('update');
         const session = sessionRows[0];
-        if (session === undefined) fail('UNAUTHORIZED', 'Refresh token is invalid or expired');
+        if (session === undefined) fail('UNAUTHORIZED', 'Sesi sudah berakhir. Silakan masuk lagi.');
 
         const userRows = await transaction.select().from(users).where(eq(users.id, session.userId));
         const user = userRows[0];
-        if (user === undefined || !user.isActive) fail('UNAUTHORIZED', 'User is inactive');
+        if (user === undefined || !user.isActive) fail('UNAUTHORIZED', 'Akun ini tidak aktif');
 
         const replacement = await createRefreshSession(context, user.id, transaction);
         await transaction
@@ -147,7 +147,7 @@ export function createAuthService(context: ApplicationContext) {
       try {
         const verified = await jwtVerify(token, jwtKey(context.config.JWT_SECRET), { algorithms: ['HS256'] });
         if (verified.payload.sub === undefined || typeof verified.payload.email !== 'string') {
-          fail('UNAUTHORIZED', 'Access token payload is invalid');
+          fail('UNAUTHORIZED', 'Sesi tidak valid. Silakan masuk lagi.');
         }
         const user = await context.db.query.users.findFirst({
           where: (table, operators) => operators.and(
@@ -155,11 +155,11 @@ export function createAuthService(context: ApplicationContext) {
             operators.eq(table.isActive, true),
           ),
         });
-        if (user === undefined) fail('UNAUTHORIZED', 'User is inactive or no longer exists');
+        if (user === undefined) fail('UNAUTHORIZED', 'Akun tidak aktif atau sudah tidak ada');
         return { id: user.id, email: user.email };
       } catch (error) {
         if (error instanceof Error && error.name === 'ApplicationError') throw error;
-        fail('UNAUTHORIZED', 'Access token is invalid or expired');
+        fail('UNAUTHORIZED', 'Sesi sudah berakhir. Silakan masuk lagi.');
       }
     },
 
@@ -167,7 +167,7 @@ export function createAuthService(context: ApplicationContext) {
       const user = await context.db.query.users.findFirst({
         where: (table, operators) => operators.eq(table.id, userId),
       });
-      if (user === undefined) fail('NOT_FOUND', 'User was not found');
+      if (user === undefined) fail('NOT_FOUND', 'Pengguna tidak ditemukan');
       const [assignments, memberships] = await Promise.all([
         context.db.select().from(scorerAssignments).where(eq(scorerAssignments.userId, userId)),
         context.db

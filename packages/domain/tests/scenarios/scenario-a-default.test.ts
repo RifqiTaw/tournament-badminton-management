@@ -20,7 +20,7 @@ import type { MatchScript } from '../support/tournament-runner.js';
  *
  *   16 teams, 4 groups of 4, single round robin  -> 24 group matches
  *   top 2 per group                              -> 8 qualifiers
- *   bracket of 8: Quarter Final, Semi Final, Final
+ *   bracket of 8: Perempat Final, Semifinal, Final
  *   scoring: best of 3, 21 points, win by 2, maximum 30
  *
  * No database, no server, no mocks. Everything below is driven by the configuration
@@ -161,11 +161,11 @@ describe('Scenario A — default example configuration', () => {
       expect(result.bracket.roundCount).toBe(3);
     });
 
-    it('names the rounds Quarter Final, Semi Final, Final', () => {
+    it('names the rounds Perempat Final, Semifinal, Final', () => {
       const names = result.bracket.rounds
         .filter((round) => round.hasMatches)
         .map((round) => round.name);
-      expect(names).toEqual(['Quarter Final', 'Semi Final', 'Final']);
+      expect(names).toEqual(['Perempat Final', 'Semifinal', 'Final']);
     });
 
     it('plays 7 knockout matches: 4 + 2 + 1', () => {

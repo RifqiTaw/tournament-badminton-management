@@ -4,5 +4,5 @@ import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/states';
 
 export default function NotFound() {
-  return <main className="mx-auto max-w-2xl space-y-4 p-6"><EmptyState title="Page not found" description="The requested page does not exist or is no longer available." /><Button asChild><Link href="/tournaments">Browse tournaments</Link></Button></main>;
+  return <main className="mx-auto max-w-2xl space-y-4 p-6"><EmptyState title="Halaman tidak ditemukan" description="Halaman yang dicari tidak ada atau sudah tidak tersedia." /><Button asChild><Link href="/tournaments">Lihat turnamen</Link></Button></main>;
 }

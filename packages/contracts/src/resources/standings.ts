@@ -84,9 +84,9 @@ export const recordTieBreakRequestSchema = z.object({
   tieGroupId: z.string().min(1),
   orderedTeamIds: z
     .array(entityIdSchema)
-    .min(2, 'A tie-break decision must order at least two teams')
+    .min(2, 'Keputusan hasil seri harus mengurutkan minimal dua tim')
     .refine((ids) => new Set(ids).size === ids.length, {
-      message: 'A team may appear at most once in the ordering',
+      message: 'Satu tim hanya boleh muncul sekali dalam urutan',
     }),
   method: tieBreakMethodSchema,
   reason: reasonSchema,

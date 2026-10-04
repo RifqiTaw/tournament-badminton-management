@@ -154,7 +154,7 @@ export function createRealtimeServer(
       try {
         const permission = await canSubscribe(context, socket.data.principal, parsed.data);
         if (permission !== 'ALLOWED') {
-          acknowledge(rejected(permission, permission === 'NOT_FOUND' ? 'The requested resource was not found' : 'This room is not available to the current user'));
+          acknowledge(rejected(permission, permission === 'NOT_FOUND' ? 'Data yang diminta tidak ditemukan' : 'This room is not available to the current user'));
           return;
         }
         await socket.join(realtimeRoomName(parsed.data));

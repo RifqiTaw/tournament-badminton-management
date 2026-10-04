@@ -178,7 +178,7 @@ describe('bracket structure', () => {
     const names = bracket.rounds
       .filter((round) => round.section === BracketSection.MAIN)
       .map((round) => round.name);
-    expect(names).toEqual(['Round of 16', 'Quarter Final', 'Semi Final', 'Final', 'Champion']);
+    expect(names).toEqual(['Babak 16 Besar', 'Perempat Final', 'Semifinal', 'Final', 'Juara']);
   });
 
   it('rejects a non power of two size', () => {

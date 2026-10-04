@@ -17,6 +17,7 @@ import {
   type TieBreakerId,
   type TournamentConfiguration,
 } from "@tournament/contracts";
+import { AlertTriangle } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
@@ -37,15 +38,117 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
 import type { ApiClient } from "@/lib/api/client";
+import {
+  competitionFormatLabel,
+  competitionFormatOf,
+  type CompetitionFormat,
+} from "@/lib/labels";
+import { cn } from "@/lib/utils";
 
 type Section = AdminCategoryDetail["configurationLockedSections"][number];
 
-const FORMAT_LABEL: Record<TournamentConfiguration["format"], string> = {
-  GROUP_KNOCKOUT:
-    "Group + knockout — round-robin groups first, then the top teams play a knockout bracket.",
-  SINGLE_ELIMINATION:
-    "Single elimination — every team goes straight into a knockout bracket.",
+const SECTION_LABEL: Record<Section, string> = {
+  groupStage: "Fase grup",
+  qualification: "Kualifikasi",
+  knockout: "Sistem gugur",
+  scoring: "Penilaian",
+  standings: "Klasemen",
+  draw: "Undian grup",
 };
+
+const FORMAT_OPTIONS: { value: CompetitionFormat; description: string }[] = [
+  {
+    value: "GROUP_KNOCKOUT",
+    description:
+      "Tim dibagi ke beberapa grup (setengah kompetisi), lalu tim teratas tiap grup lanjut ke bagan gugur.",
+  },
+  {
+    value: "GROUP_ONLY",
+    description:
+      "Hanya setengah kompetisi di grup. Juara ditentukan dari klasemen grup, tanpa babak gugur.",
+  },
+  {
+    value: "KNOCKOUT_ONLY",
+    description:
+      "Semua tim langsung masuk bagan gugur. Kalah sekali langsung tersingkir.",
+  },
+];
+
+const OPTION_LABEL: Record<string, string> = {
+  // Group size policy
+  STRICT: "Ketat — jumlah tim harus pas",
+  BALANCED_REMAINDER: "Seimbang — sisa tim masuk grup awal",
+  // Fixture ordering
+  CIRCLE: "Otomatis (standar)",
+  // Draw method / bye policy / seeding (shared values)
+  RANDOM_SEEDED: "Acak dengan unggulan",
+  RANDOM_PURE: "Acak penuh",
+  MANUAL: "Manual",
+  RANDOM: "Acak",
+  TOP_SEEDS: "Unggulan teratas",
+  CROSS_GROUP: "Silang antar grup",
+  STANDARD_SEEDED: "Unggulan standar",
+  // Bracket sizing
+  NEXT_POWER_OF_TWO: "Bulatkan ke 2/4/8/16 (pakai bye)",
+  EXACT: "Harus pas 2/4/8/16",
+  PRELIMINARY_ROUND: "Babak penyisihan (belum tersedia)",
+  // Unresolved ties
+  MANUAL_DECISION: "Diputuskan admin",
+  DRAW_LOT_RECORDED: "Undian (tercatat)",
+  // Walkover
+  CREDIT_MINIMUM_WIN: "Menang skor minimum",
+  CREDIT_FULL_SCORE: "Menang skor penuh",
+  NO_CREDIT: "Tanpa poin",
+  // Retirement
+  KEEP_PLAYED_SETS: "Gim yang sudah dimainkan tetap dihitung",
+  AWARD_REMAINING_SETS: "Sisa gim diberikan ke lawan",
+  TREAT_AS_WALKOVER: "Dianggap walkover",
+};
+
+const TIE_BREAKER_LABEL: Record<TieBreakerId, string> = {
+  HEAD_TO_HEAD: "Pertemuan langsung",
+  WINS: "Jumlah menang",
+  MATCH_POINTS: "Poin klasemen",
+  SET_DIFFERENCE: "Selisih gim",
+  SETS_WON: "Gim menang",
+  SET_RATIO: "Rasio gim",
+  POINT_DIFFERENCE: "Selisih poin",
+  POINTS_FOR: "Poin didapat",
+  POINT_RATIO: "Rasio poin",
+  HEAD_TO_HEAD_SET_DIFF: "Selisih gim pertemuan langsung",
+  HEAD_TO_HEAD_POINT_DIFF: "Selisih poin pertemuan langsung",
+  FEWEST_WALKOVERS_AGAINST: "Paling sedikit kalah WO",
+  SEED: "Nomor unggulan",
+  RANDOM_SEEDED: "Undian acak",
+};
+
+/** Sets the stage switches (and a sensible seeding) that a competition format implies. */
+function applyFormat(
+  configuration: TournamentConfiguration,
+  format: CompetitionFormat,
+): TournamentConfiguration {
+  if (format === "KNOCKOUT_ONLY")
+    return {
+      ...configuration,
+      format: "SINGLE_ELIMINATION",
+      groupStage: { ...configuration.groupStage, enabled: false },
+      knockout: {
+        ...configuration.knockout,
+        enabled: true,
+        // Without groups there is nothing to cross; seed order is what remains.
+        seedingStrategy:
+          configuration.knockout.seedingStrategy === "CROSS_GROUP"
+            ? "STANDARD_SEEDED"
+            : configuration.knockout.seedingStrategy,
+      },
+    };
+  return {
+    ...configuration,
+    format: "GROUP_KNOCKOUT",
+    groupStage: { ...configuration.groupStage, enabled: true },
+    knockout: { ...configuration.knockout, enabled: format === "GROUP_KNOCKOUT" },
+  };
+}
 
 export function ConfigurationEditor({
   api,
@@ -62,6 +165,9 @@ export function ConfigurationEditor({
   const validation = useAdminMutation();
   const [configuration, setConfiguration] =
     useState<TournamentConfiguration | null>(null);
+  // Null until the organiser picks one: a category imported from TMS has no format yet.
+  const [format, setFormat] = useState<CompetitionFormat | null>(null);
+  const [formatSaved, setFormatSaved] = useState(category.formatChosen);
   const [validationResult, setValidationResult] =
     useState<ConfigurationValidationResult | null>(null);
   const [overrideMode, setOverrideMode] = useState(false);
@@ -74,37 +180,27 @@ export function ConfigurationEditor({
     ),
   );
   useEffect(() => {
-    if (resource.data) setConfiguration(resource.data);
+    if (!resource.data) return;
+    setConfiguration(resource.data);
+    setFormat(category.formatChosen ? competitionFormatOf(resource.data) : null);
+    // Only a fresh load resets the picker; later category reloads must not undo a pick.
   }, [resource.data]);
+  useEffect(() => {
+    if (category.formatChosen) setFormatSaved(true);
+  }, [category.formatChosen]);
 
   if (configuration === null)
     return resource.error ? (
       <ErrorState description={errorMessage(resource.error)} />
     ) : (
-      <LoadingState label="Loading configuration…" />
+      <LoadingState label="Memuat pengaturan…" />
     );
   const locked = new Set(category.configurationLockedSections);
   const disabled = (section: Section) => locked.has(section) && !overrideMode;
-  const groupKnockout = configuration.format === "GROUP_KNOCKOUT";
-
-  /**
-   * Which stages run is decided by the format, not by separate switches: the engine
-   * requires GROUP_KNOCKOUT ⇒ groups on, SINGLE_ELIMINATION ⇒ groups off, and both
-   * end in a knockout. Locked sections are left exactly as frozen.
-   */
-  function withFormatStages(
-    current: TournamentConfiguration,
-  ): TournamentConfiguration {
-    return {
-      ...current,
-      groupStage: disabled("groupStage")
-        ? current.groupStage
-        : { ...current.groupStage, enabled: groupKnockout },
-      knockout: disabled("knockout")
-        ? current.knockout
-        : { ...current.knockout, enabled: true },
-    };
-  }
+  // The format decides which stages exist, so it is fixed once any stage has started.
+  const formatLocked = locked.size > 0;
+  const hasGroups = format === "GROUP_KNOCKOUT" || format === "GROUP_ONLY";
+  const hasKnockout = format === "GROUP_KNOCKOUT" || format === "KNOCKOUT_ONLY";
 
   function update<K extends keyof TournamentConfiguration>(
     section: K,
@@ -116,16 +212,24 @@ export function ConfigurationEditor({
     setValidationResult(null);
   }
 
+  function chooseFormat(next: CompetitionFormat) {
+    setFormat(next);
+    setConfiguration((current) => (current ? applyFormat(current, next) : current));
+    setValidationResult(null);
+  }
+
+  function parsedConfiguration() {
+    return tournamentConfigurationSchema.safeParse(configuration);
+  }
+
   async function validate() {
-    const parsed = tournamentConfigurationSchema.safeParse(
-      withFormatStages(configuration!),
-    );
+    const parsed = parsedConfiguration();
     if (!parsed.success) {
       await validation.run(
         () =>
           Promise.reject(
             new Error(
-              parsed.error.issues[0]?.message ?? "Invalid configuration",
+              parsed.error.issues[0]?.message ?? "Pengaturan tidak valid",
             ),
           ),
         "",
@@ -140,21 +244,20 @@ export function ConfigurationEditor({
           parsed.data,
           Number(previewTeams) || undefined,
         ),
-      "Configuration checked — see the plan below.",
+      "Pengaturan sudah dicek — lihat hasilnya di bawah.",
     );
     if (result) setValidationResult(result);
   }
 
   async function save() {
-    const parsed = tournamentConfigurationSchema.safeParse(
-      withFormatStages(configuration!),
-    );
+    if (format === null) return;
+    const parsed = parsedConfiguration();
     if (!parsed.success) {
       await mutation.run(
         () =>
           Promise.reject(
             new Error(
-              parsed.error.issues[0]?.message ?? "Invalid configuration",
+              parsed.error.issues[0]?.message ?? "Pengaturan tidak valid",
             ),
           ),
         "",
@@ -176,11 +279,12 @@ export function ConfigurationEditor({
               parsed.data,
             ),
       overrideMode
-        ? "Configuration override saved and recorded."
-        : "Configuration saved.",
+        ? "Perubahan paksa disimpan dan dicatat."
+        : "Pengaturan disimpan.",
     );
     if (result) {
       setConfiguration(result);
+      setFormatSaved(true);
       setOverrideMode(false);
       setOverrideReason("");
     }
@@ -195,26 +299,42 @@ export function ConfigurationEditor({
         <CardHeader>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>Configuration</CardTitle>
+              <CardTitle>Format & aturan</CardTitle>
               <CardDescription>
-                The rules this category is played under. Sections lock once the
-                stage that uses them starts; an audited override is still
-                possible.
+                Aturan main kategori ini. Bagian yang sudah dipakai babak yang
+                berjalan akan terkunci; perubahan paksa tetap bisa dengan
+                alasan yang dicatat.
               </CardDescription>
             </div>
-            <Badge variant="outline">Version {configuration.version}</Badge>
+            <Badge variant="outline">Versi {configuration.version}</Badge>
           </div>
         </CardHeader>
         <CardContent className="space-y-5">
+          {!formatSaved && (
+            <div
+              role="alert"
+              className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
+            >
+              <AlertTriangle className="mt-0.5 size-5 shrink-0" />
+              <div>
+                <p className="font-semibold">Format belum dipilih</p>
+                <p className="mt-1">
+                  Pilih format pertandingan di bawah, lalu klik{" "}
+                  <strong>Simpan pengaturan</strong>. Undian dan babak baru
+                  bisa dibuat setelah format disimpan.
+                </p>
+              </div>
+            </div>
+          )}
           {locked.size > 0 && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
               <p className="text-sm font-semibold text-amber-900">
-                Locked sections
+                Bagian yang terkunci
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {[...locked].map((section) => (
                   <Badge key={section} variant="outline">
-                    {section}
+                    {SECTION_LABEL[section]}
                   </Badge>
                 ))}
               </div>
@@ -224,13 +344,13 @@ export function ConfigurationEditor({
                   checked={overrideMode}
                   onChange={(event) => setOverrideMode(event.target.checked)}
                 />
-                Enable audited override
+                Ubah paksa (dicatat di log)
               </label>
               {overrideMode && (
                 <div className="mt-3">
                   <Textarea
-                    aria-label="Override reason"
-                    placeholder="Reason required for a locked configuration override"
+                    aria-label="Alasan perubahan paksa"
+                    placeholder="Wajib diisi: alasan mengubah pengaturan yang terkunci"
                     value={overrideReason}
                     onChange={(event) => setOverrideReason(event.target.value)}
                   />
@@ -238,50 +358,89 @@ export function ConfigurationEditor({
               )}
             </div>
           )}
-          <ConfigSection title="Competition format" locked>
-            <p className="text-sm text-slate-700">
-              {FORMAT_LABEL[configuration.format]}
-            </p>
+          <fieldset
+            disabled={formatLocked}
+            className="space-y-3 rounded-xl border border-slate-200 p-4 disabled:opacity-70"
+          >
+            <legend className="px-2 text-sm font-bold text-slate-900">
+              Format pertandingan{formatLocked ? " · terkunci" : ""}
+            </legend>
+            <div
+              role="radiogroup"
+              aria-label="Format pertandingan"
+              className="grid gap-3 md:grid-cols-3"
+            >
+              {FORMAT_OPTIONS.map((option) => {
+                const selected = format === option.value;
+                return (
+                  <label
+                    key={option.value}
+                    className={cn(
+                      "flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors",
+                      selected
+                        ? "border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500"
+                        : "border-slate-200 hover:border-slate-300",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="competition-format"
+                      className="mt-1"
+                      checked={selected}
+                      onChange={() => chooseFormat(option.value)}
+                    />
+                    <span>
+                      <span className="block font-semibold text-slate-900">
+                        {competitionFormatLabel[option.value]}
+                      </span>
+                      <span className="mt-1 block text-xs text-slate-600">
+                        {option.description}
+                      </span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
             <p className="text-xs text-slate-500">
-              Chosen when the category was created. It decides which stages
-              exist, so there is no separate on/off switch for groups or
-              knockout.
+              {formatLocked
+                ? "Format tidak bisa diubah karena babak sudah dimulai."
+                : "Format bisa diganti selama undian belum dimulai."}
             </p>
-          </ConfigSection>
-          {groupKnockout && (
+          </fieldset>
+          {format !== null && hasGroups && (
             <ConfigSection
-              title="Group stage"
-              description="How teams are split into round-robin groups."
+              title="Fase grup"
+              description="Cara tim dibagi ke grup setengah kompetisi."
               locked={disabled("groupStage")}
             >
               <Grid>
                 <NumberField
-                  label="Group count"
-                  hint="How many groups (Group A, B, …) the teams are split into."
+                  label="Jumlah grup"
+                  hint="Berapa grup (Grup A, B, …) untuk membagi tim."
                   value={groupStage.groupCount}
                   onChange={(groupCount) =>
                     update("groupStage", { ...groupStage, groupCount })
                   }
                 />
                 <NumberField
-                  label="Teams per group"
-                  hint="Target size of each group. 8 teams = 2 groups × 4."
+                  label="Tim per grup"
+                  hint="Target jumlah tim tiap grup. 8 tim = 2 grup × 4."
                   value={groupStage.teamsPerGroup}
                   onChange={(teamsPerGroup) =>
                     update("groupStage", { ...groupStage, teamsPerGroup })
                   }
                 />
                 <NumberField
-                  label="Matches per opponent"
-                  hint="1 = everyone plays everyone once (single round robin), 2 = twice."
+                  label="Bertemu tiap lawan"
+                  hint="1 = setiap tim bertemu sekali (setengah kompetisi), 2 = dua kali."
                   value={groupStage.matchesPerOpponent}
                   onChange={(matchesPerOpponent) =>
                     update("groupStage", { ...groupStage, matchesPerOpponent })
                   }
                 />
                 <SelectField
-                  label="Group size policy"
-                  hint="STRICT: teams must exactly fill groups × size. BALANCED REMAINDER: uneven groups allowed; the first groups take the extra teams."
+                  label="Aturan ukuran grup"
+                  hint="Ketat: jumlah tim harus pas grup × ukuran. Seimbang: ukuran grup boleh beda; grup awal menampung sisa tim."
                   value={groupStage.groupSizePolicy}
                   values={groupSizePolicySchema.options}
                   onChange={(groupSizePolicy) =>
@@ -289,8 +448,8 @@ export function ConfigurationEditor({
                   }
                 />
                 <SelectField
-                  label="Fixture ordering"
-                  hint="CIRCLE: the server builds the round-robin order automatically (standard). MANUAL: fixtures supplied by hand (advanced)."
+                  label="Urutan jadwal grup"
+                  hint="Otomatis: urutan pertandingan dibuat server (standar). Manual: diisi sendiri (lanjutan)."
                   value={groupStage.orderingMethod}
                   values={fixtureOrderingMethodSchema.options}
                   onChange={(orderingMethod) =>
@@ -300,140 +459,142 @@ export function ConfigurationEditor({
               </Grid>
             </ConfigSection>
           )}
-          <ConfigSection
-            title="Scoring"
-            description="How a set and a match are won."
-            locked={disabled("scoring")}
-          >
-            <Grid>
-              <NumberField
-                label="Best of"
-                hint="Sets per match; must be odd. 3 = first to win 2 sets."
-                value={scoring.bestOf}
-                onChange={(bestOf) => update("scoring", { ...scoring, bestOf })}
-              />
-              <NumberField
-                label="Points to win"
-                hint="Points needed to take a set (badminton: 21)."
-                value={scoring.pointsToWin}
-                onChange={(pointsToWin) =>
-                  update("scoring", { ...scoring, pointsToWin })
-                }
-              />
-              <NumberField
-                label="Win by"
-                hint="Lead needed to close a set (badminton: 2, so 21-20 continues)."
-                value={scoring.winBy}
-                onChange={(winBy) => update("scoring", { ...scoring, winBy })}
-              />
-              <NullableNumberField
-                label="Maximum points"
-                hint="Hard cap: first to this wins without the lead (badminton: 30). Blank = no cap."
-                value={scoring.maxPoints}
-                onChange={(maxPoints) =>
-                  update("scoring", { ...scoring, maxPoints })
-                }
-              />
-              <SelectField
-                label="Walkover policy"
-                hint="Result credited when a team does not turn up."
-                value={scoring.walkoverPolicy}
-                values={walkoverPolicySchema.options}
-                onChange={(walkoverPolicy) =>
-                  update("scoring", { ...scoring, walkoverPolicy })
-                }
-              />
-              <SelectField
-                label="Retirement policy"
-                hint="What happens to already-played sets when a team retires mid-match."
-                value={scoring.retirementPolicy}
-                values={retirementPolicySchema.options}
-                onChange={(retirementPolicy) =>
-                  update("scoring", { ...scoring, retirementPolicy })
-                }
-              />
-            </Grid>
-            <BooleanField
-              label="Use separate deciding-set rules"
-              hint="A different target for the last set, e.g. a rubber game to 15."
-              value={scoring.decidingSetRules !== null}
-              onChange={(enabled) =>
-                update("scoring", {
-                  ...scoring,
-                  decidingSetRules: enabled
-                    ? { pointsToWin: 21, winBy: 2, maxPoints: 30 }
-                    : null,
-                })
-              }
-            />
-            {scoring.decidingSetRules && (
+          {format !== null && (
+            <ConfigSection
+              title="Penilaian"
+              description="Cara memenangkan satu gim dan satu pertandingan."
+              locked={disabled("scoring")}
+            >
               <Grid>
                 <NumberField
-                  label="Deciding points"
-                  value={scoring.decidingSetRules.pointsToWin}
+                  label="Jumlah gim (best of)"
+                  hint="Harus ganjil. 3 = yang pertama menang 2 gim."
+                  value={scoring.bestOf}
+                  onChange={(bestOf) => update("scoring", { ...scoring, bestOf })}
+                />
+                <NumberField
+                  label="Poin untuk menang"
+                  hint="Poin untuk memenangkan satu gim (bulu tangkis: 21)."
+                  value={scoring.pointsToWin}
                   onChange={(pointsToWin) =>
-                    update("scoring", {
-                      ...scoring,
-                      decidingSetRules: {
-                        ...scoring.decidingSetRules!,
-                        pointsToWin,
-                      },
-                    })
+                    update("scoring", { ...scoring, pointsToWin })
                   }
                 />
                 <NumberField
-                  label="Deciding win by"
-                  value={scoring.decidingSetRules.winBy}
-                  onChange={(winBy) =>
-                    update("scoring", {
-                      ...scoring,
-                      decidingSetRules: { ...scoring.decidingSetRules!, winBy },
-                    })
-                  }
+                  label="Selisih menang"
+                  hint="Selisih poin untuk menutup gim (bulu tangkis: 2, jadi 21-20 lanjut)."
+                  value={scoring.winBy}
+                  onChange={(winBy) => update("scoring", { ...scoring, winBy })}
                 />
                 <NullableNumberField
-                  label="Deciding maximum"
-                  hint="Blank = no cap."
-                  value={scoring.decidingSetRules.maxPoints}
+                  label="Poin maksimal"
+                  hint="Batas mutlak: yang pertama mencapai angka ini menang tanpa selisih (bulu tangkis: 30). Kosong = tanpa batas."
+                  value={scoring.maxPoints}
                   onChange={(maxPoints) =>
-                    update("scoring", {
-                      ...scoring,
-                      decidingSetRules: {
-                        ...scoring.decidingSetRules!,
-                        maxPoints,
-                      },
-                    })
+                    update("scoring", { ...scoring, maxPoints })
+                  }
+                />
+                <SelectField
+                  label="Aturan walkover"
+                  hint="Hasil yang dicatat jika satu tim tidak datang."
+                  value={scoring.walkoverPolicy}
+                  values={walkoverPolicySchema.options}
+                  onChange={(walkoverPolicy) =>
+                    update("scoring", { ...scoring, walkoverPolicy })
+                  }
+                />
+                <SelectField
+                  label="Aturan mundur (retired)"
+                  hint="Nasib gim yang sudah dimainkan jika satu tim mundur di tengah pertandingan."
+                  value={scoring.retirementPolicy}
+                  values={retirementPolicySchema.options}
+                  onChange={(retirementPolicy) =>
+                    update("scoring", { ...scoring, retirementPolicy })
                   }
                 />
               </Grid>
-            )}
-          </ConfigSection>
-          {groupKnockout && (
+              <BooleanField
+                label="Aturan khusus gim penentuan"
+                hint="Target berbeda untuk gim terakhir, misalnya rubber game sampai 15."
+                value={scoring.decidingSetRules !== null}
+                onChange={(enabled) =>
+                  update("scoring", {
+                    ...scoring,
+                    decidingSetRules: enabled
+                      ? { pointsToWin: 21, winBy: 2, maxPoints: 30 }
+                      : null,
+                  })
+                }
+              />
+              {scoring.decidingSetRules && (
+                <Grid>
+                  <NumberField
+                    label="Poin gim penentuan"
+                    value={scoring.decidingSetRules.pointsToWin}
+                    onChange={(pointsToWin) =>
+                      update("scoring", {
+                        ...scoring,
+                        decidingSetRules: {
+                          ...scoring.decidingSetRules!,
+                          pointsToWin,
+                        },
+                      })
+                    }
+                  />
+                  <NumberField
+                    label="Selisih menang gim penentuan"
+                    value={scoring.decidingSetRules.winBy}
+                    onChange={(winBy) =>
+                      update("scoring", {
+                        ...scoring,
+                        decidingSetRules: { ...scoring.decidingSetRules!, winBy },
+                      })
+                    }
+                  />
+                  <NullableNumberField
+                    label="Poin maksimal gim penentuan"
+                    hint="Kosong = tanpa batas."
+                    value={scoring.decidingSetRules.maxPoints}
+                    onChange={(maxPoints) =>
+                      update("scoring", {
+                        ...scoring,
+                        decidingSetRules: {
+                          ...scoring.decidingSetRules!,
+                          maxPoints,
+                        },
+                      })
+                    }
+                  />
+                </Grid>
+              )}
+            </ConfigSection>
+          )}
+          {format !== null && hasGroups && (
             <ConfigSection
-              title="Standings and tie breakers"
-              description="How the group table is ranked."
+              title="Klasemen dan penentu peringkat"
+              description="Cara mengurutkan tabel klasemen grup."
               locked={disabled("standings")}
             >
               <Grid>
                 <NumberField
-                  label="Points per win"
-                  hint="Table points for winning a match."
+                  label="Poin per menang"
+                  hint="Poin klasemen untuk memenangkan pertandingan."
                   value={standings.pointsPerWin}
                   onChange={(pointsPerWin) =>
                     update("standings", { ...standings, pointsPerWin })
                   }
                 />
                 <NumberField
-                  label="Points per loss"
-                  hint="Table points for losing (usually 0)."
+                  label="Poin per kalah"
+                  hint="Poin klasemen untuk kalah (biasanya 0)."
                   value={standings.pointsPerLoss}
                   onChange={(pointsPerLoss) =>
                     update("standings", { ...standings, pointsPerLoss })
                   }
                 />
                 <SelectField
-                  label="Unresolved tie policy"
-                  hint="MANUAL DECISION: if tie-breakers can't separate teams, stop and let an admin decide. DRAW LOT RECORDED: settle it by a recorded random lot."
+                  label="Jika tetap seri"
+                  hint="Diputuskan admin: jika penentu peringkat tidak bisa memisahkan tim, proses berhenti sampai admin memutuskan. Undian: diputuskan dengan undian acak yang tercatat."
                   value={standings.unresolvedTiePolicy}
                   values={unresolvedTiePolicySchema.options}
                   onChange={(unresolvedTiePolicy) =>
@@ -442,24 +603,24 @@ export function ConfigurationEditor({
                 />
               </Grid>
               <BooleanField
-                label="Count walkover points"
-                hint="Include the points credited by a walkover in point totals and difference."
+                label="Hitung poin walkover"
+                hint="Poin dari kemenangan walkover ikut dihitung di total dan selisih poin."
                 value={standings.countWalkoverPoints}
                 onChange={(countWalkoverPoints) =>
                   update("standings", { ...standings, countWalkoverPoints })
                 }
               />
               <BooleanField
-                label="Count retirement points"
-                hint="Include points from a match ended by retirement in point totals."
+                label="Hitung poin pertandingan mundur"
+                hint="Poin dari pertandingan yang berakhir karena mundur ikut dihitung."
                 value={standings.countRetirementPoints}
                 onChange={(countRetirementPoints) =>
                   update("standings", { ...standings, countRetirementPoints })
                 }
               />
               <TieBreakerField
-                label="Tie-break order"
-                hint="Applied left to right, only among teams still level. Order follows the order you tick them."
+                label="Urutan penentu peringkat"
+                hint="Dipakai dari kiri ke kanan, hanya untuk tim yang masih sama. Urutan mengikuti urutan Anda mencentang."
                 values={standings.tieBreakers}
                 onChange={(tieBreakers) =>
                   update("standings", { ...standings, tieBreakers })
@@ -467,24 +628,24 @@ export function ConfigurationEditor({
               />
             </ConfigSection>
           )}
-          {groupKnockout && (
+          {format === "GROUP_KNOCKOUT" && (
             <ConfigSection
-              title="Qualification"
-              description="Who goes from the groups into the knockout."
+              title="Kualifikasi"
+              description="Siapa yang lolos dari grup ke babak gugur."
               locked={disabled("qualification")}
             >
               <Grid>
                 <NumberField
-                  label="Top per group"
-                  hint="How many teams from each group qualify (2 = winner and runner-up)."
+                  label="Lolos per grup"
+                  hint="Berapa tim teratas tiap grup yang lolos (2 = juara dan runner-up grup)."
                   value={qualification.topNPerGroup}
                   onChange={(topNPerGroup) =>
                     update("qualification", { ...qualification, topNPerGroup })
                   }
                 />
                 <NumberField
-                  label="Best-third count"
-                  hint="How many extra teams from the next place down to add (only with “Include best thirds”)."
+                  label="Jumlah peringkat ketiga terbaik"
+                  hint="Berapa tim tambahan dari peringkat di bawah batas lolos (hanya jika “Ikutkan peringkat ketiga terbaik” aktif)."
                   value={qualification.bestThirdCount}
                   onChange={(bestThirdCount) =>
                     update("qualification", {
@@ -495,8 +656,8 @@ export function ConfigurationEditor({
                 />
               </Grid>
               <BooleanField
-                label="Include best thirds"
-                hint="Fill the bracket with the best teams from the place just below the cut, compared across groups."
+                label="Ikutkan peringkat ketiga terbaik"
+                hint="Isi bagan dengan tim terbaik dari peringkat tepat di bawah batas lolos, dibandingkan antar grup."
                 value={qualification.includeBestThirds}
                 onChange={(includeBestThirds) =>
                   update("qualification", {
@@ -509,8 +670,8 @@ export function ConfigurationEditor({
                 }
               />
               <BooleanField
-                label="Normalise unequal groups"
-                hint="When groups differ in size, compare teams across groups by per-match averages."
+                label="Samakan grup yang ukurannya beda"
+                hint="Jika ukuran grup berbeda, tim antar grup dibandingkan dengan rata-rata per pertandingan."
                 value={qualification.normaliseAcrossUnequalGroups}
                 onChange={(normaliseAcrossUnequalGroups) =>
                   update("qualification", {
@@ -520,8 +681,8 @@ export function ConfigurationEditor({
                 }
               />
               <TieBreakerField
-                label="Best-third comparison"
-                hint="Metrics used to rank those extra teams across groups (head-to-head is not possible across groups)."
+                label="Pembanding peringkat ketiga terbaik"
+                hint="Ukuran untuk mengurutkan tim tambahan antar grup (pertemuan langsung tidak bisa antar grup)."
                 values={qualification.bestThirdComparison}
                 excludeHeadToHead
                 onChange={(bestThirdComparison) =>
@@ -533,66 +694,70 @@ export function ConfigurationEditor({
               />
             </ConfigSection>
           )}
-          <ConfigSection
-            title="Knockout"
-            description="How the elimination bracket is built."
-            locked={disabled("knockout")}
-          >
-            <Grid>
-              <SelectField
-                label="Bracket sizing"
-                hint="NEXT POWER OF TWO: round up to 2/4/8/16 and give byes. EXACT: the number of qualifiers must already be 2/4/8/16."
-                value={knockout.bracketSizePolicy}
-                values={bracketSizePolicySchema.options}
-                onChange={(bracketSizePolicy) =>
-                  update("knockout", { ...knockout, bracketSizePolicy })
-                }
-              />
-              <SelectField
-                label="Bye policy"
-                hint="Who gets a free pass when the bracket isn't full: TOP SEEDS, RANDOM, or MANUAL."
-                value={knockout.byePolicy}
-                values={byePolicySchema.options}
-                onChange={(byePolicy) =>
-                  update("knockout", { ...knockout, byePolicy })
-                }
-              />
-              <SelectField
-                label="Seeding strategy"
-                hint="Default bracket placement. CROSS GROUP: group winners meet runners-up of other groups. STANDARD SEEDED: 1 vs lowest seed. RANDOM. MANUAL. You can always place teams by hand on the Stages tab."
-                value={knockout.seedingStrategy}
-                values={seedingStrategySchema.options}
-                onChange={(seedingStrategy) =>
-                  update("knockout", { ...knockout, seedingStrategy })
-                }
-              />
-            </Grid>
-            <BooleanField
-              label="Third-place match"
-              hint="The two semi-final losers play for 3rd place."
-              value={knockout.thirdPlaceMatch}
-              onChange={(thirdPlaceMatch) =>
-                update("knockout", { ...knockout, thirdPlaceMatch })
-              }
-            />
-          </ConfigSection>
-          {groupKnockout && (
+          {format !== null && hasKnockout && (
             <ConfigSection
-              title="Group draw"
-              description="The default way teams are put into groups. You can always arrange them by hand (drag & drop) on the Stages tab."
+              title="Sistem gugur"
+              description="Cara bagan gugur disusun."
+              locked={disabled("knockout")}
+            >
+              <Grid>
+                <SelectField
+                  label="Ukuran bagan"
+                  hint="Bulatkan: dibulatkan ke 2/4/8/16 dan sisanya bye. Harus pas: jumlah tim yang lolos harus sudah 2/4/8/16."
+                  value={knockout.bracketSizePolicy}
+                  values={bracketSizePolicySchema.options}
+                  onChange={(bracketSizePolicy) =>
+                    update("knockout", { ...knockout, bracketSizePolicy })
+                  }
+                />
+                <SelectField
+                  label="Penerima bye"
+                  hint="Siapa yang lolos otomatis jika bagan tidak penuh: unggulan teratas, acak, atau manual."
+                  value={knockout.byePolicy}
+                  values={byePolicySchema.options}
+                  onChange={(byePolicy) =>
+                    update("knockout", { ...knockout, byePolicy })
+                  }
+                />
+                <SelectField
+                  label="Penempatan di bagan"
+                  hint="Silang antar grup: juara grup bertemu runner-up grup lain. Unggulan standar: unggulan 1 lawan unggulan terendah. Acak. Manual. Tim tetap bisa diatur manual di tab Babak & undian."
+                  value={knockout.seedingStrategy}
+                  values={seedingStrategySchema.options.filter(
+                    (option) => hasGroups || option !== "CROSS_GROUP",
+                  )}
+                  onChange={(seedingStrategy) =>
+                    update("knockout", { ...knockout, seedingStrategy })
+                  }
+                />
+              </Grid>
+              <BooleanField
+                label="Perebutan juara 3"
+                hint="Dua tim yang kalah di semifinal bertanding memperebutkan juara 3."
+                value={knockout.thirdPlaceMatch}
+                onChange={(thirdPlaceMatch) =>
+                  update("knockout", { ...knockout, thirdPlaceMatch })
+                }
+              />
+            </ConfigSection>
+          )}
+          {format !== null && hasGroups && (
+            <ConfigSection
+              title="Undian grup"
+              description="Cara bawaan memasukkan tim ke grup. Tim tetap bisa diatur manual (seret & lepas) di tab Babak & undian."
               locked={disabled("draw")}
             >
               <Grid>
                 <SelectField
-                  label="Draw method"
-                  hint="RANDOM SEEDED: seeds spread across groups first, the rest random. RANDOM PURE: fully random. MANUAL: you place every team."
+                  label="Metode undian"
+                  hint="Acak dengan unggulan: unggulan disebar ke grup berbeda dulu, sisanya acak. Acak penuh: semua acak. Manual: Anda menempatkan setiap tim."
                   value={draw.method}
                   values={drawMethodSchema.options}
                   onChange={(method) => update("draw", { ...draw, method })}
                 />
                 <NumberField
-                  label="Seed count"
-                  hint="How many top seeds are protected — kept in different groups."
+                  label="Jumlah unggulan"
+                  hint="Berapa unggulan teratas yang dipisah ke grup berbeda."
                   value={draw.seedCount}
                   onChange={(seedCount) =>
                     update("draw", { ...draw, seedCount })
@@ -600,14 +765,14 @@ export function ConfigurationEditor({
                 />
               </Grid>
               <BooleanField
-                label="Use seeds"
-                hint="Respect the seed numbers set on teams (Registrations tab) when drawing."
+                label="Pakai unggulan"
+                hint="Ikuti nomor unggulan yang diisi di tim (tab Pendaftaran & tim) saat undian."
                 value={draw.useSeeds}
                 onChange={(useSeeds) => update("draw", { ...draw, useSeeds })}
               />
               <BooleanField
-                label="Separate same club"
-                hint="Try to keep teams from the same club in different groups (best effort, never blocks the draw)."
+                label="Pisahkan tim satu klub"
+                hint="Usahakan tim dari klub yang sama masuk grup berbeda (sebisanya, tidak pernah menggagalkan undian)."
                 value={draw.separateSameClub}
                 onChange={(separateSameClub) =>
                   update("draw", { ...draw, separateSameClub })
@@ -622,20 +787,20 @@ export function ConfigurationEditor({
           <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
             <div>
               <p className="text-sm font-semibold text-slate-900">
-                Validate & preview
+                Cek & pratinjau
               </p>
               <p className="text-xs text-slate-500">
-                Checks these rules (unsaved edits included) against a number of
-                teams and shows what they would produce — group sizes,
-                qualifiers, bracket size, byes and match counts. Nothing is
-                saved.
+                Mengecek aturan ini (termasuk perubahan yang belum disimpan)
+                untuk sejumlah tim dan menampilkan hasilnya — ukuran grup, tim
+                yang lolos, ukuran bagan, bye, dan jumlah pertandingan. Tidak ada
+                yang disimpan.
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
               <div className="w-40">
                 <Field
-                  label="Teams to preview"
-                  hint={`Confirmed now: ${category.confirmedTeams}`}
+                  label="Jumlah tim"
+                  hint={`Terkonfirmasi sekarang: ${category.confirmedTeams}`}
                 >
                   <Input
                     min="2"
@@ -650,26 +815,36 @@ export function ConfigurationEditor({
               </div>
               <Button
                 variant="outline"
-                disabled={validation.pending || mutation.pending}
+                disabled={
+                  format === null || validation.pending || mutation.pending
+                }
                 onClick={() => void validate()}
               >
-                {validation.pending ? "Validating…" : "Validate & preview"}
+                {validation.pending ? "Mengecek…" : "Cek & pratinjau"}
               </Button>
               {overrideMode ? (
                 <ConfirmAction
-                  label="Save audited override"
-                  title="Override locked configuration?"
-                  description="The server will revalidate the change, record the reason, and invalidate derived standings where required."
+                  label="Simpan perubahan paksa"
+                  title="Ubah pengaturan yang terkunci?"
+                  description="Server akan mengecek ulang perubahan, mencatat alasannya, dan menghitung ulang klasemen bila perlu."
                   pending={mutation.pending}
                   variant="destructive"
                   onConfirm={save}
                 />
               ) : (
-                <Button disabled={mutation.pending} onClick={() => void save()}>
-                  {mutation.pending ? "Saving…" : "Save configuration"}
+                <Button
+                  disabled={format === null || mutation.pending}
+                  onClick={() => void save()}
+                >
+                  {mutation.pending ? "Menyimpan…" : "Simpan pengaturan"}
                 </Button>
               )}
             </div>
+            {format === null && (
+              <p className="text-xs text-amber-800">
+                Pilih format pertandingan dulu sebelum menyimpan.
+              </p>
+            )}
           </div>
         </CardContent>
       </Card>
@@ -696,7 +871,7 @@ function ConfigSection({
     >
       <legend className="px-2 text-sm font-bold text-slate-900">
         {title}
-        {locked ? " · locked" : ""}
+        {locked ? " · terkunci" : ""}
       </legend>
       {description && <p className="text-xs text-slate-500">{description}</p>}
       {children}
@@ -731,7 +906,7 @@ function NumberField({
 }
 function NullableNumberField({
   label,
-  hint = "Leave blank for no cap",
+  hint = "Kosongkan jika tanpa batas",
   value,
   onChange,
 }: {
@@ -801,7 +976,7 @@ function SelectField<T extends string>({
       >
         {values.map((item) => (
           <option key={item} value={item}>
-            {item.replaceAll("_", " ")}
+            {OPTION_LABEL[item] ?? item.replaceAll("_", " ")}
           </option>
         ))}
       </select>
@@ -850,7 +1025,7 @@ function TieBreakerField({
                   {position + 1}
                 </span>
               )}
-              {item.replaceAll("_", " ")}
+              {TIE_BREAKER_LABEL[item]}
             </label>
           );
         })}
@@ -863,28 +1038,29 @@ function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
     <Card className={result.valid ? "border-emerald-200" : "border-red-200"}>
       <CardHeader>
         <CardTitle>
-          {result.valid
-            ? "Configuration is valid"
-            : "Configuration needs attention"}
+          {result.valid ? "Pengaturan valid" : "Pengaturan perlu diperbaiki"}
         </CardTitle>
         <CardDescription>
-          What these rules produce for this number of teams, computed by the
-          server&apos;s tournament engine.
+          Hasil aturan ini untuk jumlah tim tersebut, dihitung oleh mesin
+          turnamen di server.
         </CardDescription>
       </CardHeader>
       <CardContent>
         {result.plan && (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             <Plan
-              label="Group sizes"
-              value={result.plan.groupSizes.join(", ") || "None"}
+              label="Ukuran grup"
+              value={result.plan.groupSizes.join(", ") || "Tidak ada"}
             />
-            <Plan label="Qualifiers" value={result.plan.totalQualifiers} />
-            <Plan label="Bracket" value={result.plan.bracketSize} />
-            <Plan label="Byes" value={result.plan.byeCount} />
-            <Plan label="Group matches" value={result.plan.totalGroupMatches} />
+            <Plan label="Tim lolos" value={result.plan.totalQualifiers} />
+            <Plan label="Ukuran bagan" value={result.plan.bracketSize} />
+            <Plan label="Bye" value={result.plan.byeCount} />
             <Plan
-              label="Knockout matches"
+              label="Pertandingan grup"
+              value={result.plan.totalGroupMatches}
+            />
+            <Plan
+              label="Pertandingan gugur"
               value={result.plan.totalKnockoutMatches}
             />
           </div>
@@ -894,7 +1070,7 @@ function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
             key={`${issue.field}-${issue.message}`}
             className="mt-2 text-sm text-red-700"
           >
-            {issue.field}: {issue.message}
+            {issue.message}
           </p>
         ))}
       </CardContent>

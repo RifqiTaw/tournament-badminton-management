@@ -4,12 +4,14 @@ import { AlertCircle, CheckCircle2 } from 'lucide-react';
 
 import { ApiClientError, ApiContractError, ApiNetworkError } from '@/lib/api/client';
 
+/** What went wrong, in Indonesian. The server already words its errors for organisers. */
 export function errorMessage(error: unknown): string {
-  if (error instanceof ApiClientError) return `${error.message} (${error.code})`;
-  if (error instanceof ApiNetworkError) return `${error.message} (${error.code})`;
-  if (error instanceof ApiContractError) return error.message;
+  if (error instanceof ApiClientError) return error.message;
+  if (error instanceof ApiNetworkError) return error.message;
+  // A contract mismatch is a version problem between web and API, not the organiser's doing.
+  if (error instanceof ApiContractError) return 'Data dari server tidak sesuai format yang diharapkan. Muat ulang halaman; jika masih terjadi, hubungi admin sistem.';
   if (error instanceof Error) return error.message;
-  return 'An unexpected error occurred.';
+  return 'Terjadi kesalahan tak terduga.';
 }
 
 export function Feedback({ error, success }: { error?: string | null; success?: string | null }) {

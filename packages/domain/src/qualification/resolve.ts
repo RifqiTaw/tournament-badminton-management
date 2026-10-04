@@ -68,7 +68,7 @@ export function resolveQualifiers(
 
   if (tables.length === 0) {
     return err(
-      domainError(DomainErrorCode.INVALID_QUALIFICATION, 'No group tables were supplied'),
+      domainError(DomainErrorCode.INVALID_QUALIFICATION, 'Belum ada tabel klasemen grup'),
     );
   }
 
@@ -78,7 +78,7 @@ export function resolveQualifiers(
       return err(
         domainError(
           DomainErrorCode.STAGE_NOT_COMPLETE,
-          `Group "${table.groupId}" still has matches that are not terminal`,
+          `Masih ada pertandingan grup yang belum selesai`,
           { groupId: table.groupId },
         ),
       );
@@ -162,7 +162,7 @@ export function resolveQualifiers(
       return err(
         domainError(
           DomainErrorCode.INVALID_QUALIFICATION,
-          `Only ${pool.length} teams are available at rank ${nextRank}, but ${qualification.bestThirdCount} are required`,
+          `Hanya ada ${pool.length} tim di peringkat ${nextRank}, padahal dibutuhkan ${qualification.bestThirdCount}`,
           { available: pool.length, required: qualification.bestThirdCount, rank: nextRank },
         ),
       );
@@ -206,7 +206,7 @@ export function resolveQualifiers(
       return err(
         domainError(
           DomainErrorCode.UNRESOLVED_TIE_BLOCKS_QUALIFICATION,
-          `Teams at rank ${nextRank} cannot be separated across groups for the final qualifying place`,
+          `Tim di peringkat ${nextRank} antar grup tidak bisa dipisahkan untuk tiket lolos terakhir`,
           { teamIds: tiedTeamIds, rank: nextRank },
         ),
       );
@@ -258,7 +258,7 @@ function orderAcrossGroups(
     if (compareCrossGroup(previous, current, metrics, normalise) === 0) {
       warnings.push({
         code: 'SEED_ORDER_TIE',
-        message: `Teams at rank ${rank} could not be separated on the configured metrics; seed order falls back to group order`,
+        message: `Tim di peringkat ${rank} tidak bisa dipisahkan; urutan unggulan mengikuti urutan grup`,
         details: {
           rank,
           teamIds: [previous.row.teamId, current.row.teamId],

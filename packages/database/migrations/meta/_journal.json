@@ -78,6 +78,13 @@
       "when": 1791014900092,
       "tag": "0010_tms_external_links",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1791099740721,
+      "tag": "0011_category_format_and_match_duration",
+      "breakpoints": true
     }
   ]
 }

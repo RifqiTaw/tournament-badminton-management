@@ -73,13 +73,13 @@ function domainMatch(row: typeof matches.$inferSelect, setRows: readonly never[]
 export function createRegistrationService(context: ApplicationContext) {
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (row === undefined) fail('NOT_FOUND', 'Category was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
     return row;
   }
 
   async function loadTeam(id: string) {
     const row = await context.db.query.teams.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (row === undefined) fail('NOT_FOUND', 'Team was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Tim tidak ditemukan', { id });
     return row;
   }
 
@@ -90,7 +90,7 @@ export function createRegistrationService(context: ApplicationContext) {
    */
   async function captureSnapshots(db: Queryable, playerIds: readonly string[], source: SnapshotSource) {
     const active = await db.select({ id: players.id }).from(players).where(and(inArray(players.id, [...playerIds]), isNull(players.deletedAt)));
-    if (active.length !== new Set(playerIds).size) fail('NOT_FOUND', 'One or more players were not found');
+    if (active.length !== new Set(playerIds).size) fail('NOT_FOUND', 'Satu atau lebih pemain tidak ditemukan');
     const identities = await loadSharedIdentities(db, playerIds);
     const now = context.now();
     return playerIds.map((id) => snapshotOf(identities.get(id)!, source, now));
@@ -193,10 +193,10 @@ export function createRegistrationService(context: ApplicationContext) {
     async insertRegistration(db: Queryable, categoryId: string, input: CreateRegistrationRequest) {
       const categoryRows = await db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId));
       const category = categoryRows[0];
-      if (category === undefined) fail('NOT_FOUND', 'Category was not found', { id: categoryId });
+      if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id: categoryId });
       const requiredPlayers = category.discipline === 'SINGLES' ? 1 : 2;
       const actualPlayers = input.playerTwoId === undefined ? 1 : 2;
-      if (actualPlayers !== requiredPlayers) fail('VALIDATION_FAILED', `${category.discipline} registrations require ${requiredPlayers} player(s)`);
+      if (actualPlayers !== requiredPlayers) fail('VALIDATION_FAILED', `Pendaftaran ${category.discipline === 'DOUBLES' ? 'ganda' : 'tunggal'} butuh ${requiredPlayers} pemain`);
       const playerIds = [input.playerOneId, ...(input.playerTwoId === undefined ? [] : [input.playerTwoId])];
       const [playerOneSnapshot, playerTwoSnapshot] = await captureSnapshots(db, playerIds, 'REGISTRATION');
       const rows = await db.insert(registrations).values({
@@ -207,7 +207,7 @@ export function createRegistrationService(context: ApplicationContext) {
         playerTwoSnapshot: playerTwoSnapshot ?? null,
       }).returning();
       const created = rows[0];
-      if (created === undefined) fail('INTERNAL_ERROR', 'Registration insert returned no row');
+      if (created === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan pendaftaran');
       return created;
     },
 
@@ -219,9 +219,9 @@ export function createRegistrationService(context: ApplicationContext) {
       const result = await context.db.transaction(async (transaction) => {
         const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
         const registration = locked[0];
-        if (registration === undefined) fail('NOT_FOUND', 'Registration was not found');
+        if (registration === undefined) fail('NOT_FOUND', 'Pendaftaran tidak ditemukan');
         if (registration.status !== 'PENDING' && registration.status !== 'WAITLISTED') {
-          fail('INVALID_STATE_TRANSITION', 'Only a pending or waitlisted registration can refresh its player snapshot');
+          fail('INVALID_STATE_TRANSITION', 'Data pemain hanya bisa diperbarui untuk pendaftaran yang menunggu atau di daftar tunggu');
         }
         const playerIds = [registration.playerOneId, ...(registration.playerTwoId === null ? [] : [registration.playerTwoId])];
         const [playerOneSnapshot, playerTwoSnapshot] = await captureSnapshots(transaction, playerIds, 'REFRESH');
@@ -239,7 +239,7 @@ export function createRegistrationService(context: ApplicationContext) {
     async updateRegistration(id: string, input: UpdateRegistrationRequest) {
       const rows = await context.db.update(registrations).set(input).where(eq(registrations.id, id)).returning();
       const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Registration was not found');
+      if (row === undefined) fail('NOT_FOUND', 'Pendaftaran tidak ditemukan');
       await context.realtime.categoryChanged(row.categoryId);
       return (await registrationDtos([row]))[0];
     },
@@ -257,14 +257,14 @@ export function createRegistrationService(context: ApplicationContext) {
     async confirmIn(transaction: Transaction, id: string, input: ConfirmRegistrationRequest & { clubName?: string | null }, actor: Principal, requestId?: string) {
       const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
       const registration = locked[0];
-      if (registration === undefined) fail('NOT_FOUND', 'Registration was not found');
+      if (registration === undefined) fail('NOT_FOUND', 'Pendaftaran tidak ditemukan');
       if (registration.status === 'CONFIRMED') return registration;
-      if (registration.status === 'REJECTED' || registration.status === 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'This registration cannot be confirmed');
+      if (registration.status === 'REJECTED' || registration.status === 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'Pendaftaran ini tidak bisa dikonfirmasi');
       const categoryRows = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, registration.categoryId));
       const category = categoryRows[0];
-      if (category === undefined) fail('NOT_FOUND', 'Category was not found');
+      if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
       const activeCount = await transaction.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, category.id), eq(teams.status, 'ACTIVE')));
-      if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Category has reached its team capacity');
+      if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Kategori sudah mencapai jumlah tim maksimal');
       const playerIds = [registration.playerOneId, ...(registration.playerTwoId === null ? [] : [registration.playerTwoId])];
       // Freeze the registration's event-time snapshots into the team. Only a row that
       // predates snapshots is captured now (source CONFIRMATION).
@@ -282,7 +282,7 @@ export function createRegistrationService(context: ApplicationContext) {
       await transaction.insert(teamMembers).values(playerIds.map((playerId, index) => ({ id: context.id(), teamId, categoryId: category.id, playerId, position: index + 1, snapshot: snapshots[index] })));
       const changed = await transaction.update(registrations).set({ status: 'CONFIRMED', teamId, decidedAt: context.now().toISOString(), decidedBy: actor.id }).where(eq(registrations.id, id)).returning();
       const after = changed[0];
-      if (after === undefined) fail('INTERNAL_ERROR', 'Registration update returned no row');
+      if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pendaftaran');
       await writeAudit(context, transaction, actor, { action: 'CONFIRM', entityType: 'REGISTRATION', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: registration, afterState: after, requestId });
       return after;
     },
@@ -297,11 +297,11 @@ export function createRegistrationService(context: ApplicationContext) {
     async setStatusIn(transaction: Transaction, id: string, status: 'REJECTED' | 'WAITLISTED' | 'CANCELLED', actor: Principal, input?: RejectRegistrationRequest, requestId?: string) {
       const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
       const before = locked[0];
-      if (before === undefined) fail('NOT_FOUND', 'Registration was not found');
-      if (before.status === 'CONFIRMED' && status !== 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'A confirmed registration cannot be rejected or waitlisted');
+      if (before === undefined) fail('NOT_FOUND', 'Pendaftaran tidak ditemukan');
+      if (before.status === 'CONFIRMED' && status !== 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'Pendaftaran yang sudah dikonfirmasi tidak bisa ditolak atau dimasukkan ke daftar tunggu');
       if (status === 'CANCELLED' && before.teamId !== null) {
         const played = await transaction.select({ value: count() }).from(matches).where(and(or(eq(matches.homeTeamId, before.teamId), eq(matches.awayTeamId, before.teamId)), inArray(matches.status, ['IN_PROGRESS', 'COMPLETED'])));
-        if ((played[0]?.value ?? 0) > 0) fail('INVALID_TEAM_STATE', 'A registration cannot be cancelled after its team has played');
+        if ((played[0]?.value ?? 0) > 0) fail('INVALID_TEAM_STATE', 'Pendaftaran tidak bisa dibatalkan setelah timnya bertanding');
       }
       const changed = await transaction.update(registrations).set({
         status,
@@ -311,11 +311,11 @@ export function createRegistrationService(context: ApplicationContext) {
         ...(status === 'CANCELLED' ? { teamId: null } : {}),
       }).where(eq(registrations.id, id)).returning();
       const after = changed[0];
-      if (after === undefined) fail('INTERNAL_ERROR', 'Registration update returned no row');
+      if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pendaftaran');
       if (status === 'CANCELLED' && before.teamId !== null) await transaction.delete(teams).where(eq(teams.id, before.teamId));
       const categoryRows = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, before.categoryId));
       const category = categoryRows[0];
-      if (category === undefined) fail('NOT_FOUND', 'Category was not found');
+      if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
       await writeAudit(context, transaction, actor, { action: status, entityType: 'REGISTRATION', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: before, afterState: after, reason: input?.reason, requestId });
       return after;
     },
@@ -325,7 +325,7 @@ export function createRegistrationService(context: ApplicationContext) {
     async updateTeam(id: string, input: UpdateTeamRequest) {
       const rows = await context.db.update(teams).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(teams.id, id)).returning();
       const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Team was not found');
+      if (row === undefined) fail('NOT_FOUND', 'Tim tidak ditemukan');
       await context.realtime.categoryChanged(row.categoryId);
       return (await teamDtos(row.categoryId, true)).find((team) => team.id === id);
     },
@@ -335,7 +335,7 @@ export function createRegistrationService(context: ApplicationContext) {
       await context.db.transaction(async (transaction) => {
         const ids = input.seeds.map((entry) => entry.teamId);
         const rows = await transaction.select({ id: teams.id }).from(teams).where(and(eq(teams.categoryId, categoryId), inArray(teams.id, ids))).for('update');
-        if (rows.length !== ids.length) fail('NOT_FOUND', 'One or more teams were not found in the category');
+        if (rows.length !== ids.length) fail('NOT_FOUND', 'Satu atau lebih tim tidak ditemukan di kategori ini');
         await transaction.update(teams).set({ seed: null }).where(eq(teams.categoryId, categoryId));
         for (const entry of input.seeds) await transaction.update(teams).set({ seed: entry.seed }).where(eq(teams.id, entry.teamId));
       });

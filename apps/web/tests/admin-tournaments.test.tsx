@@ -15,10 +15,10 @@ describe('admin tournament workflows', () => {
     const create = vi.spyOn(adminApi.tournaments, 'create').mockResolvedValue(tournament);
     renderAsAdmin(<TournamentsView />);
 
-    fireEvent.click(await screen.findByRole('button', { name: /new tournament/i }));
-    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'City Open' } });
-    fireEvent.change(screen.getByLabelText('Slug'), { target: { value: 'city-open' } });
-    fireEvent.click(screen.getByRole('button', { name: /create tournament/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /turnamen baru/i }));
+    fireEvent.change(screen.getByLabelText('Nama'), { target: { value: 'City Open' } });
+    fireEvent.change(screen.getByLabelText('Alamat (slug)'), { target: { value: 'city-open' } });
+    fireEvent.click(screen.getByRole('button', { name: /buat turnamen/i }));
 
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ name: 'City Open', slug: 'city-open' })));
   });
@@ -32,7 +32,18 @@ describe('admin tournament workflows', () => {
   it('locks ordinary editing for a completed tournament and offers audited reopen', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, status: 'COMPLETED' });
     renderAsAdmin(<TournamentDetailView tournamentId={tournament.id} />);
-    expect(await screen.findByRole('button', { name: 'Save details' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Reopen' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Simpan detail' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Buka kembali' })).toBeInTheDocument();
+  });
+
+  it('saves the estimated match duration used for court clash checks', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    const update = vi.spyOn(adminApi.tournaments, 'update').mockResolvedValue({ ...tournament, matchDurationMinutes: 45 });
+    renderAsAdmin(<TournamentDetailView tournamentId={tournament.id} />);
+    const duration = await screen.findByLabelText('Perkiraan durasi pertandingan (menit)');
+    expect(duration).toHaveValue(30);
+    fireEvent.change(duration, { target: { value: '45' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan detail' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ matchDurationMinutes: 45 })));
   });
 });

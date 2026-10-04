@@ -79,8 +79,10 @@ export const TRANSPORT_ERROR_CODES = [
   'STALE_REVISION',
   /** A knockout correction would rewrite matches that have already been played. */
   'DOWNSTREAM_MATCHES_PLAYED',
-  /** A court already hosts an in-progress match. */
+  /** The court is booked at an overlapping time, or already hosts an in-progress match. */
   'COURT_OCCUPIED',
+  /** The court is marked unavailable (closed) and cannot take matches. */
+  'COURT_UNAVAILABLE',
   /** A team is already in another in-progress match. */
   'TEAM_ALREADY_PLAYING',
   /** The tournament is complete and functionally immutable. */

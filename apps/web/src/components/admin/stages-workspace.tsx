@@ -39,6 +39,7 @@ import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import { ApiClientError, type ApiClient } from "@/lib/api/client";
+import { label as enumLabel, matchStatusLabel, stageStatusLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 
 interface StageData {
@@ -48,12 +49,18 @@ interface StageData {
 
 const STATUS_HELP: Record<AdminStage["status"], string> = {
   PENDING:
-    "Pending — not started yet. Arrange the teams below, then activate to create the matches.",
-  ACTIVE: "Active — matches are being played.",
-  COMPLETED: "Completed — every match is finished and results are final.",
+    "Belum dimulai — atur tim di bawah, lalu aktifkan untuk membuat pertandingan.",
+  ACTIVE: "Berjalan — pertandingan sedang dimainkan.",
+  COMPLETED: "Selesai — semua pertandingan tuntas dan hasilnya final.",
 };
 
-/** "Group A", "Group B", … — the same letters the server gives drawn groups. */
+const GROUP_STATUS_LABEL = {
+  PENDING: "Belum dimulai",
+  IN_PROGRESS: "Berjalan",
+  COMPLETED: "Selesai",
+} as const;
+
+/** "Grup A", "Grup B", … — the same letters the server gives drawn groups. */
 function groupLabel(index: number): string {
   let value = index;
   let name = "";
@@ -61,7 +68,7 @@ function groupLabel(index: number): string {
     name = String.fromCharCode(65 + (value % 26)) + name;
     value = Math.floor(value / 26) - 1;
   } while (value >= 0);
-  return `Group ${name}`;
+  return `Grup ${name}`;
 }
 
 function randomSeed(): number {
@@ -90,7 +97,7 @@ export function StagesWorkspace({
     return resource.error ? (
       <ErrorState description={errorMessage(resource.error)} />
     ) : (
-      <LoadingState label="Loading competition stages…" />
+      <LoadingState label="Memuat babak kompetisi…" />
     );
   const { stages, teams } = resource.data;
   const groupStage = stages.find((stage) => stage.type === "GROUP") ?? null;
@@ -98,7 +105,7 @@ export function StagesWorkspace({
   async function createPlan() {
     const result = await mutation.run(
       () => adminApi.stages.createPlan(api, category.id),
-      "Stage plan created.",
+      "Rencana babak dibuat.",
     );
     if (result) resource.setData({ ...resource.data!, stages: result.data });
   }
@@ -106,14 +113,30 @@ export function StagesWorkspace({
   return (
     <div className="space-y-5">
       <Feedback error={mutation.error} />
-      {stages.length === 0 ? (
+      {stages.length === 0 && !category.formatChosen ? (
+        <Card className="border-amber-300">
+          <CardHeader>
+            <CardTitle>Pilih format dulu</CardTitle>
+            <CardDescription>
+              Kategori ini belum punya format pertandingan, jadi babak belum
+              bisa dibuat. Pilih fase grup + sistem gugur, fase grup saja, atau
+              sistem gugur saja di tab Format & aturan.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button asChild>
+              <Link href="?tab=configuration">Buka Format & aturan</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      ) : stages.length === 0 ? (
         <Card>
           <CardHeader>
-            <CardTitle>No stage plan yet</CardTitle>
+            <CardTitle>Belum ada rencana babak</CardTitle>
             <CardDescription>
-              Creates the stages this category&apos;s format needs: a group
-              stage then a knockout stage (Group + knockout), or a knockout
-              stage only (Single elimination). Confirm the teams first.
+              Membuat babak sesuai format kategori ini: fase grup lalu sistem
+              gugur, fase grup saja, atau sistem gugur saja. Pastikan tim
+              sudah terkonfirmasi.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -121,7 +144,7 @@ export function StagesWorkspace({
               disabled={mutation.pending}
               onClick={() => void createPlan()}
             >
-              {mutation.pending ? "Creating…" : "Create stage plan"}
+              {mutation.pending ? "Membuat…" : "Buat rencana babak"}
             </Button>
           </CardContent>
         </Card>
@@ -170,7 +193,7 @@ function StageHeader({
           <CardDescription>{description}</CardDescription>
         </div>
         <Badge variant={stage.status === "ACTIVE" ? "default" : "outline"}>
-          {stage.status}
+          {stageStatusLabel[stage.status]}
         </Badge>
       </div>
       <p className="text-xs text-slate-500">{STATUS_HELP[stage.status]}</p>
@@ -210,11 +233,14 @@ function GroupStagePanel({
     void structure.reload();
   });
   const teamNames = new Map(teams.map((team) => [team.id, team.displayName]));
+  const hasKnockout = category.configuration.knockout.enabled;
 
   async function complete() {
     const result = await mutation.run(
       () => adminApi.stages.complete(api, stage.id),
-      "Group stage completed — the knockout stage can now be activated.",
+      hasKnockout
+        ? "Fase grup selesai — babak gugur sekarang bisa diaktifkan."
+        : "Fase grup selesai — kategori selesai, juara dari klasemen grup.",
     );
     if (result) await onChanged();
   }
@@ -223,7 +249,7 @@ function GroupStagePanel({
     <Card>
       <StageHeader
         stage={stage}
-        description="Round-robin groups: every team plays every other team in its group."
+        description="Setengah kompetisi: setiap tim melawan semua tim lain di grupnya."
       />
       <CardContent className="space-y-5">
         {stage.status === "PENDING" ? (
@@ -238,7 +264,7 @@ function GroupStagePanel({
             }}
           />
         ) : structure.loading && !structure.data ? (
-          <LoadingState label="Loading groups and fixtures…" />
+          <LoadingState label="Memuat grup dan jadwal…" />
         ) : structure.data && structure.data.groups.length > 0 ? (
           <>
             <GroupsView groups={structure.data.groups} teamNames={teamNames} />
@@ -248,16 +274,20 @@ function GroupStagePanel({
             />
             {stage.status === "ACTIVE" && (
               <ConfirmAction
-                label="Complete group stage"
-                title="Complete group stage?"
-                description="Every group match must be finished (or walked over). Standings are then final and decide who qualifies."
+                label="Selesaikan fase grup"
+                title="Selesaikan fase grup?"
+                description={
+                  hasKnockout
+                    ? "Semua pertandingan grup harus selesai (atau walkover). Klasemen menjadi final dan menentukan siapa yang lolos."
+                    : "Semua pertandingan grup harus selesai (atau walkover). Klasemen menjadi final dan kategori ini selesai."
+                }
                 pending={mutation.pending}
                 onConfirm={complete}
               />
             )}
           </>
         ) : (
-          <EmptyState title="No groups generated" />
+          <EmptyState title="Belum ada grup" />
         )}
         <Feedback error={mutation.error} />
       </CardContent>
@@ -305,7 +335,7 @@ function GroupDrawBoard({
     };
     const preview = await mutation.run(
       () => adminApi.stages.previewDraw(api, stage.id, body),
-      "Random draw placed on the board — drag to adjust, then activate.",
+      "Hasil undian acak sudah dipasang — seret untuk menyesuaikan, lalu aktifkan.",
     );
     if (!preview) return;
     const next: Record<string, number | null> = {};
@@ -321,7 +351,7 @@ function GroupDrawBoard({
         () =>
           Promise.reject(
             new Error(
-              `${unassigned.length} team(s) are not in a group yet: ${unassigned.map((team) => team.displayName).join(", ")}.`,
+              `${unassigned.length} tim belum masuk grup: ${unassigned.map((team) => team.displayName).join(", ")}.`,
             ),
           ),
         "",
@@ -333,7 +363,7 @@ function GroupDrawBoard({
     );
     if (empty !== undefined) {
       await mutation.run(
-        () => Promise.reject(new Error(`${groupLabel(empty)} is empty.`)),
+        () => Promise.reject(new Error(`${groupLabel(empty)} masih kosong.`)),
         "",
       );
       return;
@@ -347,7 +377,7 @@ function GroupDrawBoard({
           method: "MANUAL",
           manualPlacement,
         }),
-      "Group stage activated — fixtures generated.",
+      "Fase grup diaktifkan — jadwal pertandingan dibuat.",
     );
     if (result) await onActivated();
   }
@@ -372,8 +402,8 @@ function GroupDrawBoard({
   if (teams.length === 0)
     return (
       <EmptyState
-        title="No confirmed teams"
-        description="Confirm registrations in the Registrations & teams tab first."
+        title="Belum ada tim terkonfirmasi"
+        description="Konfirmasi pendaftaran di tab Pendaftaran & tim dulu."
       />
     );
 
@@ -382,8 +412,8 @@ function GroupDrawBoard({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
         <p className="text-sm text-slate-600">
-          Drag each team into a group ({teams.length} teams, {groupCount}{" "}
-          groups). Seeds and clubs are shown to help you balance the groups.
+          Seret setiap tim ke grup ({teams.length} tim, {groupCount} grup).
+          Unggulan dan klub ditampilkan agar grup lebih seimbang.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -393,7 +423,7 @@ function GroupDrawBoard({
             onClick={() => void randomDraw()}
           >
             <Shuffle className="size-4" />
-            Random draw
+            Undian acak
           </Button>
           <Button
             variant="ghost"
@@ -402,19 +432,19 @@ function GroupDrawBoard({
             onClick={() => setBoard({})}
           >
             <X className="size-4" />
-            Clear
+            Kosongkan
           </Button>
         </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
         <DropColumn
-          title={`Not in a group (${unassigned.length})`}
+          title={`Belum masuk grup (${unassigned.length})`}
           highlighted={hoverTarget === null}
           zone={dropZone(null)}
           muted
         >
           {unassigned.length === 0 ? (
-            <p className="text-xs text-slate-400">Every team is placed.</p>
+            <p className="text-xs text-slate-400">Semua tim sudah ditempatkan.</p>
           ) : (
             unassigned.map((team) => (
               <TeamCard
@@ -438,7 +468,7 @@ function GroupDrawBoard({
                 zone={dropZone(index)}
               >
                 {members.length === 0 ? (
-                  <p className="text-xs text-slate-400">Drop teams here</p>
+                  <p className="text-xs text-slate-400">Taruh tim di sini</p>
                 ) : (
                   members.map((team) => (
                     <TeamCard
@@ -457,9 +487,9 @@ function GroupDrawBoard({
       </div>
       <Feedback error={mutation.error} />
       <ConfirmAction
-        label="Activate group stage"
-        title="Activate group stage with these groups?"
-        description="The groups are saved exactly as arranged, the rules are frozen and the round-robin matches are created."
+        label="Aktifkan fase grup"
+        title="Aktifkan fase grup dengan susunan ini?"
+        description="Grup disimpan persis seperti susunan ini, aturan dikunci, dan pertandingan setengah kompetisi dibuat."
         pending={mutation.pending}
         onConfirm={activate}
       />
@@ -524,13 +554,13 @@ function TeamCard({
       <div className="min-w-0 flex-1">
         <p className="truncate font-medium">{team.displayName}</p>
         <p className="truncate text-xs text-slate-500">
-          {[team.seed ? `Seed ${team.seed}` : null, team.clubName]
+          {[team.seed ? `Unggulan ${team.seed}` : null, team.clubName]
             .filter(Boolean)
-            .join(" · ") || "Unseeded"}
+            .join(" · ") || "Bukan unggulan"}
         </p>
       </div>
       <select
-        aria-label={`Move ${team.displayName}`}
+        aria-label={`Pindahkan ${team.displayName}`}
         className={cn(selectClassName, "h-8 w-28 text-xs")}
         value={target === null ? "" : String(target)}
         onChange={(event) =>
@@ -540,7 +570,7 @@ function TeamCard({
           )
         }
       >
-        <option value="">Not placed</option>
+        <option value="">Belum ditempatkan</option>
         {targets.map((index) => (
           <option key={index} value={index}>
             {groupLabel(index)}
@@ -560,7 +590,7 @@ function GroupsView({
 }) {
   return (
     <div>
-      <h3 className="mb-3 font-semibold">Groups</h3>
+      <h3 className="mb-3 font-semibold">Grup</h3>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {[...groups]
           .sort((a, b) => a.displayOrder - b.displayOrder)
@@ -571,7 +601,9 @@ function GroupsView({
             >
               <div className="mb-2 flex justify-between">
                 <p className="font-semibold">{group.name}</p>
-                <Badge variant="outline">{group.status}</Badge>
+                <Badge variant="outline">
+                  {GROUP_STATUS_LABEL[group.status]}
+                </Badge>
               </div>
               {group.memberships.map((member) => (
                 <p key={member.teamId} className="text-sm text-slate-600">
@@ -595,16 +627,16 @@ function FixturesView({
 }) {
   return (
     <div>
-      <h3 className="mb-3 font-semibold">Generated fixtures</h3>
+      <h3 className="mb-3 font-semibold">Jadwal pertandingan</h3>
       {matches.length === 0 ? (
-        <EmptyState title="No fixtures" />
+        <EmptyState title="Belum ada pertandingan" />
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Round</TableHead>
-              <TableHead>Match</TableHead>
-              <TableHead>Result</TableHead>
+              <TableHead>Putaran</TableHead>
+              <TableHead>Pertandingan</TableHead>
+              <TableHead>Hasil</TableHead>
               <TableHead>Status</TableHead>
             </TableRow>
           </TableHeader>
@@ -613,8 +645,8 @@ function FixturesView({
               <TableRow key={match.id}>
                 <TableCell>{match.roundLabel}</TableCell>
                 <TableCell>
-                  {teamNames.get(match.homeTeamId ?? "") ?? "TBD"} vs{" "}
-                  {teamNames.get(match.awayTeamId ?? "") ?? "TBD"}
+                  {teamNames.get(match.homeTeamId ?? "") ?? "Belum ditentukan"} vs{" "}
+                  {teamNames.get(match.awayTeamId ?? "") ?? "Belum ditentukan"}
                 </TableCell>
                 <TableCell>
                   {match.status === "COMPLETED"
@@ -622,7 +654,9 @@ function FixturesView({
                     : "—"}
                 </TableCell>
                 <TableCell>
-                  <Badge variant="outline">{match.status}</Badge>
+                  <Badge variant="outline">
+                    {enumLabel(matchStatusLabel, match.status)}
+                  </Badge>
                 </TableCell>
               </TableRow>
             ))}
@@ -673,14 +707,14 @@ function KnockoutStagePanel({
   async function activate() {
     const result = await mutation.run(
       () => adminApi.stages.activate(api, stage.id),
-      "Knockout stage activated — place the qualifiers in the bracket.",
+      "Babak gugur diaktifkan — tempatkan tim yang lolos ke bagan.",
     );
     if (result) await onChanged();
   }
   async function complete() {
     const result = await mutation.run(
       () => adminApi.stages.complete(api, stage.id),
-      "Knockout stage completed.",
+      "Babak gugur selesai.",
     );
     if (result) await onChanged();
   }
@@ -689,20 +723,20 @@ function KnockoutStagePanel({
     <Card>
       <StageHeader
         stage={stage}
-        description="Single-elimination bracket: lose once and you are out, until a champion remains."
+        description="Bagan sistem gugur: kalah sekali langsung tersingkir, sampai tersisa satu juara."
       />
       <CardContent className="space-y-4">
         {stage.status === "PENDING" && (
           <div className="space-y-3 rounded-xl bg-slate-50 p-4">
             <p className="text-sm text-slate-600">
               {groupStageId
-                ? "Activate after the group stage is completed: the final standings decide who qualifies (group winners, runners-up, …)."
-                : "Activate to place the confirmed teams into the bracket."}
+                ? "Aktifkan setelah fase grup selesai: klasemen akhir menentukan siapa yang lolos (juara grup, runner-up, …)."
+                : "Aktifkan untuk menempatkan tim terkonfirmasi ke bagan."}
             </p>
             <ConfirmAction
-              label="Activate knockout stage"
-              title="Activate knockout stage?"
-              description="The server checks that the previous stage is completed and the qualifiers are decided."
+              label="Aktifkan babak gugur"
+              title="Aktifkan babak gugur?"
+              description="Server mengecek bahwa babak sebelumnya sudah selesai dan tim yang lolos sudah pasti."
               pending={mutation.pending}
               onConfirm={activate}
             />
@@ -710,30 +744,30 @@ function KnockoutStagePanel({
         )}
         {stage.status !== "PENDING" &&
           (bracket.loading && !bracket.data ? (
-            <LoadingState label="Loading bracket…" />
+            <LoadingState label="Memuat bagan…" />
           ) : bracket.data ? (
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
               <div className="flex items-center gap-3">
                 <Trophy className="size-6 text-emerald-700" />
                 <div>
                   <p className="font-semibold text-emerald-900">
-                    Bracket generated · {bracket.data.bracket.size} slots
+                    Bagan sudah dibuat · {bracket.data.bracket.size} posisi
                   </p>
                   <p className="text-sm text-emerald-800">
                     {bracket.data.matches.filter((match) => match.status === "COMPLETED").length}{" "}
-                    of {bracket.data.matches.length} knockout matches finished.
+                    dari {bracket.data.matches.length} pertandingan gugur selesai.
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button asChild variant="outline" size="sm">
-                  <Link href="?tab=bracket">Open bracket</Link>
+                  <Link href="?tab=bracket">Buka bagan</Link>
                 </Button>
                 {stage.status === "ACTIVE" && (
                   <ConfirmAction
-                    label="Complete knockout"
-                    title="Complete knockout stage?"
-                    description="Every bracket match must be finished."
+                    label="Selesaikan babak gugur"
+                    title="Selesaikan babak gugur?"
+                    description="Semua pertandingan di bagan harus sudah selesai."
                     pending={mutation.pending}
                     onConfirm={complete}
                   />
@@ -753,7 +787,7 @@ function KnockoutStagePanel({
               }}
             />
           ) : (
-            <EmptyState title="No bracket" />
+            <EmptyState title="Belum ada bagan" />
           ))}
         <Feedback error={mutation.error ?? (bracket.error ? errorMessage(bracket.error) : null)} />
       </CardContent>
@@ -761,17 +795,17 @@ function KnockoutStagePanel({
   );
 }
 
-const RANK_LABEL = ["Winner", "Runner-up", "3rd", "4th", "5th", "6th"];
+const RANK_LABEL = ["Juara", "Runner-up", "Ke-3", "Ke-4", "Ke-5", "Ke-6"];
 
 function qualifierLabel(
   qualifier: Qualifier,
   groupNames: Map<string, string>,
 ): string {
   const group = groupNames.get(qualifier.groupId);
-  if (group === undefined) return `Seed ${qualifier.seed}`;
+  if (group === undefined) return `Unggulan ${qualifier.seed}`;
   const rank =
     RANK_LABEL[qualifier.groupRank - 1] ?? `#${qualifier.groupRank}`;
-  return `${rank} · ${group}${qualifier.viaBestThird ? " (best ranked)" : ""}`;
+  return `${rank} · ${group}${qualifier.viaBestThird ? " (peringkat terbaik)" : ""}`;
 }
 
 /**
@@ -828,18 +862,18 @@ function BracketPlacementBoard({
     return setup.error ? (
       <ErrorState description={errorMessage(setup.error)} />
     ) : (
-      <LoadingState label="Loading qualifiers…" />
+      <LoadingState label="Memuat tim yang lolos…" />
     );
   const { qualification, groupNames, size } = setup.data;
   if (qualification.status !== "RESOLVED")
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-        <p className="font-semibold">Qualifiers are not decided yet</p>
+        <p className="font-semibold">Tim yang lolos belum pasti</p>
         <p className="mt-1">{qualification.message}</p>
         <p className="mt-1">
-          Finish the group matches, or resolve the tie in the{" "}
+          Selesaikan pertandingan grup, atau putuskan hasil seri di{" "}
           <Link className="font-semibold underline" href="?tab=standings">
-            Standings tab
+            tab Klasemen
           </Link>
           .
         </p>
@@ -892,8 +926,8 @@ function BracketPlacementBoard({
           drawSeed: randomSeed(),
         }),
       strategy === "RANDOM"
-        ? "Random bracket placed — drag to adjust, then generate."
-        : `Placed by ${seedingStrategy.replaceAll("_", " ").toLowerCase()} seeding — drag to adjust, then generate.`,
+        ? "Bagan acak sudah dipasang — seret untuk menyesuaikan, lalu buat bagan."
+        : "Tim ditempatkan sesuai aturan unggulan — seret untuk menyesuaikan, lalu buat bagan.",
     );
     if (!preview) return;
     const next: Record<number, string | null> = {};
@@ -910,7 +944,7 @@ function BracketPlacementBoard({
         () =>
           Promise.reject(
             new Error(
-              `${unplaced.length} qualifier(s) are not in the bracket yet.`,
+              `${unplaced.length} tim yang lolos belum ditempatkan di bagan.`,
             ),
           ),
         "",
@@ -926,7 +960,7 @@ function BracketPlacementBoard({
           seedingStrategy: "MANUAL",
           manualPlacement,
         }),
-      "Bracket generated — knockout matches created.",
+      "Bagan dibuat — pertandingan gugur sudah dibuat.",
     );
     if (result) await onGenerated();
   }
@@ -971,7 +1005,7 @@ function BracketPlacementBoard({
           <p className="truncate text-xs text-emerald-700">{label(teamId)}</p>
         </div>
         <select
-          aria-label={`Slot for ${teamNames.get(teamId) ?? teamId}`}
+          aria-label={`Posisi untuk ${teamNames.get(teamId) ?? teamId}`}
           className={cn(selectClassName, "h-8 w-24 text-xs")}
           value={slot === null ? "" : String(slot)}
           onChange={(event) =>
@@ -981,10 +1015,10 @@ function BracketPlacementBoard({
             )
           }
         >
-          <option value="">Not placed</option>
+          <option value="">Belum ditempatkan</option>
           {slots.map((option) => (
             <option key={option} value={option}>
-              Slot {option}
+              Posisi {option}
             </option>
           ))}
         </select>
@@ -996,8 +1030,8 @@ function BracketPlacementBoard({
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
         <p className="text-sm text-slate-600">
-          {qualifiers.length} qualifiers, bracket of {size}. Drag each team
-          into a first-round slot; an empty slot means the opponent gets a bye.
+          {qualifiers.length} tim lolos, bagan {size} posisi. Seret setiap tim ke
+          posisi babak pertama; posisi kosong berarti lawannya mendapat bye.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -1007,7 +1041,7 @@ function BracketPlacementBoard({
             onClick={() => void fill("AUTO")}
           >
             <Wand2 className="size-4" />
-            Auto (seeding rules)
+            Otomatis (aturan unggulan)
           </Button>
           <Button
             variant="outline"
@@ -1016,7 +1050,7 @@ function BracketPlacementBoard({
             onClick={() => void fill("RANDOM")}
           >
             <Shuffle className="size-4" />
-            Random
+            Acak
           </Button>
           <Button
             variant="ghost"
@@ -1025,19 +1059,19 @@ function BracketPlacementBoard({
             onClick={() => setBoard({})}
           >
             <X className="size-4" />
-            Clear
+            Kosongkan
           </Button>
         </div>
       </div>
       <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
         <DropColumn
-          title={`Qualifiers to place (${unplaced.length})`}
+          title={`Tim lolos yang belum ditempatkan (${unplaced.length})`}
           highlighted={hoverSlot === null}
           zone={dropZone(null)}
           muted
         >
           {unplaced.length === 0 ? (
-            <p className="text-xs text-slate-400">Every qualifier is placed.</p>
+            <p className="text-xs text-slate-400">Semua tim lolos sudah ditempatkan.</p>
           ) : (
             unplaced.map((qualifier) => (
               <div key={qualifier.teamId}>{chip(qualifier.teamId, null)}</div>
@@ -1053,7 +1087,7 @@ function BracketPlacementBoard({
                 className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
               >
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  First round · match {(first + 1) / 2}
+                  Babak pertama · pertandingan {(first + 1) / 2}
                 </p>
                 {[first, first + 1].map((slot) => {
                   const teamId = board[slot] ?? null;
@@ -1062,7 +1096,7 @@ function BracketPlacementBoard({
                       key={slot}
                       {...dropZone(slot)}
                       role="group"
-                      aria-label={`Slot ${slot}`}
+                      aria-label={`Posisi ${slot}`}
                       className={cn(
                         "min-h-14 rounded-lg border-2 border-dashed p-1.5",
                         hoverSlot === slot
@@ -1074,7 +1108,7 @@ function BracketPlacementBoard({
                         chip(teamId, slot)
                       ) : (
                         <p className="px-2 py-3 text-xs text-slate-400">
-                          Slot {slot} · empty = BYE
+                          Posisi {slot} · kosong = BYE
                         </p>
                       )}
                     </div>
@@ -1086,9 +1120,9 @@ function BracketPlacementBoard({
       </div>
       <Feedback error={mutation.error} />
       <ConfirmAction
-        label="Generate bracket"
-        title="Generate the bracket as arranged?"
-        description="Teams are placed exactly as shown, byes advance automatically and the knockout matches are created."
+        label="Buat bagan"
+        title="Buat bagan sesuai susunan ini?"
+        description="Tim ditempatkan persis seperti yang terlihat, tim dengan bye otomatis lolos, dan pertandingan gugur dibuat."
         pending={mutation.pending}
         onConfirm={generate}
       />

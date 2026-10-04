@@ -21,7 +21,7 @@ export function idempotent(context: ApplicationContext): RequestHandler {
       return;
     }
     if (key.length > 200) {
-      next(new ApplicationError('VALIDATION_FAILED', 'Idempotency-Key must not exceed 200 characters'));
+      next(new ApplicationError('VALIDATION_FAILED', 'Idempotency-Key maksimal 200 karakter'));
       return;
     }
 
@@ -54,11 +54,11 @@ export function idempotent(context: ApplicationContext): RequestHandler {
     });
     if (existing !== undefined) {
       if (existing.requestHash !== requestHash) {
-        next(new ApplicationError('VALIDATION_FAILED', 'Idempotency-Key was already used with a different request'));
+        next(new ApplicationError('VALIDATION_FAILED', 'Permintaan ganda terdeteksi. Muat ulang halaman lalu coba lagi.'));
         return;
       }
       if (existing.responseStatus === null || existing.responseBody === null) {
-        next(new ApplicationError('RATE_LIMITED', 'An identical request is already being processed'));
+        next(new ApplicationError('RATE_LIMITED', 'Permintaan yang sama sedang diproses. Tunggu sebentar.'));
         return;
       }
       response.status(existing.responseStatus).json(existing.responseBody);

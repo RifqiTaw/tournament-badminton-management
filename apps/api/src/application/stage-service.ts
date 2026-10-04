@@ -77,33 +77,33 @@ function stageDto(row: typeof stages.$inferSelect, admin = true) {
 export function createStageService(context: ApplicationContext, standings: StandingsService) {
   async function loadStage(id: string) {
     const row = await context.db.query.stages.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (row === undefined) fail('NOT_FOUND', 'Stage was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan', { id });
     return row;
   }
 
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (row === undefined) fail('NOT_FOUND', 'Category was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
     return row;
   }
 
   async function loadConfiguration(categoryId: string) {
     const rows = await context.db.select().from(tournamentConfigurations).where(and(eq(tournamentConfigurations.categoryId, categoryId), eq(tournamentConfigurations.isCurrent, true))).limit(1);
     const row = rows[0];
-    if (row === undefined) fail('NOT_FOUND', 'Category configuration was not found');
+    if (row === undefined) fail('NOT_FOUND', 'Pengaturan kategori tidak ditemukan');
     return configurationFromRow(row);
   }
 
   async function draw(stageId: string, input: ExecuteDrawRequest) {
     const stage = await loadStage(stageId);
-    if (stage.type !== 'GROUP') fail('INVALID_DRAW', 'Only a group stage can execute a group draw');
+    if (stage.type !== 'GROUP') fail('INVALID_DRAW', 'Undian grup hanya untuk fase grup');
     const [category, configuration, teamRows] = await Promise.all([
       loadCategory(stage.categoryId),
       loadConfiguration(stage.categoryId),
       context.db.select().from(teams).where(and(eq(teams.categoryId, stage.categoryId), eq(teams.status, 'ACTIVE'))).orderBy(asc(teams.seed), asc(teams.displayName)),
     ]);
     const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
-    if (tournament === undefined) fail('NOT_FOUND', 'Tournament was not found');
+    if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
     const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
     const domainTeams: Team[] = teamRows.map((team) => ({
       id: team.id,
@@ -124,7 +124,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
 
   async function bracketPlan(stageId: string, input: GenerateBracketRequest) {
     const stage = await loadStage(stageId);
-    if (stage.type !== 'KNOCKOUT') fail('INVALID_BRACKET_STATE', 'Only a knockout stage can have a bracket');
+    if (stage.type !== 'KNOCKOUT') fail('INVALID_BRACKET_STATE', 'Hanya babak gugur yang punya bagan');
     const configuration = stage.configSnapshot === null
       ? await loadConfiguration(stage.categoryId)
       : stage.configSnapshot as TournamentConfiguration;
@@ -134,7 +134,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     const strategy = input.seedingStrategy ?? configuration.knockout.seedingStrategy;
     const category = await loadCategory(stage.categoryId);
     const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
-    if (tournament === undefined) fail('NOT_FOUND', 'Tournament was not found');
+    if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
     const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
     const placements = unwrapDomain(placeParticipants({
       qualifiers: qualification.qualifiers,
@@ -156,15 +156,16 @@ export function createStageService(context: ApplicationContext, standings: Stand
     },
 
     async createStagePlan(categoryId: string, input: CreateStagePlanRequest) {
-      await loadCategory(categoryId);
+      const category = await loadCategory(categoryId);
+      if (!category.formatChosen) fail('INVALID_CONFIGURATION', 'Pilih dan simpan format pertandingan di tab Format & aturan sebelum membuat babak');
       const existing = await context.db.select().from(stages).where(eq(stages.categoryId, categoryId)).orderBy(asc(stages.sequence));
       if (existing.length > 0) return existing.map((row) => stageDto(row));
       const configuration = await loadConfiguration(categoryId);
       const plan = input.stages ?? [
-        ...(configuration.groupStage.enabled ? [{ sequence: 1, name: 'Group Stage', type: 'GROUP' as const }] : []),
-        ...(configuration.knockout.enabled ? [{ sequence: configuration.groupStage.enabled ? 2 : 1, name: 'Knockout Stage', type: 'KNOCKOUT' as const }] : []),
+        ...(configuration.groupStage.enabled ? [{ sequence: 1, name: 'Fase Grup', type: 'GROUP' as const }] : []),
+        ...(configuration.knockout.enabled ? [{ sequence: configuration.groupStage.enabled ? 2 : 1, name: 'Sistem Gugur', type: 'KNOCKOUT' as const }] : []),
       ];
-      if (plan.length === 0) fail('INVALID_CONFIGURATION', 'Configuration does not enable any stages');
+      if (plan.length === 0) fail('INVALID_CONFIGURATION', 'Pengaturan tidak mengaktifkan babak apa pun');
       const rows = await context.db.insert(stages).values(plan.map((stage) => ({ id: context.id(), categoryId, ...stage }))).returning();
       await context.realtime.categoryChanged(categoryId);
       return rows.sort((left, right) => left.sequence - right.sequence).map((row) => stageDto(row));
@@ -184,7 +185,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const result = await context.db.transaction(async (transaction) => {
           const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
           const before = locked[0];
-          if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+          if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
           const previous = await transaction.select().from(stages).where(and(eq(stages.categoryId, before.categoryId), eq(stages.sequence, before.sequence - 1))).limit(1);
           const status = unwrapDomain(transitionStage(before.status, { type: 'activate' }, {
             previousStageComplete: previous.length === 0 || previous[0]?.status === 'COMPLETED',
@@ -195,7 +196,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
           const snapshot = freezeStageConfiguration(configuration);
           const changed = await transaction.update(stages).set({ status, configSnapshot: snapshot, activatedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
           const after = changed[0];
-          if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+          if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
           await transaction.update(tournamentCategories).set({ status: 'KNOCKOUT_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
           await writeAudit(context, transaction, actor, { action: 'ACTIVATE', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
           return { stage: stageDto(after), draw: null };
@@ -207,7 +208,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const result = await context.db.transaction(async (transaction) => {
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
-        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
         const previous = await transaction.select().from(stages).where(and(eq(stages.categoryId, before.categoryId), eq(stages.sequence, before.sequence - 1))).limit(1);
         const status = unwrapDomain(transitionStage(before.status, { type: 'activate' }, {
           previousStageComplete: previous.length === 0 || previous[0]?.status === 'COMPLETED',
@@ -218,12 +219,12 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const snapshot = freezeStageConfiguration(planned.configuration);
         const changed = await transaction.update(stages).set({ status, configSnapshot: snapshot, activatedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
         const after = changed[0];
-        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
 
         let matchNumber = 1;
         for (const drawnGroup of planned.result.groups) {
           const groupId = context.id();
-          await transaction.insert(groups).values({ id: groupId, stageId, categoryId: before.categoryId, name: drawnGroup.name, displayOrder: drawnGroup.displayOrder });
+          await transaction.insert(groups).values({ id: groupId, stageId, categoryId: before.categoryId, name: `Grup ${drawnGroup.name}`, displayOrder: drawnGroup.displayOrder });
           const memberships = drawnGroup.members.map((member) => ({ id: context.id(), groupId, teamId: member.teamId, stageId, categoryId: before.categoryId, position: member.position, assignmentMethod: member.assignmentMethod, assignedBy: actor.id }));
           await transaction.insert(groupMemberships).values(memberships);
           const fixtures = unwrapDomain(generateGroupFixtures(groupId, memberships.map((member) => ({ groupId, teamId: member.teamId, position: member.position, assignmentMethod: member.assignmentMethod })), { matchesPerOpponent: snapshot.groupStage.matchesPerOpponent }));
@@ -235,7 +236,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
               stageId,
               groupId,
               roundNumber: fixture.roundNumber,
-              roundLabel: `Round ${fixture.roundNumber}`,
+              roundLabel: `Putaran ${fixture.roundNumber}`,
               matchNumber: matchNumber++,
               homeTeamId: fixture.homeTeamId,
               awayTeamId: fixture.awayTeamId,
@@ -256,7 +257,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const result = await context.db.transaction(async (transaction) => {
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
-        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
         const matchRows = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.stageId, stageId));
         const status = unwrapDomain(transitionStage(before.status, { type: 'complete' }, {
           previousStageComplete: true,
@@ -266,7 +267,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         }));
         const changed = await transaction.update(stages).set({ status, completedAt: context.now().toISOString(), updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
         const after = changed[0];
-        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
         const category = await loadCategory(before.categoryId);
         const laterStages = await transaction.select({ id: stages.id }).from(stages).where(and(eq(stages.categoryId, before.categoryId), sql`${stages.sequence} > ${before.sequence}`)).limit(1);
         if (laterStages.length === 0) {
@@ -284,7 +285,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const result = await context.db.transaction(async (transaction) => {
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
-        if (before === undefined) fail('NOT_FOUND', 'Stage was not found');
+        if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
         const matchRows = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.stageId, stageId));
         const status = unwrapDomain(transitionStage(before.status, { type: 'reset', reason: input.reason, force: input.force }, {
           previousStageComplete: true,
@@ -297,7 +298,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         await transaction.delete(brackets).where(eq(brackets.stageId, stageId));
         const changed = await transaction.update(stages).set({ status, configSnapshot: null, activatedAt: null, completedAt: null, updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
         const after = changed[0];
-        if (after === undefined) fail('INTERNAL_ERROR', 'Stage update returned no row');
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
         const category = await loadCategory(before.categoryId);
         await writeAudit(context, transaction, actor, { action: 'RESET', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, reason: input.reason, requestId });
         return stageDto(after);
@@ -322,9 +323,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
 
     async updateMemberships(groupId: string, input: UpdateGroupMembershipsRequest, actor: Principal, requestId?: string) {
       const group = await context.db.query.groups.findFirst({ where: (table, operators) => operators.eq(table.id, groupId) });
-      if (group === undefined) fail('NOT_FOUND', 'Group was not found');
+      if (group === undefined) fail('NOT_FOUND', 'Grup tidak ditemukan');
       const played = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.groupId, groupId), ne(matches.status, 'SCHEDULED')));
-      if ((played[0]?.value ?? 0) > 0) fail('INVALID_STATE_TRANSITION', 'Memberships cannot change after group play starts');
+      if ((played[0]?.value ?? 0) > 0) fail('INVALID_STATE_TRANSITION', 'Isi grup tidak bisa diubah setelah pertandingan grup dimulai');
       const [category, stage] = await Promise.all([loadCategory(group.categoryId), loadStage(group.stageId)]);
       const configuration = stage.configSnapshot === null ? await loadConfiguration(group.categoryId) : stage.configSnapshot as TournamentConfiguration;
       await context.db.transaction(async (transaction) => {
@@ -337,7 +338,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         let matchNumber = (highest[0]?.value ?? 0) + 1;
         if (fixtures.length > 0) await transaction.insert(matches).values(fixtures.map((fixture) => ({
           id: context.id(), tournamentId: category.tournamentId, categoryId: group.categoryId, stageId: group.stageId, groupId,
-          roundNumber: fixture.roundNumber, roundLabel: `Round ${fixture.roundNumber}`, matchNumber: matchNumber++,
+          roundNumber: fixture.roundNumber, roundLabel: `Putaran ${fixture.roundNumber}`, matchNumber: matchNumber++,
           homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, scoringRulesSnapshot: configuration.scoring,
         })));
         await writeAudit(context, transaction, actor, { action: 'UPDATE_MEMBERSHIPS', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: input.memberships, reason: input.reason, requestId });
@@ -365,9 +366,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
 
     async generateBracket(stageId: string, input: GenerateBracketRequest, actor: Principal, requestId?: string) {
       const planned = await bracketPlan(stageId, input);
-      if (planned.stage.status !== 'ACTIVE') fail('INVALID_BRACKET_STATE', 'The knockout stage must be active before generating its bracket');
+      if (planned.stage.status !== 'ACTIVE') fail('INVALID_BRACKET_STATE', 'Aktifkan babak gugur dulu sebelum membuat bagan');
       const existing = await context.db.select({ id: brackets.id }).from(brackets).where(eq(brackets.stageId, stageId)).limit(1);
-      if (existing.length > 0) fail('DRAW_ALREADY_EXECUTED', 'A bracket already exists for this stage');
+      if (existing.length > 0) fail('DRAW_ALREADY_EXECUTED', 'Bagan untuk babak ini sudah ada');
       const bracketId = context.id();
       const roundIds = new Map(planned.bracket.rounds.map((round) => [bracketRoundKey(round), context.id()]));
       const slotIds = new Map(planned.bracket.slots.map((slot) => [slot.id, context.id()]));
@@ -393,7 +394,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
               bracketId,
               bracketSlotId: slotIds.get(structuralSourceId),
               roundNumber,
-              roundLabel: planned.bracket.rounds.find((round) => round.section === source.section && round.roundNumber === roundNumber)?.name ?? `Round ${roundNumber}`,
+              roundLabel: planned.bracket.rounds.find((round) => round.section === source.section && round.roundNumber === roundNumber)?.name ?? `Babak ${roundNumber}`,
               matchNumber: matchNumber++,
               homeTeamId: source.teamId,
               awayTeamId: opponent.teamId,
@@ -412,10 +413,10 @@ export function createStageService(context: ApplicationContext, standings: Stand
     async updateBracketSlot(id: string, input: UpdateBracketSlotRequest, actor: Principal, requestId?: string) {
       const rows = await context.db.select({ slot: bracketSlots, bracket: brackets }).from(bracketSlots).innerJoin(brackets, eq(bracketSlots.bracketId, brackets.id)).where(eq(bracketSlots.id, id)).limit(1);
       const found = rows[0];
-      if (found === undefined) fail('NOT_FOUND', 'Bracket slot was not found');
-      if (found.bracket.seedingStrategy !== 'MANUAL') fail('INVALID_BRACKET_STATE', 'Only MANUAL brackets allow slot assignment');
+      if (found === undefined) fail('NOT_FOUND', 'Posisi bagan tidak ditemukan');
+      if (found.bracket.seedingStrategy !== 'MANUAL') fail('INVALID_BRACKET_STATE', 'Posisi hanya bisa diatur di bagan manual');
       const played = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.bracketId, found.bracket.id), ne(matches.status, 'SCHEDULED')));
-      if ((played[0]?.value ?? 0) > 0) fail('DOWNSTREAM_MATCHES_PLAYED', 'Bracket slots cannot change after play starts');
+      if ((played[0]?.value ?? 0) > 0) fail('DOWNSTREAM_MATCHES_PLAYED', 'Posisi bagan tidak bisa diubah setelah pertandingan dimulai');
       const category = await loadCategory(found.bracket.categoryId);
       await context.db.transaction(async (transaction) => {
         await transaction.update(bracketSlots).set({ teamId: input.teamId }).where(eq(bracketSlots.id, id));
@@ -428,7 +429,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     async recomputeBracket(id: string, reason: string | undefined, actor: Principal, requestId?: string) {
       const bracketRows = await context.db.select().from(brackets).where(eq(brackets.id, id)).limit(1);
       const bracketRow = bracketRows[0];
-      if (bracketRow === undefined) fail('NOT_FOUND', 'Bracket was not found');
+      if (bracketRow === undefined) fail('NOT_FOUND', 'Bagan tidak ditemukan');
       const [roundRows, slotRows, matchRows] = await Promise.all([
         context.db.select().from(bracketRounds).where(eq(bracketRounds.bracketId, id)),
         context.db.select().from(bracketSlots).where(eq(bracketSlots.bracketId, id)),
@@ -459,7 +460,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         placements,
         matchRows.map((match) => {
           const structural = match.bracketSlotId === null ? undefined : structuralByUuid.get(match.bracketSlotId);
-          if (structural === undefined) fail('INVALID_BRACKET_STATE', 'Match points to an unknown bracket slot');
+          if (structural === undefined) fail('INVALID_BRACKET_STATE', 'Pertandingan merujuk ke posisi bagan yang tidak dikenal');
           return { match: matchFromPersistence(match, setRows.filter((set) => set.matchId === match.id), structural), sourceSlotId: structural };
         }),
       ));

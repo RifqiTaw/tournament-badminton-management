@@ -24,18 +24,18 @@ describe('admin category workflows', () => {
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
     const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockResolvedValue({ ...configuration, version: 2, scoring: { ...configuration.scoring, pointsToWin: 15 } });
     renderAsAdmin(<ConfigurationEditor api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
-    fireEvent.change(await screen.findByLabelText('Points to win'), { target: { value: '15' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
+    fireEvent.change(await screen.findByLabelText('Poin untuk menang'), { target: { value: '15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }));
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ scoring: expect.objectContaining({ pointsToWin: 15 }) })));
   });
 
   it('keeps locked configuration sections disabled until audited override is enabled', async () => {
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
     renderAsAdmin(<ConfigurationEditor api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={{ ...category, configurationLockedSections: ['scoring'] }} />);
-    expect(await screen.findByLabelText('Points to win')).toBeDisabled();
-    fireEvent.click(screen.getByLabelText('Enable audited override'));
-    expect(screen.getByLabelText('Points to win')).toBeEnabled();
-    expect(screen.getByLabelText('Override reason')).toBeInTheDocument();
+    expect(await screen.findByLabelText('Poin untuk menang')).toBeDisabled();
+    fireEvent.click(screen.getByLabelText('Ubah paksa (dicatat di log)'));
+    expect(screen.getByLabelText('Poin untuk menang')).toBeEnabled();
+    expect(screen.getByLabelText('Alasan perubahan paksa')).toBeInTheDocument();
   });
 
   it('adds a player registration and can confirm it into a team', async () => {
@@ -48,23 +48,28 @@ describe('admin category workflows', () => {
     const confirm = vi.spyOn(adminApi.registrations, 'confirm').mockResolvedValue({ ...registration, status: 'CONFIRMED', teamId: 'team-a' });
     renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
     expect(await screen.findByText('Player One · C2 · PB Bedahulu')).toBeInTheDocument();
-    // The master list is offered straight away, as the tournament's organising community.
-    const options = await screen.findByRole('listbox', { name: 'Player one options' });
+    // Like a normal select: closed, and nothing is fetched, until it is clicked.
+    expect(screen.queryByRole('listbox', { name: 'Pilihan pemain 1' })).not.toBeInTheDocument();
+    expect(search).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Pilih pemain 1…' }));
+    // Opened, it searches the directory as the tournament's organising community.
+    const options = await screen.findByRole('listbox', { name: 'Pilihan pemain 1' });
     expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: tournament.communityId }));
-    fireEvent.change(screen.getByLabelText('Search player one'), { target: { value: 'player' } });
+    fireEvent.change(screen.getByLabelText('Cari pemain 1'), { target: { value: 'player' } });
     await waitFor(() => expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ q: 'player' })));
     fireEvent.click(within(options).getByRole('button', { name: /Player One · C2/ }));
-    fireEvent.click(screen.getByRole('button', { name: 'Add registration' }));
+    expect(screen.queryByRole('listbox', { name: 'Pilihan pemain 1' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah pendaftaran' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ playerOneId: 'player-1' })));
-    fireEvent.click(screen.getAllByRole('button', { name: 'Confirm' })[0]!);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Konfirmasi' })[0]!);
     const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ya, lanjutkan' }));
     await waitFor(() => expect(confirm).toHaveBeenCalled());
   });
 
   it('lays a random draw on the board, lets it be adjusted, and activates exactly the board', async () => {
     const stage: AdminStage = { id: 'stage-1', categoryId: category.id, sequence: 1, name: 'Groups', type: 'GROUP', status: 'PENDING', activatedAt: null, completedAt: null, configSnapshot: null };
-    const draw = { seed: 42, groups: [{ name: 'Group A', displayOrder: 0, members: [{ teamId: teamA.id, position: 1, assignmentMethod: 'SEEDED' as const }] }, { name: 'Group B', displayOrder: 1, members: [{ teamId: teamB.id, position: 1, assignmentMethod: 'RANDOM' as const }] }], warnings: [] };
+    const draw = { seed: 42, groups: [{ name: 'A', displayOrder: 0, members: [{ teamId: teamA.id, position: 1, assignmentMethod: 'SEEDED' as const }] }, { name: 'B', displayOrder: 1, members: [{ teamId: teamB.id, position: 1, assignmentMethod: 'RANDOM' as const }] }], warnings: [] };
     vi.spyOn(adminApi.stages, 'list').mockResolvedValue(collection([stage]));
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([teamA, teamB]));
     vi.spyOn(adminApi.stages, 'groups').mockResolvedValue(collection([]));
@@ -74,33 +79,33 @@ describe('admin category workflows', () => {
     renderAsAdmin(<StagesWorkspace api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
 
     // Activating with a team still unplaced is refused client-side.
-    fireEvent.click(await screen.findByRole('button', { name: 'Activate group stage' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }));
-    expect(await screen.findByText(/not in a group yet/)).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: 'Aktifkan fase grup' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
+    expect(await screen.findByText(/belum masuk grup/)).toBeInTheDocument();
     expect(activate).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Random draw' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undian acak' }));
     await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.anything(), stage.id, expect.objectContaining({ method: 'RANDOM_SEEDED', drawSeed: expect.any(Number) })));
-    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Group B (1)' })).getByText('Bravo')).toBeInTheDocument());
-    // The organiser moves Bravo into Group A by hand; Group B is then empty.
-    fireEvent.change(screen.getByLabelText('Move Bravo'), { target: { value: '0' } });
-    expect(within(screen.getByRole('group', { name: 'Group A (2)' })).getByText('Bravo')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Move Alpha'), { target: { value: '1' } });
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Grup B (1)' })).getByText('Bravo')).toBeInTheDocument());
+    // The organiser moves Bravo into Grup A by hand; Grup B is then empty.
+    fireEvent.change(screen.getByLabelText('Pindahkan Bravo'), { target: { value: '0' } });
+    expect(within(screen.getByRole('group', { name: 'Grup A (2)' })).getByText('Bravo')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Pindahkan Alpha'), { target: { value: '1' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Activate group stage' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Aktifkan fase grup' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
     await waitFor(() => expect(activate).toHaveBeenCalledWith(expect.anything(), stage.id, { method: 'MANUAL', manualPlacement: { [teamA.id]: 1, [teamB.id]: 0 } }));
   });
 
   it('renders unresolved ties and records the minimum admin decision', async () => {
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([teamA, teamB]));
-    vi.spyOn(adminApi.competition, 'standings').mockResolvedValue({ categoryId: category.id, computedAt: null, tables: [{ groupId: 'group-1', groupName: 'Group A', isComplete: true, rows: [teamA, teamB].map((team) => ({ teamId: team.id, rank: 1, played: 1, wins: 0, losses: 0, setsWon: 1, setsLost: 1, setDifference: 0, pointsFor: 21, pointsAgainst: 21, pointDifference: 0, matchPoints: 1, walkoversAgainst: 0, isTied: true, tieGroupId: 'tie-1', qualificationStatus: 'TIE_UNRESOLVED' as const, teamStatus: 'ACTIVE' as const })), unresolvedTies: [{ tieGroupId: 'tie-1', teamIds: [teamA.id, teamB.id], rank: 1, blocksQualification: true }] }] });
-    vi.spyOn(adminApi.competition, 'qualification').mockResolvedValue({ status: 'BLOCKED', reason: 'UNRESOLVED_TIE_BLOCKS_QUALIFICATION', message: 'Resolve the tie', blockedBy: { groupId: 'group-1', tieGroupId: 'tie-1', teamIds: [teamA.id, teamB.id] } });
+    vi.spyOn(adminApi.competition, 'standings').mockResolvedValue({ categoryId: category.id, computedAt: null, tables: [{ groupId: 'group-1', groupName: 'Grup A', isComplete: true, rows: [teamA, teamB].map((team) => ({ teamId: team.id, rank: 1, played: 1, wins: 0, losses: 0, setsWon: 1, setsLost: 1, setDifference: 0, pointsFor: 21, pointsAgainst: 21, pointDifference: 0, matchPoints: 1, walkoversAgainst: 0, isTied: true, tieGroupId: 'tie-1', qualificationStatus: 'TIE_UNRESOLVED' as const, teamStatus: 'ACTIVE' as const })), unresolvedTies: [{ tieGroupId: 'tie-1', teamIds: [teamA.id, teamB.id], rank: 1, blocksQualification: true }] }] });
+    vi.spyOn(adminApi.competition, 'qualification').mockResolvedValue({ status: 'BLOCKED', reason: 'UNRESOLVED_TIE_BLOCKS_QUALIFICATION', message: 'Putuskan hasil seri', blockedBy: { groupId: 'group-1', tieGroupId: 'tie-1', teamIds: [teamA.id, teamB.id] } });
     const tieBreak = vi.spyOn(adminApi.competition, 'tieBreak').mockResolvedValue({ data: {}, meta: { requestId: 'request-1' } });
     renderAsAdmin(<StandingsQualification api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} categoryId={category.id} />);
-    expect(await screen.findByText(/blocks qualification/i)).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Reason'), { target: { value: 'Committee reviewed the recorded playoff.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Record decision' }));
+    expect(await screen.findByText(/menahan kualifikasi/i)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Alasan'), { target: { value: 'Panitia meninjau hasil pertandingan tambahan.' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Catat keputusan' }));
     await waitFor(() => expect(tieBreak).toHaveBeenCalledWith(expect.anything(), 'group-1', expect.objectContaining({ tieGroupId: 'tie-1' })));
   });
 
@@ -108,11 +113,11 @@ describe('admin category workflows', () => {
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([teamA, teamB]));
     vi.spyOn(adminApi.competition, 'bracket').mockResolvedValue({ categoryId: category.id, championTeamId: teamA.id, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 2, roundCount: 1, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false, rounds: [{ roundNumber: 1, name: 'Final', section: 'MAIN', slotCount: 2, hasMatches: true }], slots: [{ id: 'database-slot-1', roundNumber: 1, slotIndex: 1, section: 'MAIN', teamId: teamA.id, sourceType: 'QUALIFIER', sourceRef: { group: 'A', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 1 }, { id: 'database-slot-2', roundNumber: 1, slotIndex: 2, section: 'MAIN', teamId: teamB.id, sourceType: 'QUALIFIER', sourceRef: { group: 'B', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 2 }] }, matches: [{ id: 'match-1', categoryId: category.id, stageId: 'stage-2', groupId: null, bracketSlotId: 'database-slot-1', roundNumber: 1, roundLabel: 'Final', homeTeamId: teamA.id, awayTeamId: teamB.id, courtId: null, scheduledAt: null, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: teamA.id, homeSetsWon: 2, awaySetsWon: 0, revision: 4 }] });
     renderAsAdmin(<BracketAdminView api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} categoryId={category.id} />);
-    expect(await screen.findByText('Champion')).toBeInTheDocument();
+    expect(await screen.findByText('Juara')).toBeInTheDocument();
     const final = screen.getByRole('link', { name: /Alpha/ });
     expect(final).toHaveAttribute('href', '/admin/matches/match-1');
     expect(within(final).getByText('Bravo')).toBeInTheDocument();
-    expect(within(final).getByText('COMPLETED')).toBeInTheDocument();
+    expect(within(final).getByText('Selesai')).toBeInTheDocument();
     // Seeds and sets won are shown beside each team.
     expect(within(final).getAllByText('2')).not.toHaveLength(0);
   });

@@ -9,6 +9,8 @@
  * for compile-time drift guards that fail the build if a contract falls behind.
  */
 
+import './common/locale.js';
+
 export * from './common/type-assert.js';
 export * from './common/primitives.js';
 export * from './common/envelope.js';

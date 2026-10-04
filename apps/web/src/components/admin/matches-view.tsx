@@ -19,6 +19,7 @@ import { useAdminResource } from '@/hooks/use-admin-resource';
 import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation';
 import { adminApi } from '@/lib/api/admin';
 import type { ApiClient } from '@/lib/api/client';
+import { matchStatusLabel, resultTypeLabel } from '@/lib/labels';
 
 export interface MatchLookups {
   readonly tournamentId: string;
@@ -60,19 +61,19 @@ export function MatchesView() {
     ? tournamentId === undefined ? null : { scope: 'TOURNAMENT' as const, id: tournamentId }
     : { scope: 'CATEGORY' as const, id: categoryId };
   useRealtimeInvalidation(subscription, () => { void resource.reload(); });
-  const heading = <PageHeading eyebrow="Tournament operations" title="Matches" description="Review status, scheduling, court assignment, and scorer ownership. Results remain server-authoritative." />;
-  if (!hasFilter) return <>{heading}<TournamentPicker description="Choose a tournament to view its matches." linkFor={(id) => `/admin/matches?tournamentId=${id}`} /></>;
-  return <>{heading}<div className="mb-5 max-w-xs"><Field label="Status filter"><select className={selectClassName} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">All statuses</option><option value="SCHEDULED">Scheduled</option><option value="READY">Ready</option><option value="IN_PROGRESS">In progress</option><option value="COMPLETED">Completed</option><option value="CANCELLED">Cancelled</option></select></Field></div>{!resource.data ? (resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Loading matches…" />) : resource.data.matches.length === 0 ? <EmptyState title="No matches found" /> : <MatchTable matches={resource.data.matches} lookups={resource.data.lookups} />}</>;
+  const heading = <PageHeading eyebrow="Operasional turnamen" title="Pertandingan" description="Pantau status, jadwal, lapangan, dan pencatat skor setiap pertandingan." />;
+  if (!hasFilter) return <>{heading}<TournamentPicker description="Pilih turnamen untuk melihat pertandingannya." linkFor={(id) => `/admin/matches?tournamentId=${id}`} /></>;
+  return <>{heading}<div className="mb-5 max-w-xs"><Field label="Saring status"><select className={selectClassName} value={status} onChange={(event) => setStatus(event.target.value)}><option value="">Semua status</option><option value="SCHEDULED">{matchStatusLabel.SCHEDULED}</option><option value="READY">{matchStatusLabel.READY}</option><option value="IN_PROGRESS">Sedang berlangsung</option><option value="COMPLETED">{matchStatusLabel.COMPLETED}</option><option value="CANCELLED">{matchStatusLabel.CANCELLED}</option></select></Field></div>{!resource.data ? (resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Memuat pertandingan…" />) : resource.data.matches.length === 0 ? <EmptyState title="Tidak ada pertandingan" /> : <MatchTable matches={resource.data.matches} lookups={resource.data.lookups} />}</>;
 }
 
 function MatchTable({ matches, lookups }: { matches: MatchSummary[]; lookups: MatchLookups | null }) {
-  const team = (id: string | null) => (id === null ? 'TBD' : lookups?.teams.get(id) ?? 'Unknown team');
+  const team = (id: string | null) => (id === null ? 'Belum ditentukan' : lookups?.teams.get(id) ?? 'Tim tidak dikenal');
   const sorted = [...matches].sort((a, b) => (a.scheduledAt ?? '9999').localeCompare(b.scheduledAt ?? '9999'));
-  return <Card><CardContent className="pt-6"><Table><TableHeader><TableRow><TableHead>Category · round</TableHead><TableHead>Participants</TableHead><TableHead>Result</TableHead><TableHead>Schedule</TableHead><TableHead /></TableRow></TableHeader><TableBody>{sorted.map((match) => <TableRow key={match.id}>
-    <TableCell><p className="font-medium">{lookups?.categories.get(match.categoryId) ?? 'Category'}</p><p className="text-xs text-slate-500">{match.roundLabel}</p></TableCell>
+  return <Card><CardContent className="pt-6"><Table><TableHeader><TableRow><TableHead>Kategori · putaran</TableHead><TableHead>Peserta</TableHead><TableHead>Hasil</TableHead><TableHead>Jadwal</TableHead><TableHead /></TableRow></TableHeader><TableBody>{sorted.map((match) => <TableRow key={match.id}>
+    <TableCell><p className="font-medium">{lookups?.categories.get(match.categoryId) ?? 'Kategori'}</p><p className="text-xs text-slate-500">{match.roundLabel}</p></TableCell>
     <TableCell><p className={match.winnerTeamId === match.homeTeamId && match.winnerTeamId !== null ? 'font-semibold text-emerald-700' : ''}>{team(match.homeTeamId)}</p><p className="text-xs text-slate-400">vs</p><p className={match.winnerTeamId === match.awayTeamId && match.winnerTeamId !== null ? 'font-semibold text-emerald-700' : ''}>{team(match.awayTeamId)}</p></TableCell>
-    <TableCell><Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'outline'}>{match.status === 'IN_PROGRESS' ? 'LIVE' : match.status}</Badge>{(match.status === 'COMPLETED' || match.status === 'IN_PROGRESS') && <p className="mt-1 font-mono text-sm">{match.homeSetsWon}–{match.awaySetsWon}</p>}{match.resultType && match.resultType !== 'NORMAL' && <p className="mt-1 text-xs text-slate-500">{match.resultType}</p>}</TableCell>
-    <TableCell>{match.scheduledAt ? new Date(match.scheduledAt).toLocaleString() : 'Unscheduled'}<p className="text-xs text-slate-500">{match.courtId ? lookups?.courts.get(match.courtId) ?? 'Court' : 'No court'}</p></TableCell>
-    <TableCell><Button asChild size="sm" variant="outline"><Link href={`/admin/matches/${match.id}${lookups ? `?tournamentId=${encodeURIComponent(lookups.tournamentId)}` : ''}`}>Manage</Link></Button></TableCell>
+    <TableCell><Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'outline'}>{matchStatusLabel[match.status]}</Badge>{(match.status === 'COMPLETED' || match.status === 'IN_PROGRESS') && <p className="mt-1 font-mono text-sm">{match.homeSetsWon}–{match.awaySetsWon}</p>}{match.resultType && match.resultType !== 'NORMAL' && <p className="mt-1 text-xs text-slate-500">{resultTypeLabel[match.resultType]}</p>}</TableCell>
+    <TableCell>{match.scheduledAt ? new Date(match.scheduledAt).toLocaleString('id-ID') : 'Belum dijadwalkan'}<p className="text-xs text-slate-500">{match.courtId ? lookups?.courts.get(match.courtId) ?? 'Lapangan' : 'Belum ada lapangan'}</p></TableCell>
+    <TableCell><Button asChild size="sm" variant="outline"><Link href={`/admin/matches/${match.id}${lookups ? `?tournamentId=${encodeURIComponent(lookups.tournamentId)}` : ''}`}>Kelola</Link></Button></TableCell>
   </TableRow>)}</TableBody></Table></CardContent></Card>;
 }

@@ -17,13 +17,13 @@ export function createUserService(context: ApplicationContext) {
      */
     async assign(userId: string, input: CreateScorerAssignmentRequest, communityId: string) {
       const user = await context.db.query.users.findFirst({ where: (table, operators) => operators.eq(table.id, userId) });
-      if (user === undefined) fail('NOT_FOUND', 'User was not found');
+      if (user === undefined) fail('NOT_FOUND', 'Pengguna tidak ditemukan');
       const membership = await context.db
         .select({ id: communityMemberships.id })
         .from(communityMemberships)
         .where(and(eq(communityMemberships.userId, userId), eq(communityMemberships.communityId, communityId)))
         .limit(1);
-      if (membership.length === 0) fail('VALIDATION_FAILED', 'The target user is not a member of this community');
+      if (membership.length === 0) fail('VALIDATION_FAILED', 'Pengguna ini bukan anggota komunitas ini');
       const rows = await context.db.insert(scorerAssignments).values({
         id: context.id(),
         userId,
@@ -32,13 +32,13 @@ export function createUserService(context: ApplicationContext) {
         categoryId: input.categoryId ?? null,
       }).returning();
       const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Assignment insert returned no row');
+      if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan penugasan');
       return { id: row.id, userId: row.userId, tournamentId: row.tournamentId, courtId: row.courtId, categoryId: row.categoryId, createdAt: toIsoString(row.assignedAt) };
     },
 
     async remove(id: string) {
       const rows = await context.db.delete(scorerAssignments).where(eq(scorerAssignments.id, id)).returning({ id: scorerAssignments.id });
-      if (rows.length === 0) fail('NOT_FOUND', 'Assignment was not found');
+      if (rows.length === 0) fail('NOT_FOUND', 'Penugasan tidak ditemukan');
     },
   };
 }

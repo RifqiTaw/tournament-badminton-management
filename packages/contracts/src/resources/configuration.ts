@@ -71,7 +71,7 @@ export const setRulesSchema = z.object({
 export const scoringRulesSchema = setRulesSchema
   .extend({
     bestOf: positiveIntSchema.refine((value) => value % 2 === 1, {
-      message: 'bestOf must be odd',
+      message: 'Jumlah gim (best of) harus ganjil',
     }),
     decidingSetRules: setRulesSchema.nullable(),
     walkoverPolicy: walkoverPolicySchema,
@@ -79,7 +79,7 @@ export const scoringRulesSchema = setRulesSchema
   })
   .refine(
     (rules) => rules.maxPoints === null || rules.maxPoints >= rules.pointsToWin,
-    { message: 'maxPoints must be greater than or equal to pointsToWin', path: ['maxPoints'] },
+    { message: 'Poin maksimal tidak boleh kurang dari poin untuk menang', path: ['maxPoints'] },
   )
   .refine(
     (rules) =>
@@ -87,7 +87,7 @@ export const scoringRulesSchema = setRulesSchema
       rules.decidingSetRules.maxPoints === null ||
       rules.decidingSetRules.maxPoints >= rules.decidingSetRules.pointsToWin,
     {
-      message: 'decidingSetRules.maxPoints must be greater than or equal to its pointsToWin',
+      message: 'Poin maksimal gim penentuan tidak boleh kurang dari poin untuk menangnya',
       path: ['decidingSetRules', 'maxPoints'],
     },
   );
@@ -110,7 +110,7 @@ export const qualificationConfigurationSchema = z
     bestThirdComparison: z
       .array(tieBreakerIdSchema)
       .refine((ids) => !ids.includes('HEAD_TO_HEAD'), {
-        message: 'HEAD_TO_HEAD is never valid across groups',
+        message: 'Pertemuan langsung tidak bisa dipakai untuk membandingkan tim antar grup',
       }),
     normaliseAcrossUnequalGroups: z.boolean(),
   })
@@ -136,9 +136,9 @@ export const standingsRulesSchema = z.object({
   pointsPerLoss: z.number().int(),
   tieBreakers: z
     .array(tieBreakerIdSchema)
-    .min(1, 'At least one tie breaker must be configured')
+    .min(1, 'Pilih minimal satu penentu peringkat')
     .refine((ids) => new Set(ids).size === ids.length, {
-      message: 'Tie breakers must not contain duplicates',
+      message: 'Penentu peringkat tidak boleh dobel',
     }),
   countWalkoverPoints: z.boolean(),
   countRetirementPoints: z.boolean(),
@@ -171,21 +171,21 @@ export const tournamentConfigurationSchema = z
       ),
     {
       message:
-        'walkoverPolicy CREDIT_FULL_SCORE credits synthetic points, so countWalkoverPoints must be true',
+        'Aturan walkover "menang skor penuh" memberi poin buatan, jadi "Hitung poin walkover" harus aktif',
       path: ['standings', 'countWalkoverPoints'],
     },
   )
   .refine(
     (config) => config.format !== 'SINGLE_ELIMINATION' || !config.groupStage.enabled,
     {
-      message: 'SINGLE_ELIMINATION requires groupStage.enabled to be false',
+      message: 'Format sistem gugur saja tidak memakai fase grup',
       path: ['groupStage', 'enabled'],
     },
   )
   .refine(
     (config) => config.format !== 'GROUP_KNOCKOUT' || config.groupStage.enabled,
     {
-      message: 'GROUP_KNOCKOUT requires groupStage.enabled to be true',
+      message: 'Format dengan fase grup wajib memakai fase grup',
       path: ['groupStage', 'enabled'],
     },
   );

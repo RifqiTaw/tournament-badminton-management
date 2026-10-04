@@ -49,7 +49,7 @@ export function activateBracket(
   if (placements.length !== firstRound.length) {
     return err(
       invalidBracketState(
-        `Placement covers ${placements.length} slots but round 1 has ${firstRound.length}`,
+        `Susunan berisi ${placements.length} posisi, tetapi babak pertama punya ${firstRound.length}`,
         { placed: placements.length, expected: firstRound.length },
       ),
     );
@@ -61,7 +61,7 @@ export function activateBracket(
     const target = firstRound.find((slot) => slot.slotIndex === placement.slotIndex);
     if (target === undefined) {
       return err(
-        invalidBracketState(`Round 1 has no slot at index ${placement.slotIndex}`, {
+        invalidBracketState(`Babak pertama tidak punya posisi ${placement.slotIndex}`, {
           slotIndex: placement.slotIndex,
         }),
       );
@@ -128,7 +128,7 @@ function cascadeByes(bracket: Bracket): Result<Bracket, DomainError> {
       const target = findSlot(current, advancing.feedsIntoSlotId);
       if (target === undefined) {
         return err(
-          invalidBracketState(`Slot "${advancing.id}" feeds into a slot that does not exist`, {
+          invalidBracketState(`Posisi bagan mengarah ke posisi yang tidak ada`, {
             slotId: advancing.id,
             feedsIntoSlotId: advancing.feedsIntoSlotId,
           }),
@@ -169,7 +169,7 @@ export function propagateWinner(
   const source = findSlot(bracket, sourceSlotId);
   if (source === undefined) {
     return err(
-      domainError(DomainErrorCode.NOT_FOUND, `Bracket slot "${sourceSlotId}" was not found`, {
+      domainError(DomainErrorCode.NOT_FOUND, `Posisi bagan tidak ditemukan`, {
         sourceSlotId,
       }),
     );
@@ -179,7 +179,7 @@ export function propagateWinner(
     return err(
       domainError(
         DomainErrorCode.PROPAGATION_BLOCKED,
-        `Slot "${sourceSlotId}" has no winner, so nothing can advance`,
+        `Posisi ini belum punya pemenang, jadi belum ada yang maju`,
         { sourceSlotId },
       ),
     );
@@ -193,7 +193,7 @@ export function propagateWinner(
   const target = findSlot(bracket, source.feedsIntoSlotId);
   if (target === undefined) {
     return err(
-      invalidBracketState(`Slot "${sourceSlotId}" feeds into a slot that does not exist`, {
+      invalidBracketState(`Posisi bagan mengarah ke posisi yang tidak ada`, {
         sourceSlotId,
         feedsIntoSlotId: source.feedsIntoSlotId,
       }),
@@ -208,7 +208,7 @@ export function propagateWinner(
     return err(
       domainError(
         DomainErrorCode.SLOT_ALREADY_RESOLVED,
-        `Slot "${target.id}" is already occupied by team "${target.teamId}"`,
+        `Posisi tujuan di bagan sudah diisi tim lain`,
         {
           slotId: target.id,
           occupiedBy: target.teamId,
@@ -222,7 +222,7 @@ export function propagateWinner(
   const isLegalSource = feeders.some((slot) => slot.id === sourceSlotId);
   if (!isLegalSource) {
     return err(
-      invalidBracketState(`Slot "${sourceSlotId}" does not feed slot "${target.id}"`, {
+      invalidBracketState(`Posisi asal tidak mengarah ke posisi tujuan`, {
         sourceSlotId,
         targetSlotId: target.id,
       }),
@@ -234,7 +234,7 @@ export function propagateWinner(
   if (contestants.length > 0 && !contestants.includes(winnerTeamId)) {
     return err(
       invalidBracketState(
-        `Team "${winnerTeamId}" did not contest the pairing feeding slot "${target.id}"`,
+        `Pemenang yang dikirim tidak bermain di pertandingan ini`,
         { winnerTeamId, contestants },
       ),
     );
@@ -295,12 +295,12 @@ export function setThirdPlaceWinner(
 ): Result<Bracket, DomainError> {
   const slots = bracket.slots.filter((slot) => slot.section === BracketSection.THIRD_PLACE);
   if (slots.length === 0) {
-    return err(invalidBracketState('This bracket has no third place fixture'));
+    return err(invalidBracketState('Bagan ini tidak punya perebutan juara 3'));
   }
   const winnerSlot = slots.find((slot) => slot.teamId === winnerTeamId);
   if (winnerSlot === undefined) {
     return err(
-      invalidBracketState(`Team "${winnerTeamId}" is not in the third place fixture`, {
+      invalidBracketState(`Tim ini tidak bermain di perebutan juara 3`, {
         winnerTeamId,
       }),
     );
@@ -324,7 +324,7 @@ export function seedThirdPlaceFixture(
 ): Result<Bracket, DomainError> {
   const slots = bracket.slots.filter((slot) => slot.section === BracketSection.THIRD_PLACE);
   if (slots.length !== 2) {
-    return err(invalidBracketState('This bracket has no third place fixture'));
+    return err(invalidBracketState('Bagan ini tidak punya perebutan juara 3'));
   }
 
   let next = [...bracket.slots];

@@ -16,8 +16,8 @@ import { z } from 'zod';
  */
 export const entityIdSchema = z
   .string()
-  .min(1, 'An identifier must not be empty')
-  .max(128, 'An identifier must be at most 128 characters');
+  .min(1, 'ID tidak boleh kosong')
+  .max(128, 'ID maksimal 128 karakter');
 
 /** A public URL key: lowercase alphanumerics and single hyphens. */
 export const slugSchema = z
@@ -26,7 +26,7 @@ export const slugSchema = z
   .max(120)
   .regex(
     /^[a-z0-9]+(?:-[a-z0-9]+)*$/,
-    'A slug must be lowercase alphanumerics separated by single hyphens',
+    'Alamat (slug) hanya boleh huruf kecil dan angka, dipisah satu tanda hubung (mis. turnamen-agustus)',
   );
 
 /**
@@ -41,15 +41,15 @@ const ISO_DATE_TIME =
 
 export const isoDateTimeSchema = z
   .string()
-  .regex(ISO_DATE_TIME, 'Must be an ISO-8601 date-time, e.g. 2026-09-20T09:15:00.000Z');
+  .regex(ISO_DATE_TIME, 'Format tanggal dan jam tidak valid');
 
 /** A calendar date with no time component. */
 export const isoDateSchema = z
   .string()
-  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be an ISO-8601 date, e.g. 2026-09-20');
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'Format tanggal tidak valid (contoh: 2026-09-20)');
 
 /** Human-supplied free text that must actually contain something. */
-export const nonEmptyTextSchema = z.string().trim().min(1, 'Must not be blank');
+export const nonEmptyTextSchema = z.string().trim().min(1, 'Wajib diisi');
 
 /**
  * A written reason.
@@ -60,8 +60,8 @@ export const nonEmptyTextSchema = z.string().trim().min(1, 'Must not be blank');
 export const reasonSchema = z
   .string()
   .trim()
-  .min(3, 'A reason must be at least 3 characters')
-  .max(1000, 'A reason must be at most 1000 characters');
+  .min(3, 'Alasan minimal 3 karakter')
+  .max(1000, 'Alasan maksimal 1000 karakter');
 
 /** A non-negative integer count. */
 export const countSchema = z.number().int().min(0);

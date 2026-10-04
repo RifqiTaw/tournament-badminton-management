@@ -64,7 +64,7 @@ export const updateTeamRequestSchema = z
     clubName: z.string().max(200).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   });
 export type UpdateTeamRequest = z.infer<typeof updateTeamRequestSchema>;
 
@@ -93,7 +93,7 @@ export const assignSeedsRequestSchema = z.object({
     .min(1)
     .refine(
       (entries) => new Set(entries.map((entry) => entry.teamId)).size === entries.length,
-      { message: 'A team may appear at most once' },
+      { message: 'Satu tim hanya boleh muncul sekali' },
     )
     .refine(
       (entries) => {
@@ -102,7 +102,7 @@ export const assignSeedsRequestSchema = z.object({
           .filter((seed): seed is number => seed !== null);
         return new Set(assigned).size === assigned.length;
       },
-      { message: 'Seed numbers must be unique within the category' },
+      { message: 'Nomor unggulan tidak boleh sama dalam satu kategori' },
     ),
 });
 export type AssignSeedsRequest = z.infer<typeof assignSeedsRequestSchema>;

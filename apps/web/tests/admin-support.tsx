@@ -27,13 +27,13 @@ export const category: AdminCategoryDetail = {
   id: 'category-1', tournamentId: 'tournament-1', name: 'Open Singles', code: 'OPEN_MS', discipline: 'SINGLES',
   format: 'GROUP_KNOCKOUT', status: 'DRAFT', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
   formatSummary: { scoring: 'Best of 3 to 21', groupStage: '2 groups of 2', knockout: 'Bracket of 2' },
-  configuration, configurationLockedSections: [],
+  formatChosen: true, configuration, configurationLockedSections: [],
 };
 
 export const tournament: AdminTournamentDetail = {
   id: 'tournament-1', slug: 'city-open', name: 'City Open', status: 'DRAFT', startDate: '2026-10-01', endDate: '2026-10-03',
   venue: 'Sports Hall', organizerName: 'Association', timezone: 'Asia/Makassar', description: 'Annual event', publishedAt: null,
-  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1', communityId: adminCommunity.id, tms: null,
+  courts: [], categoryCount: 1, drawSeed: 42, hasBeenReopened: false, createdBy: 'admin-1', communityId: adminCommunity.id, matchDurationMinutes: 30, tms: null,
 };
 
 export function renderAsAdmin(ui: ReactElement) {

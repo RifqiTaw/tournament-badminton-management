@@ -58,46 +58,46 @@ export function validateStructure(
   if (config.format === TournamentFormat.SINGLE_ELIMINATION) {
     if (groupStage.enabled) {
       issues.push(
-        issue('groupStage.enabled', 'SINGLE_ELIMINATION requires groupStage.enabled = false'),
+        issue('groupStage.enabled', 'Format sistem gugur saja tidak memakai fase grup'),
       );
     }
     if (!knockout.enabled) {
       issues.push(
-        issue('knockout.enabled', 'SINGLE_ELIMINATION requires knockout.enabled = true'),
+        issue('knockout.enabled', 'Format sistem gugur saja wajib memakai babak gugur'),
       );
     }
   }
 
   if (config.format === TournamentFormat.GROUP_KNOCKOUT && !groupStage.enabled) {
     issues.push(
-      issue('groupStage.enabled', 'GROUP_KNOCKOUT requires groupStage.enabled = true'),
+      issue('groupStage.enabled', 'Format dengan fase grup wajib memakai fase grup'),
     );
   }
 
   if (groupStage.enabled) {
     if (!Number.isInteger(groupStage.groupCount) || groupStage.groupCount < 1) {
-      issues.push(issue('groupStage.groupCount', 'groupCount must be an integer >= 1'));
+      issues.push(issue('groupStage.groupCount', 'Jumlah grup harus bilangan bulat minimal 1'));
     }
     if (!Number.isInteger(groupStage.teamsPerGroup) || groupStage.teamsPerGroup < 2) {
-      issues.push(issue('groupStage.teamsPerGroup', 'teamsPerGroup must be an integer >= 2'));
+      issues.push(issue('groupStage.teamsPerGroup', 'Tim per grup harus bilangan bulat minimal 2'));
     }
     if (
       !Number.isInteger(groupStage.matchesPerOpponent) ||
       groupStage.matchesPerOpponent < 1
     ) {
       issues.push(
-        issue('groupStage.matchesPerOpponent', 'matchesPerOpponent must be an integer >= 1'),
+        issue('groupStage.matchesPerOpponent', 'Jumlah bertemu tiap lawan harus bilangan bulat minimal 1'),
       );
     }
 
     if (!Number.isInteger(qualification.topNPerGroup) || qualification.topNPerGroup < 1) {
-      issues.push(issue('qualification.topNPerGroup', 'topNPerGroup must be an integer >= 1'));
+      issues.push(issue('qualification.topNPerGroup', 'Jumlah lolos per grup harus bilangan bulat minimal 1'));
     }
     if (qualification.topNPerGroup > groupStage.teamsPerGroup) {
       issues.push(
         issue(
           'qualification.topNPerGroup',
-          `topNPerGroup (${qualification.topNPerGroup}) cannot exceed teamsPerGroup (${groupStage.teamsPerGroup})`,
+          `Lolos per grup (${qualification.topNPerGroup}) tidak boleh lebih dari tim per grup (${groupStage.teamsPerGroup})`,
         ),
       );
     }
@@ -105,7 +105,7 @@ export function validateStructure(
       issues.push(
         issue(
           'qualification.bestThirdCount',
-          'bestThirdCount must be >= 1 when includeBestThirds is true',
+          'Jumlah peringkat ketiga terbaik minimal 1 jika opsi itu aktif',
         ),
       );
     }
@@ -113,7 +113,7 @@ export function validateStructure(
       issues.push(
         issue(
           'qualification.bestThirdCount',
-          'bestThirdCount must be 0 when includeBestThirds is false',
+          'Jumlah peringkat ketiga terbaik harus 0 jika opsi itu tidak aktif',
         ),
       );
     }
@@ -121,7 +121,7 @@ export function validateStructure(
       issues.push(
         issue(
           'qualification.bestThirdCount',
-          `bestThirdCount (${qualification.bestThirdCount}) cannot exceed groupCount (${groupStage.groupCount})`,
+          `Jumlah peringkat ketiga terbaik (${qualification.bestThirdCount}) tidak boleh lebih dari jumlah grup (${groupStage.groupCount})`,
         ),
       );
     }
@@ -129,14 +129,14 @@ export function validateStructure(
       issues.push(
         issue(
           'qualification.bestThirdComparison',
-          'HEAD_TO_HEAD is never valid across groups and must not be configured here',
+          'Pertemuan langsung tidak bisa dipakai untuk membandingkan tim antar grup',
         ),
       );
     }
     for (const id of qualification.bestThirdComparison) {
       if (!KNOWN_TIE_BREAKERS.has(id)) {
         issues.push(
-          issue('qualification.bestThirdComparison', `Unknown tie breaker "${String(id)}"`),
+          issue('qualification.bestThirdComparison', `Penentu peringkat tidak dikenal: "${String(id)}"`),
         );
       }
     }
@@ -146,20 +146,20 @@ export function validateStructure(
     issues.push(
       issue(
         'knockout.bracketSizePolicy',
-        'PRELIMINARY_ROUND is a reserved extension point and is not implemented in V1',
+        'Ukuran bagan dengan babak penyisihan belum tersedia',
       ),
     );
   }
 
   if (standings.tieBreakers.length === 0) {
-    issues.push(issue('standings.tieBreakers', 'At least one tie breaker must be configured'));
+    issues.push(issue('standings.tieBreakers', 'Pilih minimal satu penentu peringkat'));
   }
   if (!allDistinct(standings.tieBreakers)) {
-    issues.push(issue('standings.tieBreakers', 'Tie breakers must not contain duplicates'));
+    issues.push(issue('standings.tieBreakers', 'Penentu peringkat tidak boleh dobel'));
   }
   for (const id of standings.tieBreakers) {
     if (!KNOWN_TIE_BREAKERS.has(id)) {
-      issues.push(issue('standings.tieBreakers', `Unknown tie breaker "${String(id)}"`));
+      issues.push(issue('standings.tieBreakers', `Penentu peringkat tidak dikenal: "${String(id)}"`));
     }
   }
 
@@ -172,18 +172,18 @@ export function validateStructure(
     issues.push(
       issue(
         'standings.countWalkoverPoints',
-        'walkoverPolicy CREDIT_FULL_SCORE credits synthetic points, so countWalkoverPoints must be true',
+        'Aturan walkover "menang skor penuh" memberi poin buatan, jadi "Hitung poin walkover" harus aktif',
       ),
     );
   }
 
   if (draw.useSeeds && (!Number.isInteger(draw.seedCount) || draw.seedCount < 0)) {
-    issues.push(issue('draw.seedCount', 'seedCount must be a non-negative integer'));
+    issues.push(issue('draw.seedCount', 'Jumlah unggulan harus bilangan bulat 0 atau lebih'));
   }
 
   if (issues.length > 0) {
     return err(
-      invalidConfiguration('Configuration failed structural validation', {
+      invalidConfiguration(`Pengaturan tidak valid: ${issues.map((entry) => entry.message).join('; ')}`, {
         issues,
       }),
     );
@@ -195,9 +195,9 @@ function validateScoring(scoring: ScoringRules): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
 
   if (!Number.isInteger(scoring.bestOf) || scoring.bestOf < 1) {
-    issues.push(issue('scoring.bestOf', 'bestOf must be an integer >= 1'));
+    issues.push(issue('scoring.bestOf', 'Jumlah gim (best of) harus bilangan bulat minimal 1'));
   } else if (scoring.bestOf % 2 === 0) {
-    issues.push(issue('scoring.bestOf', `bestOf must be odd, received ${scoring.bestOf}`));
+    issues.push(issue('scoring.bestOf', `Jumlah gim (best of) harus ganjil, bukan ${scoring.bestOf}`));
   }
 
   issues.push(...validateSetRuleShape('scoring', scoring));
@@ -215,19 +215,19 @@ function validateSetRuleShape(
 ): ValidationIssue[] {
   const issues: ValidationIssue[] = [];
   if (!Number.isInteger(rules.pointsToWin) || rules.pointsToWin < 1) {
-    issues.push(issue(`${prefix}.pointsToWin`, 'pointsToWin must be an integer >= 1'));
+    issues.push(issue(`${prefix}.pointsToWin`, 'Poin untuk menang harus bilangan bulat minimal 1'));
   }
   if (!Number.isInteger(rules.winBy) || rules.winBy < 1) {
-    issues.push(issue(`${prefix}.winBy`, 'winBy must be an integer >= 1'));
+    issues.push(issue(`${prefix}.winBy`, 'Selisih menang harus bilangan bulat minimal 1'));
   }
   if (rules.maxPoints !== null) {
     if (!Number.isInteger(rules.maxPoints)) {
-      issues.push(issue(`${prefix}.maxPoints`, 'maxPoints must be an integer or null'));
+      issues.push(issue(`${prefix}.maxPoints`, 'Poin maksimal harus bilangan bulat atau dikosongkan'));
     } else if (rules.maxPoints < rules.pointsToWin) {
       issues.push(
         issue(
           `${prefix}.maxPoints`,
-          `maxPoints (${rules.maxPoints}) must be >= pointsToWin (${rules.pointsToWin})`,
+          `Poin maksimal (${rules.maxPoints}) tidak boleh kurang dari poin untuk menang (${rules.pointsToWin})`,
         ),
       );
     }
@@ -254,8 +254,8 @@ export function validateAgainstTeamCount(
 
   if (!Number.isInteger(teamCount) || teamCount < 2) {
     return err(
-      invalidConfiguration('At least 2 teams are required', {
-        issues: [issue('teamCount', 'teamCount must be an integer >= 2')],
+      invalidConfiguration('Dibutuhkan minimal 2 tim', {
+        issues: [issue('teamCount', 'Jumlah tim harus bilangan bulat minimal 2')],
       }),
     );
   }
@@ -269,7 +269,7 @@ export function validateAgainstTeamCount(
       issues.push(
         issue(
           'groupStage.groupSizePolicy',
-          `STRICT requires exactly ${capacity} teams (${groupStage.groupCount} x ${groupStage.teamsPerGroup}), received ${teamCount}`,
+          `Aturan ukuran grup "ketat" butuh tepat ${capacity} tim (${groupStage.groupCount} × ${groupStage.teamsPerGroup}), sekarang ${teamCount}`,
         ),
       );
     }
@@ -277,7 +277,7 @@ export function validateAgainstTeamCount(
       issues.push(
         issue(
           'groupStage.groupCount',
-          `Capacity is ${capacity} teams but ${teamCount} were provided`,
+          `Kapasitas ${capacity} tim, tetapi ada ${teamCount} tim`,
         ),
       );
     }
@@ -285,7 +285,7 @@ export function validateAgainstTeamCount(
       issues.push(
         issue(
           'groupStage.groupCount',
-          `${groupStage.groupCount} groups need at least ${groupStage.groupCount * 2} teams, received ${teamCount}`,
+          `${groupStage.groupCount} grup butuh minimal ${groupStage.groupCount * 2} tim, sekarang ${teamCount}`,
         ),
       );
     }
@@ -297,7 +297,7 @@ export function validateAgainstTeamCount(
       issues.push(
         issue(
           'qualification.topNPerGroup',
-          `topNPerGroup (${qualification.topNPerGroup}) exceeds the smallest group size (${smallestGroup})`,
+          `Lolos per grup (${qualification.topNPerGroup}) lebih dari ukuran grup terkecil (${smallestGroup})`,
         ),
       );
     }
@@ -313,7 +313,7 @@ export function validateAgainstTeamCount(
   if (knockout.enabled) {
     if (totalQualifiers < 2) {
       issues.push(
-        issue('qualification', `A bracket needs at least 2 qualifiers, plan yields ${totalQualifiers}`),
+        issue('qualification', `Bagan butuh minimal 2 tim lolos, rencana ini hanya ${totalQualifiers}`),
       );
     } else if (knockout.bracketSizePolicy === BracketSizePolicy.EXACT) {
       bracketSize = totalQualifiers;
@@ -321,7 +321,7 @@ export function validateAgainstTeamCount(
         issues.push(
           issue(
             'knockout.bracketSizePolicy',
-            `EXACT requires a power-of-two qualifier count, plan yields ${totalQualifiers}`,
+            `Ukuran bagan "harus pas" butuh jumlah tim lolos 2/4/8/16, rencana ini ${totalQualifiers}`,
           ),
         );
       }
@@ -333,7 +333,7 @@ export function validateAgainstTeamCount(
 
   if (issues.length > 0) {
     return err(
-      invalidConfiguration('Configuration is not valid for this team count', {
+      invalidConfiguration(`Pengaturan tidak cocok untuk ${teamCount} tim: ${issues.map((entry) => entry.message).join('; ')}`, {
         issues,
         teamCount,
       }),

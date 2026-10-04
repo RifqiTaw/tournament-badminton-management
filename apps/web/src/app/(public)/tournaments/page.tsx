@@ -3,7 +3,7 @@ import { TournamentList } from "@/components/public/public-views";
 import { publicApi } from "@/lib/api/public";
 import { createServerApiClient } from "@/lib/api/server";
 
-export const metadata = { title: "Tournaments" };
+export const metadata = { title: "Turnamen" };
 export const dynamic = "force-dynamic";
 
 export default async function TournamentsPage() {
@@ -11,9 +11,9 @@ export default async function TournamentsPage() {
   return (
     <>
       <PageHeading
-        eyebrow="Public"
-        title="Badminton tournaments"
-        description="Browse published schedules, participants, standings, brackets, and results without signing in."
+        eyebrow="Publik"
+        title="Turnamen bulu tangkis"
+        description="Lihat jadwal, peserta, klasemen, bagan, dan hasil pertandingan tanpa perlu masuk."
       />
       <TournamentList tournaments={tournaments.data} />
     </>

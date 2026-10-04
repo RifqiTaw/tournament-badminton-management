@@ -52,7 +52,7 @@ export function generateRoundRobin(
   }
   if (!Number.isInteger(options.matchesPerOpponent) || options.matchesPerOpponent < 1) {
     return err(
-      invalidConfiguration('matchesPerOpponent must be an integer >= 1', {
+      invalidConfiguration('Jumlah bertemu tiap lawan harus bilangan bulat minimal 1', {
         matchesPerOpponent: options.matchesPerOpponent,
       }),
     );

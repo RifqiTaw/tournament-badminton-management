@@ -49,7 +49,7 @@ export const createStagePlanRequestSchema = z.object({
     .min(1)
     .refine(
       (stages) => new Set(stages.map((stage) => stage.sequence)).size === stages.length,
-      { message: 'Stage sequences must be unique' },
+      { message: 'Urutan babak tidak boleh sama' },
     )
     .optional(),
 });
@@ -139,17 +139,17 @@ export const updateGroupMembershipsRequestSchema = z.object({
         position: positiveIntSchema,
       }),
     )
-    .min(2, 'A group needs at least two teams')
+    .min(2, 'Satu grup butuh minimal dua tim')
     .refine(
       (entries) => new Set(entries.map((entry) => entry.teamId)).size === entries.length,
-      { message: 'A team may appear at most once in a group' },
+      { message: 'Satu tim hanya boleh muncul sekali dalam grup' },
     )
     .refine(
       (entries) => {
         const positions = entries.map((entry) => entry.position).sort((a, b) => a - b);
         return positions.every((position, index) => position === index + 1);
       },
-      { message: 'Positions must be unique and contiguous starting at 1' },
+      { message: 'Posisi harus unik dan berurutan mulai dari 1' },
     ),
   reason: reasonSchema.optional(),
 });
