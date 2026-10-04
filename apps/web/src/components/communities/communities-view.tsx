@@ -44,6 +44,7 @@ import { EmptyState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { communitiesApi } from "@/lib/api/communities";
 import { scorerApi } from "@/lib/api/scorer";
+import { communityRoleLabel } from "@/lib/labels";
 
 export function CommunitiesView() {
   const {
@@ -68,22 +69,22 @@ export function CommunitiesView() {
   return (
     <>
       <PageHeading
-        eyebrow="Workspace"
-        title="Communities"
-        description="Every community you belong to, and the role you hold in each. Switch into one to manage its tournaments, or create a new one."
+        eyebrow="Ruang kerja"
+        title="Komunitas"
+        description="Semua komunitas tempat Anda bergabung, beserta peran Anda di masing-masing. Masuk ke salah satunya untuk mengelola turnamen, atau buat komunitas baru."
         action={
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button>
                 <Plus className="size-4" />
-                Create community
+                Buat komunitas
               </Button>
             </DialogTrigger>
             <DialogContent>
               <DialogHeader>
-                <DialogTitle>Create a community</DialogTitle>
+                <DialogTitle>Buat komunitas</DialogTitle>
                 <DialogDescription>
-                  You become its OWNER immediately.
+                  Anda langsung menjadi pemiliknya.
                 </DialogDescription>
               </DialogHeader>
               <CreateCommunityForm
@@ -101,29 +102,28 @@ export function CommunitiesView() {
           <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
             <div>
               <p className="font-semibold text-emerald-900">
-                You have {assignedMatches.data.length} assigned match
-                {assignedMatches.data.length === 1 ? "" : "es"}
+                Anda ditugaskan di {assignedMatches.data.length} pertandingan
               </p>
               <p className="text-sm text-emerald-700">
-                Open the scorer workspace to start or continue recording
-                results.
+                Buka halaman pencatat skor untuk mulai atau melanjutkan
+                pencatatan hasil.
               </p>
             </div>
             <Button asChild>
               <Link href="/scorer">
                 <ClipboardList className="size-4" />
-                Go to scorer workspace
+                Ke halaman pencatat skor
               </Link>
             </Button>
           </CardContent>
         </Card>
       )}
       {communitiesStatus !== "ready" ? (
-        <p className="text-sm text-slate-500">Loading your communities…</p>
+        <p className="text-sm text-slate-500">Memuat komunitas Anda…</p>
       ) : communities.length === 0 ? (
         <EmptyState
-          title="No communities yet"
-          description="Create your first community to start managing tournaments."
+          title="Belum ada komunitas"
+          description="Buat komunitas pertama Anda untuk mulai mengelola turnamen."
         />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2">
@@ -141,7 +141,7 @@ export function CommunitiesView() {
                           : "outline"
                     }
                   >
-                    {community.role}
+                    {communityRoleLabel[community.role]}
                   </Badge>
                 </div>
                 <CardDescription>{community.slug}</CardDescription>
@@ -149,13 +149,13 @@ export function CommunitiesView() {
               <CardContent className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => switchTo(community.id)}>
                   {community.id === currentCommunityId
-                    ? "Current workspace"
-                    : "Switch to this"}
+                    ? "Sedang dipakai"
+                    : "Masuk ke sini"}
                 </Button>
                 <Button asChild size="sm" variant="outline">
                   <Link href={`/communities/${community.id}`}>
                     <Users className="size-4" />
-                    Members
+                    Anggota
                   </Link>
                 </Button>
               </CardContent>
@@ -198,7 +198,7 @@ function CreateCommunityForm({
           name="name"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Name</FormLabel>
+              <FormLabel>Nama</FormLabel>
               <FormControl>
                 <Input
                   {...field}
@@ -224,7 +224,7 @@ function CreateCommunityForm({
           name="slug"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Slug</FormLabel>
+              <FormLabel>Alamat (slug)</FormLabel>
               <FormControl>
                 <Input {...field} />
               </FormControl>
@@ -245,7 +245,7 @@ function CreateCommunityForm({
           disabled={form.formState.isSubmitting}
           type="submit"
         >
-          {form.formState.isSubmitting ? "Creating…" : "Create community"}
+          {form.formState.isSubmitting ? "Membuat…" : "Buat komunitas"}
         </Button>
       </form>
     </Form>

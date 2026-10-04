@@ -219,6 +219,8 @@ export const tournaments = pgTable(
     drawSeed: bigint('draw_seed', { mode: 'number' }).notNull(),
     publishedAt: timestamp('published_at', { withTimezone: true, mode: 'string' }),
     hasBeenReopened: boolean('has_been_reopened').notNull().default(false),
+    /** Estimated length of one match: how long a scheduled match occupies its court. */
+    matchDurationMinutes: integer('match_duration_minutes').notNull().default(30),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -248,6 +250,8 @@ export const tournamentCategories = pgTable(
     minTeams: integer('min_teams').notNull().default(2),
     maxTeams: integer('max_teams'),
     displayOrder: integer('display_order').notNull().default(0),
+    /** False until an organiser picks the format; categories imported from TMS start unchosen. */
+    formatChosen: boolean('format_chosen').notNull().default(true),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

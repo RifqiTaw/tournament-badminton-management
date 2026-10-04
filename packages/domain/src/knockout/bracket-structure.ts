@@ -42,7 +42,7 @@ export function calculateBracketSize(
     return err(
       domainError(
         DomainErrorCode.INSUFFICIENT_QUALIFIERS,
-        `A bracket needs at least 2 qualifiers, received ${qualifierCount}`,
+        `Bagan butuh minimal 2 tim lolos, sekarang ${qualifierCount}`,
         { qualifierCount },
       ),
     );
@@ -52,7 +52,7 @@ export function calculateBracketSize(
     return err(
       domainError(
         DomainErrorCode.UNSUPPORTED_STRATEGY,
-        'PRELIMINARY_ROUND bracket sizing is a reserved extension point and is not implemented in V1',
+        'Ukuran bagan dengan babak penyisihan belum tersedia',
         { policy },
       ),
     );
@@ -63,7 +63,7 @@ export function calculateBracketSize(
       return err(
         domainError(
           DomainErrorCode.INVALID_BRACKET_SIZE,
-          `EXACT sizing requires a power-of-two qualifier count, received ${qualifierCount}`,
+          `Ukuran bagan "harus pas" butuh jumlah tim lolos 2/4/8/16, sekarang ${qualifierCount}`,
           { qualifierCount },
         ),
       );
@@ -89,15 +89,15 @@ export function calculateBracketSize(
 export function roundName(slotCount: number): string {
   switch (slotCount) {
     case 1:
-      return 'Champion';
+      return 'Juara';
     case 2:
       return 'Final';
     case 4:
-      return 'Semi Final';
+      return 'Semifinal';
     case 8:
-      return 'Quarter Final';
+      return 'Perempat Final';
     default:
-      return `Round of ${slotCount}`;
+      return `Babak ${slotCount} Besar`;
   }
 }
 
@@ -126,7 +126,7 @@ export function generateBracketStructure(
     return err(
       domainError(
         DomainErrorCode.INVALID_BRACKET_SIZE,
-        `Bracket size must be a power of two and at least 2, received ${size}`,
+        `Ukuran bagan harus 2/4/8/16/…, bukan ${size}`,
         { size },
       ),
     );
@@ -171,7 +171,7 @@ export function generateBracketStructure(
     if (roundCount < 2) {
       return err(
         invalidBracketState(
-          'A third place match requires at least two playing rounds (a bracket of 4 or larger)',
+          'Perebutan juara 3 butuh bagan minimal 4 tim',
           { size },
         ),
       );
@@ -197,7 +197,7 @@ export function generateBracketStructure(
 
     rounds.push({
       roundNumber: roundCount,
-      name: 'Third Place',
+      name: 'Perebutan Juara 3',
       section: BracketSection.THIRD_PLACE,
       slotCount: 2,
       hasMatches: true,

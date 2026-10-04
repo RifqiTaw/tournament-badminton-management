@@ -31,6 +31,10 @@ const member = { id: 'player-1', fullName: 'A', displayName: null, club: null, c
 const alpha: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player: member }], withdrawnAt: null, withdrawalReason: null, registrationId: null };
 const bravo: AdminTeam = { ...alpha, id: 'team-b', displayName: 'Bravo', seed: 2 };
 
+function renderWithToasts(ui: React.ReactElement) {
+  return render(<ToastProvider><AuthProvider initialSession={{ accessToken: 'token', user: adminUser, communities: [adminCommunity], assignments: [] }}><RealtimeProvider>{ui}</RealtimeProvider></AuthProvider></ToastProvider>);
+}
+
 describe('category workspace UX', () => {
   beforeEach(() => { realtime.invalidators.length = 0; navigation.replace.mockReset(); });
   afterEach(() => vi.restoreAllMocks());
@@ -40,54 +44,103 @@ describe('category workspace UX', () => {
     vi.spyOn(adminApi.stages, 'list').mockResolvedValue(collection([]));
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
     renderAsAdmin(<CategoryDetailView categoryId={category.id} />);
-    const stagesTab = await screen.findByRole('tab', { name: 'Stages & draw' });
+    const stagesTab = await screen.findByRole('tab', { name: 'Babak & undian' });
     fireEvent.mouseDown(stagesTab);
-    expect(await screen.findByText('No stage plan yet')).toBeInTheDocument();
+    expect(await screen.findByText('Belum ada rencana babak')).toBeInTheDocument();
     expect(navigation.replace).toHaveBeenCalledWith('/admin/categories/category-1?tab=stages', { scroll: false });
 
     const loadsBefore = get.mock.calls.length;
     for (const invalidate of realtime.invalidators) invalidate();
     await waitFor(() => expect(get.mock.calls.length).toBeGreaterThan(loadsBefore));
-    await waitFor(() => expect(screen.queryByText('Loading category…')).not.toBeInTheDocument());
-    expect(screen.getByRole('tab', { name: 'Stages & draw' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('No stage plan yet')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Memuat kategori…')).not.toBeInTheDocument());
+    expect(screen.getByRole('tab', { name: 'Babak & undian' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('Belum ada rencana babak')).toBeInTheDocument();
   });
 
-  it('derives which stages run from the format instead of enabled switches, and toasts the save', async () => {
-    const stored: TournamentConfiguration = { ...configuration, knockout: { ...configuration.knockout, enabled: false } };
-    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(stored);
-    const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockResolvedValue(configuration);
-    render(<ToastProvider><AuthProvider initialSession={{ accessToken: 'token', user: adminUser, communities: [adminCommunity], assignments: [] }}><RealtimeProvider><ConfigurationEditor api={api} category={category} /></RealtimeProvider></AuthProvider></ToastProvider>);
-    expect(await screen.findByLabelText('Points to win')).toBeInTheDocument();
-    expect(screen.queryByRole('checkbox', { name: 'Enabled' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save configuration' }));
-    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ groupStage: expect.objectContaining({ enabled: true }), knockout: expect.objectContaining({ enabled: true }) })));
+  it('flags a category whose format was never chosen and points to the format tab', async () => {
+    vi.spyOn(adminApi.categories, 'get').mockResolvedValue({ ...category, formatChosen: false });
+    renderAsAdmin(<CategoryDetailView categoryId={category.id} />);
+    expect(await screen.findAllByText('Format belum dipilih')).not.toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Pilih format' }));
+    expect(navigation.replace).toHaveBeenCalledWith('/admin/categories/category-1?tab=configuration', { scroll: false });
+  });
+
+  it('makes the organiser pick a format before saving an imported category', async () => {
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
+    const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockImplementation(async (_api, _id, body) => body);
+    renderWithToasts(<ConfigurationEditor api={api} category={{ ...category, formatChosen: false }} />);
+
+    expect(await screen.findByText('Format belum dipilih')).toBeInTheDocument();
+    for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
+    // Nothing but the picker is shown until a format is chosen.
+    expect(screen.queryByLabelText('Poin untuk menang')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Simpan pengaturan' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Fase grup saja/ }));
+    expect(screen.getByLabelText('Jumlah grup')).toBeInTheDocument();
+    expect(screen.queryByText('Kualifikasi')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sistem gugur')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({
+      format: 'GROUP_KNOCKOUT',
+      groupStage: expect.objectContaining({ enabled: true }),
+      knockout: expect.objectContaining({ enabled: false }),
+    })));
     // Announced once, as a toast — not repeated inline.
-    expect(await screen.findAllByText('Configuration saved.')).toHaveLength(1);
+    expect(await screen.findAllByText('Pengaturan disimpan.')).toHaveLength(1);
+    expect(screen.queryByText('Format belum dipilih')).not.toBeInTheDocument();
   });
 
-  it('hides group, qualification and draw rules for single elimination', async () => {
+  it('switches to knockout only: group rules disappear and seeding no longer crosses groups', async () => {
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
+    const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockImplementation(async (_api, _id, body) => body);
+    renderWithToasts(<ConfigurationEditor api={api} category={category} />);
+    expect(await screen.findByRole('radio', { name: /Fase grup \+ sistem gugur/ })).toBeChecked();
+
+    fireEvent.click(screen.getByRole('radio', { name: /Sistem gugur saja/ }));
+    expect(screen.queryByText('Fase grup')).not.toBeInTheDocument();
+    expect(screen.queryByText('Kualifikasi')).not.toBeInTheDocument();
+    expect(screen.queryByText('Undian grup')).not.toBeInTheDocument();
+    expect(screen.getByText('Sistem gugur')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({
+      format: 'SINGLE_ELIMINATION',
+      groupStage: expect.objectContaining({ enabled: false }),
+      knockout: expect.objectContaining({ enabled: true, seedingStrategy: 'STANDARD_SEEDED' }),
+    })));
+  });
+
+  it('shows a saved knockout-only category with its format selected and locks the format once play starts', async () => {
     const singleElimination: TournamentConfiguration = { ...configuration, format: 'SINGLE_ELIMINATION', groupStage: { ...configuration.groupStage, enabled: false } };
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(singleElimination);
-    renderAsAdmin(<ConfigurationEditor api={api} category={{ ...category, format: 'SINGLE_ELIMINATION' }} />);
-    expect(await screen.findByText(/Single elimination — every team goes straight/)).toBeInTheDocument();
-    expect(screen.queryByText('Group stage')).not.toBeInTheDocument();
-    expect(screen.queryByText('Qualification')).not.toBeInTheDocument();
-    expect(screen.queryByText('Group draw')).not.toBeInTheDocument();
-    expect(screen.getByText('Knockout')).toBeInTheDocument();
+    renderAsAdmin(<ConfigurationEditor api={api} category={{ ...category, format: 'SINGLE_ELIMINATION', configurationLockedSections: ['knockout'] }} />);
+    expect(await screen.findByRole('radio', { name: /Sistem gugur saja/ })).toBeChecked();
+    expect(screen.getByRole('radio', { name: /Fase grup saja/ })).toBeDisabled();
+    expect(screen.getByText('Format tidak bisa diubah karena babak sudah dimulai.')).toBeInTheDocument();
+  });
+
+  it('refuses to plan stages until a format is chosen', async () => {
+    vi.spyOn(adminApi.stages, 'list').mockResolvedValue(collection([]));
+    vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
+    const createPlan = vi.spyOn(adminApi.stages, 'createPlan');
+    renderAsAdmin(<StagesWorkspace api={api} category={{ ...category, formatChosen: false }} />);
+    expect(await screen.findByText('Pilih format dulu')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Buka Format & aturan' })).toHaveAttribute('href', '?tab=configuration');
+    expect(screen.queryByRole('button', { name: 'Buat rencana babak' })).not.toBeInTheDocument();
+    expect(createPlan).not.toHaveBeenCalled();
   });
 
   it('places labelled qualifiers into the bracket by hand and generates exactly that bracket', async () => {
-    const groupStage: AdminStage = { id: 'stage-g', categoryId: category.id, sequence: 1, name: 'Group Stage', type: 'GROUP', status: 'COMPLETED', activatedAt: null, completedAt: null, configSnapshot: configuration };
-    const knockout: AdminStage = { ...groupStage, id: 'stage-k', sequence: 2, name: 'Knockout Stage', type: 'KNOCKOUT', status: 'ACTIVE' };
+    const groupStage: AdminStage = { id: 'stage-g', categoryId: category.id, sequence: 1, name: 'Fase Grup', type: 'GROUP', status: 'COMPLETED', activatedAt: null, completedAt: null, configSnapshot: configuration };
+    const knockout: AdminStage = { ...groupStage, id: 'stage-k', sequence: 2, name: 'Sistem Gugur', type: 'KNOCKOUT', status: 'ACTIVE' };
     vi.spyOn(adminApi.stages, 'list').mockResolvedValue(collection([groupStage, knockout]));
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([alpha, bravo]));
     vi.spyOn(adminApi.stages, 'groups').mockResolvedValue(collection([
-      { id: 'group-a', stageId: 'stage-g', name: 'Group A', displayOrder: 0, status: 'COMPLETED', memberships: [] },
-      { id: 'group-b', stageId: 'stage-g', name: 'Group B', displayOrder: 1, status: 'COMPLETED', memberships: [] },
+      { id: 'group-a', stageId: 'stage-g', name: 'Grup A', displayOrder: 0, status: 'COMPLETED', memberships: [] },
+      { id: 'group-b', stageId: 'stage-g', name: 'Grup B', displayOrder: 1, status: 'COMPLETED', memberships: [] },
     ]));
     vi.spyOn(adminApi.matches, 'list').mockResolvedValue(collection([]));
-    vi.spyOn(adminApi.competition, 'bracket').mockRejectedValue(new ApiClientError(404, { code: 'NOT_FOUND', message: 'Bracket was not found' }, 'request-1'));
+    vi.spyOn(adminApi.competition, 'bracket').mockRejectedValue(new ApiClientError(404, { code: 'NOT_FOUND', message: 'Bagan tidak ditemukan' }, 'request-1'));
     vi.spyOn(adminApi.competition, 'qualification').mockResolvedValue({ status: 'RESOLVED', warnings: [], qualifiers: [
       { teamId: alpha.id, groupId: 'group-a', groupRank: 1, seed: 1, viaBestThird: false },
       { teamId: bravo.id, groupId: 'group-b', groupRank: 2, seed: 2, viaBestThird: false },
@@ -96,19 +149,19 @@ describe('category workspace UX', () => {
     const generate = vi.spyOn(adminApi.stages, 'generateBracket').mockResolvedValue({} as Awaited<ReturnType<typeof adminApi.stages.generateBracket>>);
     renderAsAdmin(<StagesWorkspace api={api} category={category} />);
 
-    expect(await screen.findByText('Winner · Group A')).toBeInTheDocument();
-    expect(screen.getByText('Runner-up · Group B')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Auto (seeding rules)' }));
+    expect(await screen.findByText('Juara · Grup A')).toBeInTheDocument();
+    expect(screen.getByText('Runner-up · Grup B')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Otomatis (aturan unggulan)' }));
     await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.anything(), knockout.id, expect.objectContaining({ seedingStrategy: 'CROSS_GROUP' })));
-    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Slot 1' })).getByText('Alpha')).toBeInTheDocument());
+    await waitFor(() => expect(within(screen.getByRole('group', { name: 'Posisi 1' })).getByText('Alpha')).toBeInTheDocument());
 
     // Moving Bravo onto Alpha's slot swaps the two.
-    fireEvent.change(screen.getByLabelText('Slot for Bravo'), { target: { value: '1' } });
-    expect(within(screen.getByRole('group', { name: 'Slot 1' })).getByText('Bravo')).toBeInTheDocument();
-    expect(within(screen.getByRole('group', { name: 'Slot 2' })).getByText('Alpha')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Posisi untuk Bravo'), { target: { value: '1' } });
+    expect(within(screen.getByRole('group', { name: 'Posisi 1' })).getByText('Bravo')).toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Posisi 2' })).getByText('Alpha')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Generate bracket' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Confirm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Buat bagan' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
     await waitFor(() => expect(generate).toHaveBeenCalledWith(expect.anything(), knockout.id, { seedingStrategy: 'MANUAL', manualPlacement: { 1: bravo.id, 2: alpha.id } }));
   });
 });
@@ -122,31 +175,31 @@ describe('standings and courts empty states', () => {
     vi.spyOn(adminApi.competition, 'qualification').mockResolvedValue({ status: 'BLOCKED', reason: 'GROUP_INCOMPLETE', message: 'Groups are not complete' } as never);
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
     renderAsAdmin(<StandingsQualification api={api} categoryId={category.id} />);
-    expect(await screen.findByText('No standings yet')).toBeInTheDocument();
-    expect(screen.queryByText('Qualification')).not.toBeInTheDocument();
+    expect(await screen.findByText('Belum ada klasemen')).toBeInTheDocument();
+    expect(screen.queryByText('Kualifikasi')).not.toBeInTheDocument();
   });
 
   it('shows the load error instead of spinning forever', async () => {
     const { StandingsQualification } = await import('@/components/admin/standings-qualification');
-    vi.spyOn(adminApi.competition, 'standings').mockRejectedValue(new ApiClientError(404, { code: 'NOT_FOUND', message: 'Category was not found' } as never, 'req-1'));
+    vi.spyOn(adminApi.competition, 'standings').mockRejectedValue(new ApiClientError(404, { code: 'NOT_FOUND', message: 'Kategori tidak ditemukan' } as never, 'req-1'));
     vi.spyOn(adminApi.competition, 'qualification').mockResolvedValue({ status: 'BLOCKED', reason: 'GROUP_INCOMPLETE', message: 'x' } as never);
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
     renderAsAdmin(<StandingsQualification api={api} categoryId={category.id} />);
-    expect(await screen.findByText(/Category was not found/)).toBeInTheDocument();
+    expect(await screen.findByText(/Kategori tidak ditemukan/)).toBeInTheDocument();
   });
 
   it('names the court field when the name is blank and only enables Add once it is filled', async () => {
     const { CourtsView } = await import('@/components/admin/courts-view');
     vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([]));
-    const create = vi.spyOn(adminApi.courts, 'create').mockResolvedValue({ id: 'court-1', tournamentId: 't1', name: 'Court 1', displayOrder: 0, status: 'AVAILABLE' } as never);
+    const create = vi.spyOn(adminApi.courts, 'create').mockResolvedValue({ id: 'court-1', tournamentId: 't1', name: 'Lapangan 1', displayOrder: 0, status: 'AVAILABLE' } as never);
     renderAsAdmin(<CourtsView tournamentId="t1" />);
-    const add = await screen.findByRole('button', { name: /Add court/ });
+    const add = await screen.findByRole('button', { name: /Tambah lapangan/ });
     expect(add).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Court name'), { target: { value: '   ' } });
+    fireEvent.change(screen.getByLabelText('Nama lapangan'), { target: { value: '   ' } });
     expect(add).toBeDisabled();
-    fireEvent.change(screen.getByLabelText('Court name'), { target: { value: ' Court 1 ' } });
+    fireEvent.change(screen.getByLabelText('Nama lapangan'), { target: { value: ' Lapangan 1 ' } });
     fireEvent.click(add);
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), 't1', { name: 'Court 1', displayOrder: 0 }));
-    expect(await screen.findByText('Court 1')).toBeInTheDocument();
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), 't1', { name: 'Lapangan 1', displayOrder: 0 }));
+    expect(await screen.findByText('Lapangan 1')).toBeInTheDocument();
   });
 });

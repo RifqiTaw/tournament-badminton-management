@@ -9,8 +9,8 @@ import {
   type PlayerDirectoryDetail,
   type PlayerDirectorySummary,
 } from '@tournament/contracts';
-import { Search, UserPlus } from 'lucide-react';
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ChevronDown, Search, UserPlus } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 
 import { Feedback, errorMessage } from '@/components/admin/feedback';
 import { Field, selectClassName } from '@/components/admin/form-field';
@@ -22,17 +22,18 @@ import { Textarea } from '@/components/ui/textarea';
 import { useAdminMutation } from '@/hooks/use-admin-resource';
 import { adminApi } from '@/lib/api/admin';
 import type { ApiClient } from '@/lib/api/client';
+import { cn } from '@/lib/utils';
 
 const PICKER_PAGE_SIZE = 50;
 
 export function clubText(club: PlayerClubLabel | null): string {
-  if (club === null) return 'Independent';
-  return club.id === null ? `${club.name} (unverified)` : club.name;
+  if (club === null) return 'Tanpa klub';
+  return club.id === null ? `${club.name} (belum terverifikasi)` : club.name;
 }
 
 /** "Rifqi · C2 · PB Bedahulu · Denpasar" — shared identity only. */
 export function playerSummaryText(player: Pick<PlayerDirectorySummary, 'fullName' | 'gradeLabel' | 'club' | 'city'>): string {
-  return [player.fullName, player.gradeLabel, player.club?.name ?? 'Independent', player.city].filter(Boolean).join(' · ');
+  return [player.fullName, player.gradeLabel, player.club?.name ?? 'Tanpa klub', player.city].filter(Boolean).join(' · ');
 }
 
 export function newIdempotencyKey(): string {
@@ -86,24 +87,24 @@ export function ClubField({ api, communityId, value, onChange, allowNone = true 
   }
 
   return <div className="space-y-3 rounded-lg border border-slate-200 p-3">
-    <Field label="Club">
-      <select aria-label="Club option" className={selectClassName} value={value.mode} onChange={(event) => onChange({ ...value, mode: event.target.value as ClubChoice['mode'] })}>
-        {allowNone && <option value="NONE">Independent / no club</option>}
-        <option value="EXISTING">Existing club</option>
-        <option value="NEW">New club</option>
+    <Field label="Klub">
+      <select aria-label="Pilihan klub" className={selectClassName} value={value.mode} onChange={(event) => onChange({ ...value, mode: event.target.value as ClubChoice['mode'] })}>
+        {allowNone && <option value="NONE">Tanpa klub / perorangan</option>}
+        <option value="EXISTING">Klub yang sudah ada</option>
+        <option value="NEW">Klub baru</option>
       </select>
     </Field>
     {value.mode === 'EXISTING' && <div className="space-y-2">
-      {value.existing && <p className="text-sm">Selected: <span className="font-semibold">{value.existing.name}</span>{value.existing.city ? ` · ${value.existing.city}` : ''}</p>}
-      <div className="flex gap-2"><Input aria-label="Search clubs" placeholder="Search clubs" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /><Button type="button" variant="outline" onClick={() => void search()}><Search className="size-4" />Search</Button></div>
+      {value.existing && <p className="text-sm">Dipilih: <span className="font-semibold">{value.existing.name}</span>{value.existing.city ? ` · ${value.existing.city}` : ''}</p>}
+      <div className="flex gap-2"><Input aria-label="Cari klub" placeholder="Cari klub" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /><Button type="button" variant="outline" onClick={() => void search()}><Search className="size-4" />Cari</Button></div>
       {results && (results.length === 0
-        ? <p className="text-sm text-slate-500">No club found. Choose “New club” to add it.</p>
-        : <ul className="divide-y divide-slate-100 rounded-md border border-slate-100">{results.map((club) => <li key={club.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm"><span>{club.name}{club.city ? <span className="text-slate-500"> · {club.city}</span> : null}</span><Button type="button" size="sm" variant="ghost" onClick={() => onChange({ ...value, existing: club })}>Use club</Button></li>)}</ul>)}
+        ? <p className="text-sm text-slate-500">Klub tidak ditemukan. Pilih “Klub baru” untuk menambahkannya.</p>
+        : <ul className="divide-y divide-slate-100 rounded-md border border-slate-100">{results.map((club) => <li key={club.id} className="flex items-center justify-between gap-2 px-3 py-2 text-sm"><span>{club.name}{club.city ? <span className="text-slate-500"> · {club.city}</span> : null}</span><Button type="button" size="sm" variant="ghost" onClick={() => onChange({ ...value, existing: club })}>Pilih klub</Button></li>)}</ul>)}
       {error && <Feedback error={error} />}
     </div>}
     {value.mode === 'NEW' && <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="New club name"><Input value={value.newName} onChange={(event) => onChange({ ...value, newName: event.target.value })} /></Field>
-      <Field label="Club city"><Input value={value.newCity} onChange={(event) => onChange({ ...value, newCity: event.target.value })} /></Field>
+      <Field label="Nama klub baru"><Input value={value.newName} onChange={(event) => onChange({ ...value, newName: event.target.value })} /></Field>
+      <Field label="Kota klub"><Input value={value.newCity} onChange={(event) => onChange({ ...value, newCity: event.target.value })} /></Field>
     </div>}
   </div>;
 }
@@ -149,7 +150,7 @@ export function CreatePlayerDialog({ api, communityId, communityName, open, onOp
 
   function body(): CreatePlayerInput | null {
     const selection = clubSelection(club);
-    if (selection === null) { setLocalError(club.mode === 'EXISTING' ? 'Select a club or choose another club option.' : 'Enter the new club name.'); return null; }
+    if (selection === null) { setLocalError(club.mode === 'EXISTING' ? 'Pilih klub, atau ganti pilihan klub.' : 'Isi nama klub baru.'); return null; }
     const privateProfile = Object.fromEntries(Object.entries(privateFields).flatMap(([key, value]) => value.trim() === '' ? [] : [[key, value.trim()]]));
     const candidate = {
       communityId,
@@ -163,12 +164,12 @@ export function CreatePlayerDialog({ api, communityId, communityName, open, onOp
       ...(Object.keys(privateProfile).length === 0 ? {} : { privateProfile }),
     };
     const parsed = createPlayerRequestSchema.safeParse(candidate);
-    if (!parsed.success) { setLocalError(parsed.error.issues[0]?.message ?? 'Invalid player'); return null; }
+    if (!parsed.success) { setLocalError(parsed.error.issues[0]?.message ?? 'Data pemain tidak valid'); return null; }
     return parsed.data;
   }
 
   async function create(input: CreatePlayerInput) {
-    const created = await mutation.run(() => adminApi.players.create(api, input, idempotencyKey.current), 'Player created.');
+    const created = await mutation.run(() => adminApi.players.create(api, input, idempotencyKey.current), 'Pemain dibuat.');
     if (created) {
       idempotencyKey.current = newIdempotencyKey();
       onCreated(created);
@@ -197,27 +198,27 @@ export function CreatePlayerDialog({ api, communityId, communityName, open, onOp
 
   const showDuplicates = duplicates !== null && duplicates.name === shared.fullName.trim();
 
-  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>Create master player</DialogTitle><DialogDescription>Creates a player every community can find and register. It is not registered into any tournament.</DialogDescription></DialogHeader>
+  return <Dialog open={open} onOpenChange={onOpenChange}><DialogContent><DialogHeader><DialogTitle>Buat pemain baru</DialogTitle><DialogDescription>Pemain ini bisa dicari dan didaftarkan oleh semua komunitas. Membuat pemain tidak otomatis mendaftarkannya ke turnamen.</DialogDescription></DialogHeader>
     <form className="max-h-[70vh] space-y-4 overflow-y-auto px-1" onSubmit={submit}>
-      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Shared player information</p>
+      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Data pemain (terlihat semua komunitas)</p>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Full name"><Input value={shared.fullName} onChange={(event) => setShared({ ...shared, fullName: event.target.value })} /></Field>
-        <Field label="Display name"><Input value={shared.displayName} onChange={(event) => setShared({ ...shared, displayName: event.target.value })} /></Field>
-        <Field label="Grade"><Input placeholder="e.g. C2" value={shared.gradeLabel} onChange={(event) => setShared({ ...shared, gradeLabel: event.target.value })} /></Field>
-        <Field label="Grade scheme"><Input placeholder="e.g. PBSI" value={shared.gradeScheme} onChange={(event) => setShared({ ...shared, gradeScheme: event.target.value })} /></Field>
-        <Field label="City"><Input value={shared.city} onChange={(event) => setShared({ ...shared, city: event.target.value })} /></Field>
-        <Field label="Country"><Input value={shared.country} onChange={(event) => setShared({ ...shared, country: event.target.value })} /></Field>
+        <Field label="Nama lengkap"><Input value={shared.fullName} onChange={(event) => setShared({ ...shared, fullName: event.target.value })} /></Field>
+        <Field label="Nama tampilan"><Input value={shared.displayName} onChange={(event) => setShared({ ...shared, displayName: event.target.value })} /></Field>
+        <Field label="Grade"><Input placeholder="mis. C2" value={shared.gradeLabel} onChange={(event) => setShared({ ...shared, gradeLabel: event.target.value })} /></Field>
+        <Field label="Sistem grade"><Input placeholder="mis. PBSI" value={shared.gradeScheme} onChange={(event) => setShared({ ...shared, gradeScheme: event.target.value })} /></Field>
+        <Field label="Kota"><Input value={shared.city} onChange={(event) => setShared({ ...shared, city: event.target.value })} /></Field>
+        <Field label="Negara"><Input value={shared.country} onChange={(event) => setShared({ ...shared, country: event.target.value })} /></Field>
       </div>
       <ClubField api={api} communityId={communityId} value={club} onChange={setClub} />
-      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Private information for {communityName}</p>
-      <p className="text-xs text-slate-500">Visible only to admins of {communityName}. Other communities never see it.</p>
+      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Data pribadi untuk {communityName}</p>
+      <p className="text-xs text-slate-500">Hanya terlihat oleh admin {communityName}. Komunitas lain tidak pernah melihatnya.</p>
       <PrivateFields value={privateFields} onChange={setPrivateFields} />
-      {showDuplicates && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3" role="region" aria-label="Possible existing players">
-        <p className="text-sm font-semibold text-amber-900">Possible existing master players</p>
-        <ul className="space-y-2">{duplicates.players.map((player) => <li key={player.id} className="flex items-center justify-between gap-2 text-sm"><span>{playerSummaryText(player)}</span><Button type="button" size="sm" variant="outline" onClick={() => { onUseExisting(player); onOpenChange(false); }}>Use existing</Button></li>)}</ul>
+      {showDuplicates && <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3" role="region" aria-label="Kemungkinan pemain yang sudah ada">
+        <p className="text-sm font-semibold text-amber-900">Mungkin pemain ini sudah ada</p>
+        <ul className="space-y-2">{duplicates.players.map((player) => <li key={player.id} className="flex items-center justify-between gap-2 text-sm"><span>{playerSummaryText(player)}</span><Button type="button" size="sm" variant="outline" onClick={() => { onUseExisting(player); onOpenChange(false); }}>Pakai yang ada</Button></li>)}</ul>
       </div>}
       <Feedback error={localError ?? mutation.error} success={mutation.success} />
-      <Button className="w-full" disabled={mutation.pending} type="submit">{mutation.pending ? 'Creating…' : showDuplicates ? 'Create new anyway' : 'Create player'}</Button>
+      <Button className="w-full" disabled={mutation.pending} type="submit">{mutation.pending ? 'Membuat…' : showDuplicates ? 'Tetap buat baru' : 'Buat pemain'}</Button>
     </form>
   </DialogContent></Dialog>;
 }
@@ -225,18 +226,18 @@ export function CreatePlayerDialog({ api, communityId, communityName, open, onOp
 export function PrivateFields({ value, onChange }: { value: typeof emptyPrivate; onChange: (value: typeof emptyPrivate) => void }) {
   return <div className="grid gap-4 sm:grid-cols-2">
     <Field label="Email"><Input type="email" value={value.contactEmail} onChange={(event) => onChange({ ...value, contactEmail: event.target.value })} /></Field>
-    <Field label="Phone"><Input value={value.contactPhone} onChange={(event) => onChange({ ...value, contactPhone: event.target.value })} /></Field>
-    <Field label="Birth date"><Input type="date" value={value.birthDate} onChange={(event) => onChange({ ...value, birthDate: event.target.value })} /></Field>
-    <Field label="Gender"><select className={selectClassName} value={value.gender} onChange={(event) => onChange({ ...value, gender: event.target.value })}><option value="">Not set</option><option value="MALE">Male</option><option value="FEMALE">Female</option><option value="OTHER">Other</option></select></Field>
-    <div className="sm:col-span-2"><Field label="Private notes"><Textarea className="min-h-16" value={value.notes} onChange={(event) => onChange({ ...value, notes: event.target.value })} /></Field></div>
+    <Field label="No. HP"><Input value={value.contactPhone} onChange={(event) => onChange({ ...value, contactPhone: event.target.value })} /></Field>
+    <Field label="Tanggal lahir"><Input type="date" value={value.birthDate} onChange={(event) => onChange({ ...value, birthDate: event.target.value })} /></Field>
+    <Field label="Jenis kelamin"><select className={selectClassName} value={value.gender} onChange={(event) => onChange({ ...value, gender: event.target.value })}><option value="">Belum diisi</option><option value="MALE">Laki-laki</option><option value="FEMALE">Perempuan</option><option value="OTHER">Lainnya</option></select></Field>
+    <div className="sm:col-span-2"><Field label="Catatan pribadi"><Textarea className="min-h-16" value={value.notes} onChange={(event) => onChange({ ...value, notes: event.target.value })} /></Field></div>
   </div>;
 }
 
 /**
- * Selects a player for a registration by searching the GLOBAL directory (paginated,
- * server-side) — not a roster preloaded from one community. Any listed player is
- * selectable, whichever community created it. "Create new player" quick-creates a
- * master player and selects it; it does not register it.
+ * Selects a player for a registration from the GLOBAL directory (paginated, searched
+ * server-side). It behaves like an ordinary select: closed until clicked, then a
+ * searchable list opens below it. Nothing is fetched until it opens. "Create new
+ * player" quick-creates a master player and selects it; it does not register it.
  */
 export function PlayerPicker({ api, communityId, communityName, label, value, onChange, excludeIds = [] }: {
   api: ApiClient;
@@ -247,47 +248,95 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
   onChange: (player: PlayerDirectorySummary | null) => void;
   excludeIds?: readonly string[];
 }) {
+  const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<PlayerDirectorySummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [highlighted, setHighlighted] = useState(0);
   const [creating, setCreating] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listId = useId();
 
-  // The list is shown straight away (first page of the directory, A–Z); typing just
-  // narrows it. Server-side search keeps this usable as the directory grows.
+  // Loads only while the list is open; typing narrows it server-side.
   useEffect(() => {
-    if (value !== null) return;
+    if (!open) return;
     let active = true;
     const timer = setTimeout(() => {
       adminApi.players.search(api, { communityId, q: blankToUndefined(query), pageSize: PICKER_PAGE_SIZE })
-        .then((page) => { if (active) { setResults(page.data); setError(null); } })
+        .then((page) => { if (active) { setResults(page.data); setError(null); setHighlighted(0); } })
         .catch((cause: unknown) => { if (active) setError(errorMessage(cause)); });
     }, query === '' ? 0 : 250);
     return () => { active = false; clearTimeout(timer); };
-  }, [api, communityId, query, value]);
+  }, [api, communityId, query, open]);
 
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // Enter must not submit the surrounding registration form.
-    if (event.key === 'Enter') event.preventDefault();
-  }
+  // A click anywhere outside closes the list, like a native select.
+  useEffect(() => {
+    if (!open) return;
+    function onPointerDown(event: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    }
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, [open]);
+
+  useEffect(() => { if (open) searchRef.current?.focus(); }, [open]);
 
   const visible = results?.filter((player) => !excludeIds.includes(player.id)) ?? null;
 
-  return <div className="space-y-2">
+  function choose(player: PlayerDirectorySummary) {
+    onChange(player);
+    setOpen(false);
+    setQuery('');
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Enter must never submit the surrounding registration form.
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      const player = visible?.[highlighted];
+      if (player) choose(player);
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false);
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      setHighlighted((index) => Math.min(index + 1, Math.max((visible?.length ?? 1) - 1, 0)));
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      setHighlighted((index) => Math.max(index - 1, 0));
+    }
+  }
+
+  return <div className="space-y-2" ref={rootRef}>
     <p className="text-sm font-medium text-slate-800">{label}</p>
-    {value ? <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm" aria-label={`${label} selected`}>
+    {value ? <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm" aria-label={`${label} dipilih`}>
       <span className="font-medium text-emerald-900">{playerSummaryText(value)}</span>
-      <Button type="button" size="sm" variant="ghost" onClick={() => onChange(null)}>Change</Button>
-    </div> : <>
-      <div className="relative"><Search className="absolute left-3 top-3 size-4 text-slate-400" /><Input aria-label={`Search ${label.toLowerCase()}`} className="pl-9" placeholder="Filter master players by name" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /></div>
-      {visible === null
-        ? <p className="text-sm text-slate-500">Loading players…</p>
-        : visible.length === 0
-          ? <p className="text-sm text-slate-500">No master player found.</p>
-          : <ul role="listbox" aria-label={`${label} options`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-200">{visible.map((player) => <li key={player.id} role="option" aria-selected={false}><button type="button" className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50 focus:bg-emerald-50 focus:outline-none" onClick={() => onChange(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Managed</Badge>}</button></li>)}</ul>}
-      {results !== null && results.length === PICKER_PAGE_SIZE && <p className="text-xs text-slate-500">Showing the first {PICKER_PAGE_SIZE} players — type a name to narrow the list.</p>}
-      {error && <Feedback error={error} />}
-      <Button type="button" size="sm" variant="ghost" onClick={() => setCreating(true)}><UserPlus className="size-4" />Create new player</Button>
-    </>}
+      <Button type="button" size="sm" variant="ghost" onClick={() => { onChange(null); setOpen(true); }}>Ganti</Button>
+    </div> : <div className="relative">
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        className={cn(selectClassName, 'flex items-center justify-between text-left text-slate-500')}
+        onClick={() => setOpen(!open)}
+      >
+        <span>Pilih {label.toLowerCase()}…</span>
+        <ChevronDown className={cn('size-4 shrink-0 transition-transform', open && 'rotate-180')} />
+      </button>
+      {open && <div className="absolute inset-x-0 top-full z-20 mt-1 space-y-2 rounded-lg border border-slate-200 bg-white p-2 shadow-lg">
+        <div className="relative"><Search className="absolute left-3 top-3 size-4 text-slate-400" /><Input ref={searchRef} role="combobox" aria-expanded aria-controls={listId} aria-label={`Cari ${label.toLowerCase()}`} className="pl-9" placeholder="Ketik nama pemain" value={query} onChange={(event) => setQuery(event.target.value)} onKeyDown={onKeyDown} /></div>
+        {visible === null
+          ? <p className="px-1 text-sm text-slate-500">Memuat pemain…</p>
+          : visible.length === 0
+            ? <p className="px-1 text-sm text-slate-500">Pemain tidak ditemukan.</p>
+            : <ul id={listId} role="listbox" aria-label={`Pilihan ${label.toLowerCase()}`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-100">{visible.map((player, index) => <li key={player.id} role="option" aria-selected={index === highlighted}><button type="button" className={cn('flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50 focus:outline-none', index === highlighted && 'bg-emerald-50')} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Dikelola</Badge>}</button></li>)}</ul>}
+        {results !== null && results.length === PICKER_PAGE_SIZE && <p className="px-1 text-xs text-slate-500">Menampilkan {PICKER_PAGE_SIZE} pemain pertama — ketik nama untuk mempersempit.</p>}
+        {error && <Feedback error={error} />}
+        <Button type="button" size="sm" variant="ghost" onClick={() => { setOpen(false); setCreating(true); }}><UserPlus className="size-4" />Buat pemain baru</Button>
+      </div>}
+    </div>}
     <CreatePlayerDialog
       api={api}
       communityId={communityId}

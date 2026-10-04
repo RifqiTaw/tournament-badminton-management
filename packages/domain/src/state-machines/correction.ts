@@ -51,7 +51,7 @@ export function correctMatch(
 ): Result<CorrectionResult, DomainError> {
   if (input.reason.trim().length === 0) {
     return err(
-      domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'A correction requires a reason', {
+      domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'Koreksi wajib disertai alasan', {
         matchId: match.id,
       }),
     );
@@ -61,7 +61,7 @@ export function correctMatch(
     return err(
       domainError(
         DomainErrorCode.INVALID_MATCH_TRANSITION,
-        'Only a completed match is corrected this way; a live match is edited directly',
+        'Koreksi ini hanya untuk pertandingan yang sudah selesai; pertandingan yang berlangsung diubah langsung',
         { matchId: match.id, status: match.status },
       ),
     );
@@ -78,7 +78,7 @@ export function correctMatch(
         return err(
           domainError(
             DomainErrorCode.INVALID_MATCH_TRANSITION,
-            'A walkover correction must name the forfeiting team',
+            'Koreksi walkover harus menyebut tim yang tidak hadir',
             { matchId: match.id },
           ),
         );
@@ -106,7 +106,7 @@ export function correctMatch(
         return err(
           domainError(
             DomainErrorCode.INVALID_MATCH_TRANSITION,
-            'A retirement or disqualification correction must name the affected team',
+            'Koreksi mundur atau diskualifikasi harus menyebut timnya',
             { matchId: match.id },
           ),
         );
@@ -148,7 +148,7 @@ export function correctMatch(
       return err(
         domainError(
           DomainErrorCode.INVALID_MATCH_TRANSITION,
-          `Unsupported correction result type "${String(input.resultType)}"`,
+          `Jenis hasil koreksi tidak didukung: "${String(input.resultType)}"`,
           { matchId: match.id },
         ),
       );
@@ -169,7 +169,7 @@ function correctToNormal(
     return err(
       domainError(
         DomainErrorCode.SET_NOT_WON,
-        'The corrected sets do not decide the match',
+        'Skor koreksi belum menentukan pemenang',
         { matchId: match.id },
       ),
     );
@@ -202,7 +202,7 @@ function rebuildSets(
     return err(
       domainError(
         DomainErrorCode.TOO_MANY_SETS,
-        `A best-of-${match.scoringRules.bestOf} match cannot have ${sets.length} sets`,
+        `Pertandingan best of ${match.scoringRules.bestOf} tidak bisa punya ${sets.length} gim`,
         { matchId: match.id, bestOf: match.scoringRules.bestOf, provided: sets.length },
       ),
     );
@@ -217,7 +217,7 @@ function rebuildSets(
       return err(
         domainError(
           DomainErrorCode.INVALID_SCORE,
-          `Set numbers must be contiguous from 1; found ${set.setNumber} at position ${index + 1}`,
+          `Nomor gim harus berurutan dari 1; ditemukan gim ${set.setNumber} di urutan ${index + 1}`,
           { matchId: match.id, setNumber: set.setNumber },
         ),
       );
@@ -267,7 +267,7 @@ function finish(match: Match, previousWinnerTeamId: TeamId | null): CorrectionRe
 function notInMatch(matchId: string, teamId: TeamId): DomainError {
   return domainError(
     DomainErrorCode.INVALID_MATCH_TRANSITION,
-    `Team "${teamId}" is not in match "${matchId}"`,
+    `Tim ini tidak bermain di pertandingan ini`,
     { matchId, teamId },
   );
 }

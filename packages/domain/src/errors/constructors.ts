@@ -29,7 +29,7 @@ export function setNotWon(
 ): DomainError {
   return domainError(
     DomainErrorCode.SET_NOT_WON,
-    `Set score ${homeScore}-${awayScore} does not satisfy the set win condition`,
+    `Skor gim ${homeScore}-${awayScore} belum memenuhi syarat menang gim`,
     { homeScore, awayScore, ...details },
   );
 }
@@ -41,7 +41,7 @@ export function scoreExceedsCap(
 ): DomainError {
   return domainError(
     DomainErrorCode.SCORE_EXCEEDS_CAP,
-    `Set score ${homeScore}-${awayScore} exceeds the maximum of ${maxPoints}`,
+    `Skor gim ${homeScore}-${awayScore} melebihi batas maksimal ${maxPoints}`,
     { homeScore, awayScore, maxPoints },
   );
 }
@@ -54,7 +54,7 @@ export function invalidMatchTransition(
 ): DomainError {
   return domainError(
     DomainErrorCode.INVALID_MATCH_TRANSITION,
-    `Cannot apply "${command}" to a match in state "${from}": ${reason}`,
+    `Aksi tidak bisa dilakukan: ${reason}`,
     { from, command, reason, ...details },
   );
 }
@@ -67,7 +67,7 @@ export function invalidStateTransition(
 ): DomainError {
   return domainError(
     DomainErrorCode.INVALID_STATE_TRANSITION,
-    `Cannot move ${entity} from "${from}" to "${to}": ${reason}`,
+    `Tahap tidak bisa diubah: ${reason}`,
     { entity, from, to, reason },
   );
 }
@@ -82,7 +82,7 @@ export function invalidDraw(
 export function insufficientTeams(actual: number, required: number): DomainError {
   return domainError(
     DomainErrorCode.INSUFFICIENT_TEAMS,
-    `Not enough teams: ${actual} provided, at least ${required} required`,
+    `Tim belum cukup: ada ${actual}, dibutuhkan minimal ${required}`,
     { actual, required },
   );
 }
@@ -94,7 +94,7 @@ export function unresolvedTieBlocksQualification(
 ): DomainError {
   return domainError(
     DomainErrorCode.UNRESOLVED_TIE_BLOCKS_QUALIFICATION,
-    `An unresolved tie in group "${groupId}" spans the qualification cut-off`,
+    `Ada hasil seri di batas lolos grup yang belum diputuskan`,
     { groupId, teamIds: [...teamIds], tieGroupId },
   );
 }
@@ -102,7 +102,7 @@ export function unresolvedTieBlocksQualification(
 export function insufficientQualifiers(actual: number, required: number): DomainError {
   return domainError(
     DomainErrorCode.INSUFFICIENT_QUALIFIERS,
-    `Not enough qualifiers to build a bracket: ${actual} resolved, at least ${required} required`,
+    `Tim lolos belum cukup untuk membuat bagan: ada ${actual}, dibutuhkan minimal ${required}`,
     { actual, required },
   );
 }
@@ -122,7 +122,7 @@ export function invalidTeamState(
 }
 
 export function notFound(entity: string, id: string): DomainError {
-  return domainError(DomainErrorCode.NOT_FOUND, `${entity} "${id}" was not found`, {
+  return domainError(DomainErrorCode.NOT_FOUND, `Data ${entity} tidak ditemukan`, {
     entity,
     id,
   });
@@ -131,7 +131,7 @@ export function notFound(entity: string, id: string): DomainError {
 export function unsupportedStrategy(kind: string, strategy: string): DomainError {
   return domainError(
     DomainErrorCode.UNSUPPORTED_STRATEGY,
-    `${kind} strategy "${strategy}" is not implemented in V1`,
+    `Strategi ${kind} "${strategy}" belum tersedia`,
     { kind, strategy },
   );
 }

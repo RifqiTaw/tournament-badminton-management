@@ -6,10 +6,14 @@ import {
   isoDateSchema,
   isoDateTimeSchema,
   nonEmptyTextSchema,
+  positiveIntSchema,
   reasonSchema,
   slugSchema,
 } from '../common/primitives.js';
 import { courtStatusSchema, tournamentStatusSchema } from '../enums.js';
+
+/** Minutes a scheduled match is assumed to keep its court busy (court clash checks). */
+export const matchDurationMinutesSchema = positiveIntSchema.min(5).max(240);
 
 /**
  * Tournament resources (api-design.md §5.1).
@@ -44,7 +48,7 @@ export const updateCourtRequestSchema = z
     status: courtStatusSchema.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   });
 export type UpdateCourtRequest = z.infer<typeof updateCourtRequestSchema>;
 
@@ -85,6 +89,8 @@ export const adminTournamentDetailSchema = tournamentDetailSchema.extend({
   hasBeenReopened: z.boolean(),
   createdBy: entityIdSchema.nullable(),
   communityId: entityIdSchema,
+  /** Estimated length of one match: how long a scheduled match occupies its court. */
+  matchDurationMinutes: matchDurationMinutesSchema,
   /** The TMS event this tournament was imported from, if any. */
   tms: z.object({ eventId: z.number().int().min(0), lastSyncedAt: isoDateTimeSchema }).nullable(),
 });
@@ -110,7 +116,7 @@ export const createTournamentRequestSchema = z
       body.startDate === undefined ||
       body.endDate === undefined ||
       body.endDate >= body.startDate,
-    { message: 'endDate must not be before startDate', path: ['endDate'] },
+    { message: 'Tanggal selesai tidak boleh sebelum tanggal mulai', path: ['endDate'] },
   );
 export type CreateTournamentRequest = z.infer<typeof createTournamentRequestSchema>;
 
@@ -123,16 +129,17 @@ export const updateTournamentRequestSchema = z
     venue: z.string().max(200).optional(),
     organizerName: z.string().max(200).optional(),
     timezone: z.string().min(1).max(64).optional(),
+    matchDurationMinutes: matchDurationMinutesSchema.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   })
   .refine(
     (body) =>
       body.startDate === undefined ||
       body.endDate === undefined ||
       body.endDate >= body.startDate,
-    { message: 'endDate must not be before startDate', path: ['endDate'] },
+    { message: 'Tanggal selesai tidak boleh sebelum tanggal mulai', path: ['endDate'] },
   );
 export type UpdateTournamentRequest = z.infer<typeof updateTournamentRequestSchema>;
 

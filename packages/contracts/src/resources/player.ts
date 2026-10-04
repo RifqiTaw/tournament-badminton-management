@@ -102,7 +102,7 @@ const privateProfileFields = {
 
 export const upsertCommunityPlayerProfileRequestSchema = z
   .object(privateProfileFields)
-  .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
+  .refine((body) => Object.keys(body).length > 0, { message: 'Isi minimal satu data' });
 export type UpsertCommunityPlayerProfileRequest = z.infer<typeof upsertCommunityPlayerProfileRequestSchema>;
 
 const existingClubSelection = z.object({ kind: z.literal('EXISTING'), clubId: entityIdSchema });
@@ -156,7 +156,7 @@ export const updatePlayerRequestSchema = z
     city: optionalLabel(200).nullable().optional(),
     country: optionalLabel(100).nullable().optional(),
   })
-  .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
+  .refine((body) => Object.keys(body).length > 0, { message: 'Isi minimal satu data' });
 export type UpdatePlayerRequest = z.infer<typeof updatePlayerRequestSchema>;
 
 /** `POST /admin/players/:id/affiliations?communityId=` — steward only. */

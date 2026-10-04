@@ -51,7 +51,7 @@ export const createRegistrationRequestSchema = z
     notes: z.string().max(2000).optional(),
   })
   .refine((body) => body.playerTwoId === undefined || body.playerTwoId !== body.playerOneId, {
-    message: 'A player cannot partner themselves',
+    message: 'Pemain tidak bisa berpasangan dengan dirinya sendiri',
     path: ['playerTwoId'],
   });
 export type CreateRegistrationRequest = z.infer<typeof createRegistrationRequestSchema>;
@@ -62,7 +62,7 @@ export const updateRegistrationRequestSchema = z
     notes: z.string().max(2000).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   });
 export type UpdateRegistrationRequest = z.infer<typeof updateRegistrationRequestSchema>;
 

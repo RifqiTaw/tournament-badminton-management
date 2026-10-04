@@ -1,6 +1,7 @@
 'use client';
 
-import { scheduleMatchRequestSchema } from '@tournament/contracts';
+import { scheduleMatchRequestSchema, schedulesClash, type Court, type MatchSummary } from '@tournament/contracts';
+import { AlertTriangle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { Feedback, errorMessage } from '@/components/admin/feedback';
@@ -18,6 +19,9 @@ import { useAdminMutation, useAdminResource } from '@/hooks/use-admin-resource';
 import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation';
 import { adminApi } from '@/lib/api/admin';
 import { communitiesApi } from '@/lib/api/communities';
+import { communityRoleLabel, matchStatusLabel } from '@/lib/labels';
+
+const OPEN_STATUSES: readonly MatchSummary['status'][] = ['SCHEDULED', 'READY', 'IN_PROGRESS'];
 
 export function MatchDetailView({ matchId }: { matchId: string }) {
   const { api, currentCommunityId } = useAuth();
@@ -29,8 +33,15 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
       currentCommunityId ? communitiesApi.members.list(api, currentCommunityId).then((page) => page.data) : Promise.resolve([]),
       loadMatchLookups(api, { categoryId: match.categoryId }),
     ]);
-    const courts = lookups ? (await adminApi.courts.list(api, lookups.tournamentId)).data : [];
-    return { match, members, courts, lookups };
+    // The tournament's other bookings and its match length tell which courts are free.
+    const [courts, bookings, tournament] = lookups
+      ? await Promise.all([
+          adminApi.courts.list(api, lookups.tournamentId).then((page) => page.data),
+          adminApi.matches.list(api, { tournamentId: lookups.tournamentId }).then((page) => page.data),
+          adminApi.tournaments.get(api, lookups.tournamentId),
+        ])
+      : [[], [], null];
+    return { match, members, courts, bookings, durationMinutes: tournament?.matchDurationMinutes ?? 30, lookups };
   }, [api, currentCommunityId, matchId]);
   useRealtimeInvalidation({ scope: 'MATCH', id: matchId }, () => { void resource.reload(); }, resource.data?.match.revision);
   const mutation = useAdminMutation();
@@ -38,16 +49,47 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
   const [scheduledAt, setScheduledAt] = useState('');
   const [scorerId, setScorerId] = useState('');
   useEffect(() => { if (resource.data) { setCourtId(resource.data.match.courtId ?? ''); setScheduledAt(resource.data.match.scheduledAt ? toLocalInput(resource.data.match.scheduledAt) : ''); setScorerId(resource.data.match.assignedScorerId ?? ''); } }, [resource.data]);
-  if (!resource.data) return resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Loading match…" />;
-  const { match, courts, members, lookups } = resource.data;
-  const team = (id: string | null) => (id === null ? 'To be decided' : lookups?.teams.get(id) ?? 'Unknown team');
-  const courtName = match.courtId ? lookups?.courts.get(match.courtId) ?? 'Court' : 'No court';
-  const categoryName = lookups?.categories.get(match.categoryId) ?? 'Category';
+  if (!resource.data) return resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Memuat pertandingan…" />;
+  const { match, courts, bookings, durationMinutes, members, lookups } = resource.data;
+  const team = (id: string | null) => (id === null ? 'Belum ditentukan' : lookups?.teams.get(id) ?? 'Tim tidak dikenal');
+  const courtName = match.courtId ? lookups?.courts.get(match.courtId) ?? 'Lapangan' : 'Belum ada lapangan';
+  const categoryName = lookups?.categories.get(match.categoryId) ?? 'Kategori';
 
-  async function saveSchedule() { const parsed = scheduleMatchRequestSchema.safeParse({ courtId: courtId || null, scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : null }); if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Invalid schedule')), ''); return; } const updated = await mutation.run(() => adminApi.matches.schedule(api, match.id, parsed.data), 'Match schedule saved.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
-  async function assignScorer() { const updated = await mutation.run(() => adminApi.matches.assignScorer(api, match.id, { userId: scorerId || null }), 'Scorer assignment saved.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
+  const startIso = scheduledAt ? new Date(scheduledAt).toISOString() : null;
+  const others = bookings.filter((booking) => booking.id !== match.id && OPEN_STATUSES.includes(booking.status) && booking.scheduledAt !== null);
+  const range = (iso: string) => `${clock(iso)}–${clock(new Date(new Date(iso).getTime() + durationMinutes * 60_000).toISOString())}`;
+  const availability = (court: Court): { usable: boolean; note: string } => {
+    if (court.status === 'UNAVAILABLE') return { usable: false, note: 'ditutup' };
+    const clash = startIso === null ? undefined : others.find((booking) => booking.courtId === court.id && schedulesClash(booking.scheduledAt!, startIso, durationMinutes));
+    if (clash) return { usable: false, note: `terpakai ${range(clash.scheduledAt!)}` };
+    if (court.status === 'IN_USE') return { usable: true, note: 'sedang dipakai sekarang' };
+    return { usable: true, note: startIso === null ? 'tersedia' : 'kosong di jam ini' };
+  };
+  const selectedCourt = courts.find((court) => court.id === courtId);
+  const selectedAvailability = selectedCourt ? availability(selectedCourt) : null;
+  const teamIds = [match.homeTeamId, match.awayTeamId].filter((id): id is string => id !== null);
+  const teamClash = startIso === null ? undefined : others.find((booking) => schedulesClash(booking.scheduledAt!, startIso, durationMinutes) && [booking.homeTeamId, booking.awayTeamId].some((id) => id !== null && teamIds.includes(id)));
+  const freeCount = courts.filter((court) => availability(court).usable).length;
 
-  return <><PageHeading eyebrow={`${categoryName} · match management`} title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`} description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString() : 'not scheduled'} · ${courtName}`} action={<Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'default'}>{match.status === 'IN_PROGRESS' ? 'LIVE' : match.status}</Badge>} /><div className="grid gap-6 lg:grid-cols-[1fr_360px]"><div className="space-y-6"><Card><CardHeader><CardTitle>Participants and result</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2"><Stat label="Home team" value={team(match.homeTeamId)} /><Stat label="Away team" value={team(match.awayTeamId)} /><Stat label="Sets" value={`${match.homeSetsWon}–${match.awaySetsWon}`} /><Stat label="Winner" value={match.winnerTeamId ? team(match.winnerTeamId) : 'Not decided'} /></CardContent></Card><Card><CardHeader><CardTitle>Sets</CardTitle></CardHeader><CardContent>{match.sets.length === 0 ? <p className="text-sm text-slate-500">No sets played yet.</p> : <Table><TableHeader><TableRow><TableHead>Set</TableHead><TableHead>Score</TableHead><TableHead>Status</TableHead><TableHead>Winner</TableHead></TableRow></TableHeader><TableBody>{match.sets.map((set) => <TableRow key={set.setNumber}><TableCell>{set.setNumber}</TableCell><TableCell>{set.homeScore}–{set.awayScore}</TableCell><TableCell>{set.status}</TableCell><TableCell>{set.winner === 'HOME' ? team(match.homeTeamId) : set.winner === 'AWAY' ? team(match.awayTeamId) : '—'}</TableCell></TableRow>)}</TableBody></Table>}</CardContent></Card></div><div className="space-y-6"><Card><CardHeader><CardTitle>Schedule</CardTitle><CardDescription>Court and team clashes are rejected by the server.</CardDescription></CardHeader><CardContent className="space-y-4"><Field label="Court"><select className={selectClassName} value={courtId} onChange={(event) => setCourtId(event.target.value)}><option value="">Unassigned</option>{courts.map((court) => <option key={court.id} value={court.id}>{court.name} · {court.status}</option>)}</select></Field><Field label="Scheduled time"><Input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></Field><Button className="w-full" disabled={mutation.pending} onClick={() => void saveSchedule()}>Save schedule</Button></CardContent></Card><Card><CardHeader><CardTitle>Scorer assignment</CardTitle></CardHeader><CardContent className="space-y-4"><Field label="Scorer"><select className={selectClassName} value={scorerId} onChange={(event) => setScorerId(event.target.value)}><option value="">Unassigned</option>{members.map((member) => <option key={member.userId} value={member.userId}>{member.fullName} · {member.role}</option>)}</select></Field><Button className="w-full" disabled={mutation.pending} onClick={() => void assignScorer()}>Assign scorer</Button></CardContent></Card><Feedback error={mutation.error} success={mutation.success} /></div></div></>;
+  async function saveSchedule() { const parsed = scheduleMatchRequestSchema.safeParse({ courtId: courtId || null, scheduledAt: startIso }); if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Jadwal tidak valid')), ''); return; } const updated = await mutation.run(() => adminApi.matches.schedule(api, match.id, parsed.data), 'Jadwal pertandingan disimpan.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
+  async function assignScorer() { const updated = await mutation.run(() => adminApi.matches.assignScorer(api, match.id, { userId: scorerId || null }), 'Pencatat skor disimpan.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
+
+  return <><PageHeading eyebrow={`${categoryName} · kelola pertandingan`} title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`} description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString('id-ID') : 'belum dijadwalkan'} · ${courtName}`} action={<Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'default'}>{matchStatusLabel[match.status]}</Badge>} /><div className="grid gap-6 lg:grid-cols-[1fr_360px]"><div className="space-y-6"><Card><CardHeader><CardTitle>Peserta dan hasil</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2"><Stat label="Tim kandang" value={team(match.homeTeamId)} /><Stat label="Tim tamu" value={team(match.awayTeamId)} /><Stat label="Gim" value={`${match.homeSetsWon}–${match.awaySetsWon}`} /><Stat label="Pemenang" value={match.winnerTeamId ? team(match.winnerTeamId) : 'Belum ada'} /></CardContent></Card><Card><CardHeader><CardTitle>Skor per gim</CardTitle></CardHeader><CardContent>{match.sets.length === 0 ? <p className="text-sm text-slate-500">Belum ada gim yang dimainkan.</p> : <Table><TableHeader><TableRow><TableHead>Gim</TableHead><TableHead>Skor</TableHead><TableHead>Status</TableHead><TableHead>Pemenang</TableHead></TableRow></TableHeader><TableBody>{match.sets.map((set) => <TableRow key={set.setNumber}><TableCell>{set.setNumber}</TableCell><TableCell>{set.homeScore}–{set.awayScore}</TableCell><TableCell>{set.status === 'COMPLETED' ? 'Selesai' : 'Berjalan'}</TableCell><TableCell>{set.winner === 'HOME' ? team(match.homeTeamId) : set.winner === 'AWAY' ? team(match.awayTeamId) : '—'}</TableCell></TableRow>)}</TableBody></Table>}</CardContent></Card></div><div className="space-y-6"><Card><CardHeader><CardTitle>Jadwal</CardTitle><CardDescription>Isi jam dulu, lalu pilih lapangan. Lapangan yang ditutup atau sudah terpakai di jam itu tidak bisa dipilih. Satu pertandingan diperkirakan {durationMinutes} menit (bisa diubah di halaman turnamen).</CardDescription></CardHeader><CardContent className="space-y-4">
+    <Field label="Jam main"><Input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></Field>
+    <Field label="Lapangan" hint={startIso === null ? 'Isi jam main agar bentrok jadwal ikut dicek.' : `${freeCount} dari ${courts.length} lapangan bisa dipakai di jam ini.`}><select className={selectClassName} value={courtId} onChange={(event) => setCourtId(event.target.value)}><option value="">Belum ditentukan</option>{courts.map((court) => { const state = availability(court); return <option key={court.id} value={court.id} disabled={!state.usable && court.id !== courtId}>{court.name} — {state.note}</option>; })}</select></Field>
+    {selectedAvailability && !selectedAvailability.usable && <ScheduleWarning>{selectedCourt!.name} {selectedAvailability.note}. Pilih lapangan lain{selectedCourt!.status === 'UNAVAILABLE' ? ', atau buka lagi lapangan ini di halaman Lapangan' : ' atau ganti jam'}.</ScheduleWarning>}
+    {teamClash && <ScheduleWarning>Salah satu tim sudah dijadwalkan main pukul {range(teamClash.scheduledAt!)} ({lookups?.categories.get(teamClash.categoryId) ?? 'kategori lain'} · {teamClash.roundLabel}).</ScheduleWarning>}
+    <Button className="w-full" disabled={mutation.pending} onClick={() => void saveSchedule()}>Simpan jadwal</Button>
+  </CardContent></Card><Card><CardHeader><CardTitle>Pencatat skor</CardTitle></CardHeader><CardContent className="space-y-4"><Field label="Pencatat skor"><select className={selectClassName} value={scorerId} onChange={(event) => setScorerId(event.target.value)}><option value="">Belum ditentukan</option>{members.map((member) => <option key={member.userId} value={member.userId}>{member.fullName} · {communityRoleLabel[member.role]}</option>)}</select></Field><Button className="w-full" disabled={mutation.pending} onClick={() => void assignScorer()}>Simpan pencatat skor</Button></CardContent></Card><Feedback error={mutation.error} success={mutation.success} /></div></div></>;
+}
+
+function ScheduleWarning({ children }: { children: React.ReactNode }) {
+  return <p role="alert" className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /><span>{children}</span></p>;
+}
+
+/** "10.30" in the organiser's local time, matching the datetime input. */
+function clock(iso: string): string {
+  return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
 /** `datetime-local` wants local wall time, not the UTC slice of an ISO string. */

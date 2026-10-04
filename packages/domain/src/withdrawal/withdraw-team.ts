@@ -64,7 +64,7 @@ export function planWithdrawal(
 
   if (team.status === TeamStatus.WITHDRAWN) {
     return err(
-      invalidTeamState(`Team "${team.id}" has already withdrawn`, { teamId: team.id }),
+      invalidTeamState(`Tim ini sudah mengundurkan diri`, { teamId: team.id }),
     );
   }
 
@@ -72,7 +72,7 @@ export function planWithdrawal(
     return err(
       domainError(
         DomainErrorCode.UNSUPPORTED_STRATEGY,
-        'VOID_ALL_RESULTS is documented as a configuration option but is not implemented in V1',
+        'Opsi membatalkan semua hasil belum tersedia',
         { policy },
       ),
     );
@@ -115,7 +115,7 @@ export function planWithdrawal(
   if (hasPlayed) {
     warnings.push({
       code: 'TEAM_HAD_PLAYED_MATCHES',
-      message: `Team "${team.id}" had already played; those results stand and remaining fixtures become walkovers`,
+      message: `Tim ini sudah pernah bertanding; hasil itu tetap berlaku dan sisa pertandingannya menjadi walkover`,
       details: { teamId: team.id, playedMatches: matchesLeftUnchanged.length },
     });
   }
@@ -126,7 +126,7 @@ export function planWithdrawal(
       if (remaining - 1 < 2) {
         warnings.push({
           code: 'GROUP_NO_LONGER_VIABLE',
-          message: `Group "${groupId}" will have fewer than 2 active teams; qualification from it is degraded`,
+          message: `Grup ini akan berisi kurang dari 2 tim aktif; kualifikasi dari grup ini terganggu`,
           details: { groupId, remainingActive: remaining - 1 },
         });
       }

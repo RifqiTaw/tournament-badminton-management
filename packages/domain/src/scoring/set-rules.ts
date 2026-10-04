@@ -65,12 +65,12 @@ export function validateLiveSetScore(
 ): Result<void, DomainError> {
   if (!Number.isInteger(homeScore) || !Number.isInteger(awayScore)) {
     return err(
-      invalidScore('Scores must be integers', { homeScore, awayScore }),
+      invalidScore('Skor harus bilangan bulat', { homeScore, awayScore }),
     );
   }
   if (homeScore < 0 || awayScore < 0) {
     return err(
-      invalidScore('Scores must not be negative', { homeScore, awayScore }),
+      invalidScore('Skor tidak boleh negatif', { homeScore, awayScore }),
     );
   }
   if (rules.maxPoints !== null && (homeScore > rules.maxPoints || awayScore > rules.maxPoints)) {
@@ -94,7 +94,7 @@ export function validateCompletedSetScore(
 
   if (homeScore === awayScore) {
     return err(
-      invalidScore(`A completed set cannot be tied at ${homeScore}-${awayScore}`, {
+      invalidScore(`Gim yang selesai tidak boleh seri ${homeScore}-${awayScore}`, {
         homeScore,
         awayScore,
       }),

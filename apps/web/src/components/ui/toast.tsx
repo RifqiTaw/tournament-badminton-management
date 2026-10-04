@@ -48,7 +48,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       >
         {item.kind === 'success' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertCircle className="mt-0.5 size-4 shrink-0" />}
         <p className="flex-1">{item.message}</p>
-        <button type="button" aria-label="Dismiss notification" className="rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => dismiss(item.id)}><X className="size-3.5" /></button>
+        <button type="button" aria-label="Tutup notifikasi" className="rounded p-0.5 opacity-60 hover:opacity-100" onClick={() => dismiss(item.id)}><X className="size-3.5" /></button>
       </div>)}
     </div>
   </ToastContext.Provider>;

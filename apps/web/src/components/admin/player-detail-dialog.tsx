@@ -49,13 +49,13 @@ function PlayerDetailBody({ api, communityId, communityName, playerId, onChanged
     return { player, profile };
   }, [api, communityId, playerId]);
 
-  if (resource.loading && !resource.data) return <LoadingState label="Loading player…" />;
+  if (resource.loading && !resource.data) return <LoadingState label="Memuat pemain…" />;
   if (resource.error || !resource.data) return <ErrorState description={errorMessage(resource.error)} />;
   const { player, profile } = resource.data;
   const accept = (updated: PlayerDirectoryDetail) => { resource.setData({ player: updated, profile }); onChanged(updated); };
 
   return <>
-    <DialogHeader><DialogTitle>{player.fullName}</DialogTitle><DialogDescription>Master player {player.isManagedByActingCommunity ? '· managed by this community' : '· managed by another community'}</DialogDescription></DialogHeader>
+    <DialogHeader><DialogTitle>{player.fullName}</DialogTitle><DialogDescription>Data pemain {player.isManagedByActingCommunity ? '· dikelola komunitas ini' : '· dikelola komunitas lain'}</DialogDescription></DialogHeader>
     <div className="max-h-[70vh] space-y-6 overflow-y-auto px-1">
       <SharedSection api={api} communityId={communityId} player={player} onSaved={accept} />
       <AffiliationSection api={api} communityId={communityId} player={player} onSaved={accept} />
@@ -72,22 +72,22 @@ function SharedSection({ api, communityId, player, onSaved }: { api: ApiClient; 
   async function save(event: FormEvent) {
     event.preventDefault();
     const parsed = updatePlayerRequestSchema.safeParse({ fullName: form.fullName, displayName: nullable(form.displayName), gradeLabel: nullable(form.gradeLabel), gradeScheme: nullable(form.gradeScheme), city: nullable(form.city), country: nullable(form.country) });
-    if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Invalid player')), ''); return; }
-    const updated = await mutation.run(() => adminApi.players.update(api, player.id, communityId, parsed.data), 'Shared information saved.');
+    if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Data pemain tidak valid')), ''); return; }
+    const updated = await mutation.run(() => adminApi.players.update(api, player.id, communityId, parsed.data), 'Data pemain disimpan.');
     if (updated) onSaved(updated);
   }
 
-  return <section aria-label="Shared player information" className="space-y-3">
-    <div className="flex items-center justify-between"><h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Shared player information</h3>{editable ? <Badge>Managed by this community</Badge> : <Badge variant="outline">Read-only</Badge>}</div>
-    {!editable && <p className="text-xs text-slate-500">Another community maintains this player&apos;s shared identity. You can still register the player and keep your own private information.</p>}
+  return <section aria-label="Data pemain bersama" className="space-y-3">
+    <div className="flex items-center justify-between"><h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Data pemain (terlihat semua komunitas)</h3>{editable ? <Badge>Dikelola komunitas ini</Badge> : <Badge variant="outline">Hanya baca</Badge>}</div>
+    {!editable && <p className="text-xs text-slate-500">Data utama pemain ini dikelola komunitas lain. Anda tetap bisa mendaftarkan pemain ini dan menyimpan data pribadi sendiri.</p>}
     <form className="grid gap-3 sm:grid-cols-2" onSubmit={save}>
-      <Field label="Full name"><Input disabled={!editable} value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} /></Field>
-      <Field label="Display name"><Input disabled={!editable} value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /></Field>
+      <Field label="Nama lengkap"><Input disabled={!editable} value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} /></Field>
+      <Field label="Nama tampilan"><Input disabled={!editable} value={form.displayName} onChange={(event) => setForm({ ...form, displayName: event.target.value })} /></Field>
       <Field label="Grade"><Input disabled={!editable} value={form.gradeLabel} onChange={(event) => setForm({ ...form, gradeLabel: event.target.value })} /></Field>
-      <Field label="Grade scheme"><Input disabled={!editable} value={form.gradeScheme} onChange={(event) => setForm({ ...form, gradeScheme: event.target.value })} /></Field>
-      <Field label="City"><Input disabled={!editable} value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} /></Field>
-      <Field label="Country"><Input disabled={!editable} value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></Field>
-      {editable && <div className="sm:col-span-2 space-y-2"><Feedback error={mutation.error} success={mutation.success} /><Button disabled={mutation.pending} type="submit">{mutation.pending ? 'Saving…' : 'Save shared information'}</Button></div>}
+      <Field label="Sistem grade"><Input disabled={!editable} value={form.gradeScheme} onChange={(event) => setForm({ ...form, gradeScheme: event.target.value })} /></Field>
+      <Field label="Kota"><Input disabled={!editable} value={form.city} onChange={(event) => setForm({ ...form, city: event.target.value })} /></Field>
+      <Field label="Negara"><Input disabled={!editable} value={form.country} onChange={(event) => setForm({ ...form, country: event.target.value })} /></Field>
+      {editable && <div className="sm:col-span-2 space-y-2"><Feedback error={mutation.error} success={mutation.success} /><Button disabled={mutation.pending} type="submit">{mutation.pending ? 'Menyimpan…' : 'Simpan data pemain'}</Button></div>}
     </form>
   </section>;
 }
@@ -100,24 +100,24 @@ function AffiliationSection({ api, communityId, player, onSaved }: { api: ApiCli
 
   async function changeClub() {
     const selection = clubSelection(choice);
-    if (selection === null || selection.kind === 'NONE') { await mutation.run(() => Promise.reject(new Error('Select an existing club or enter a new club name.')), ''); return; }
-    const updated = await mutation.run(() => adminApi.players.addAffiliation(api, player.id, communityId, { club: selection, isPrimary: true }), 'Club updated.');
+    if (selection === null || selection.kind === 'NONE') { await mutation.run(() => Promise.reject(new Error('Pilih klub yang sudah ada atau isi nama klub baru.')), ''); return; }
+    const updated = await mutation.run(() => adminApi.players.addAffiliation(api, player.id, communityId, { club: selection, isPrimary: true }), 'Klub diperbarui.');
     if (updated) { onSaved(updated); setChoice({ ...noClub, mode: 'EXISTING' }); }
   }
 
   async function setIndependent() {
     if (current === null) return;
-    const updated = await mutation.run(() => adminApi.players.endAffiliation(api, player.id, current.id, communityId), 'Player is now independent.');
+    const updated = await mutation.run(() => adminApi.players.endAffiliation(api, player.id, current.id, communityId), 'Pemain sekarang tanpa klub.');
     if (updated) onSaved(updated);
   }
 
-  return <section aria-label="Club affiliation" className="space-y-3">
-    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Club affiliation</h3>
-    <p className="text-sm">Current club: <span className="font-semibold">{clubText(player.club)}</span></p>
-    {player.affiliations.length > 0 && <ul className="space-y-1 text-xs text-slate-500">{player.affiliations.map((affiliation) => <li key={affiliation.id}>{affiliation.club.name}{affiliation.isPrimary ? '' : ' (secondary)'} · since {affiliation.startedAt.slice(0, 10)}{affiliation.endedAt ? ` · ended ${affiliation.endedAt.slice(0, 10)}` : ' · current'}</li>)}</ul>}
+  return <section aria-label="Klub pemain" className="space-y-3">
+    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Klub</h3>
+    <p className="text-sm">Klub saat ini: <span className="font-semibold">{clubText(player.club)}</span></p>
+    {player.affiliations.length > 0 && <ul className="space-y-1 text-xs text-slate-500">{player.affiliations.map((affiliation) => <li key={affiliation.id}>{affiliation.club.name}{affiliation.isPrimary ? '' : ' (tambahan)'} · sejak {affiliation.startedAt.slice(0, 10)}{affiliation.endedAt ? ` · berakhir ${affiliation.endedAt.slice(0, 10)}` : ' · saat ini'}</li>)}</ul>}
     {editable && <div className="space-y-2">
       <ClubField api={api} communityId={communityId} value={choice} onChange={setChoice} allowNone={false} />
-      <div className="flex flex-wrap gap-2"><Button type="button" disabled={mutation.pending} onClick={() => void changeClub()}>Change club</Button>{current && <Button type="button" variant="outline" disabled={mutation.pending} onClick={() => void setIndependent()}>Set independent</Button>}</div>
+      <div className="flex flex-wrap gap-2"><Button type="button" disabled={mutation.pending} onClick={() => void changeClub()}>Ganti klub</Button>{current && <Button type="button" variant="outline" disabled={mutation.pending} onClick={() => void setIndependent()}>Jadikan tanpa klub</Button>}</div>
       <Feedback error={mutation.error} success={mutation.success} />
     </div>}
   </section>;
@@ -130,18 +130,18 @@ function PrivateSection({ api, communityId, communityName, playerId, profile, on
   async function save(event: FormEvent) {
     event.preventDefault();
     const parsed = upsertCommunityPlayerProfileRequestSchema.safeParse({ contactEmail: nullable(form.contactEmail), contactPhone: nullable(form.contactPhone), birthDate: nullable(form.birthDate), gender: nullable(form.gender), notes: nullable(form.notes) });
-    if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Invalid private information')), ''); return; }
-    const saved = await mutation.run(() => adminApi.players.saveProfile(api, communityId, playerId, parsed.data), 'Private information saved.');
+    if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Data pribadi tidak valid')), ''); return; }
+    const saved = await mutation.run(() => adminApi.players.saveProfile(api, communityId, playerId, parsed.data), 'Data pribadi disimpan.');
     if (saved) onSaved(saved);
   }
 
-  return <section aria-label={`Private information for ${communityName}`} className="space-y-3">
-    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Private information for {communityName}</h3>
-    <p className="text-xs text-slate-500">Only admins of {communityName} can see this. It is never shared with other communities or copied into registrations.</p>
+  return <section aria-label={`Data pribadi untuk ${communityName}`} className="space-y-3">
+    <h3 className="text-sm font-bold uppercase tracking-wider text-slate-500">Data pribadi untuk {communityName}</h3>
+    <p className="text-xs text-slate-500">Hanya admin {communityName} yang bisa melihat ini. Data ini tidak pernah dibagikan ke komunitas lain atau disalin ke pendaftaran.</p>
     <form className="space-y-3" onSubmit={save}>
       <PrivateFields value={form} onChange={setForm} />
       <Feedback error={mutation.error} success={mutation.success} />
-      <Button disabled={mutation.pending} type="submit" variant="outline">{mutation.pending ? 'Saving…' : 'Save private information'}</Button>
+      <Button disabled={mutation.pending} type="submit" variant="outline">{mutation.pending ? 'Menyimpan…' : 'Simpan data pribadi'}</Button>
     </form>
   </section>;
 }

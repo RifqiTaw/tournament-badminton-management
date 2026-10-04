@@ -24,7 +24,7 @@ import { runTournament, strengthScript } from '../support/tournament-runner.js';
  *
  *   15 teams, 3 groups of 5, single round robin  -> 30 group matches
  *   top 1 per group plus the best runner-up      -> 4 qualifiers
- *   bracket of 4: Semi Final, Final
+ *   bracket of 4: Semifinal, Final
  *   scoring: best of 5, 15 points, win by 2, no cap
  *
  * THIS IS THE GENERICITY TEST.
@@ -238,11 +238,11 @@ describe('Scenario B — a different configuration, no code changes', () => {
       expect(result.bracket.roundCount).toBe(2);
     });
 
-    it('names the rounds Semi Final and Final', () => {
+    it('names the rounds Semifinal and Final', () => {
       const names = result.bracket.rounds
         .filter((round) => round.hasMatches)
         .map((round) => round.name);
-      expect(names).toEqual(['Semi Final', 'Final']);
+      expect(names).toEqual(['Semifinal', 'Final']);
     });
 
     it('plays 3 knockout matches: 2 + 1', () => {

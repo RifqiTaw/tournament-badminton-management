@@ -210,14 +210,14 @@ export function requireTenantAdmin(
   const resolved: FieldSource = typeof source === 'string' ? { in: 'params', field: source } : source;
   return async (request, _response, next) => {
     try {
-      if (request.principal === undefined) fail('UNAUTHORIZED', 'Authentication is required');
+      if (request.principal === undefined) fail('UNAUTHORIZED', 'Silakan masuk terlebih dahulu');
       const id = readField(request, resolved);
-      if (id === undefined) fail('VALIDATION_FAILED', `${resolved.field} is required`);
+      if (id === undefined) fail('VALIDATION_FAILED', `${resolved.field} wajib diisi`);
       const communityId = await resolveCommunityId(context.db, kind, id);
-      if (communityId === undefined) fail('NOT_FOUND', 'The requested resource was not found');
+      if (communityId === undefined) fail('NOT_FOUND', 'Data yang diminta tidak ditemukan');
       const role = await getMembershipRole(context.db, request.principal.id, communityId);
       if (role === undefined || !COMMUNITY_ADMIN_ROLES.includes(role)) {
-        fail('FORBIDDEN', 'The current community role cannot perform this action');
+        fail('FORBIDDEN', 'Peran Anda di komunitas ini tidak boleh melakukan aksi ini');
       }
       request.communityId = communityId;
       request.communityRole = role;
@@ -248,12 +248,12 @@ export function requireCommunityRole(
   const resolved: CommunityIdSource = typeof source === 'string' ? { in: 'params', field: source } : source;
   return async (request, _response, next) => {
     try {
-      if (request.principal === undefined) fail('UNAUTHORIZED', 'Authentication is required');
+      if (request.principal === undefined) fail('UNAUTHORIZED', 'Silakan masuk terlebih dahulu');
       const communityId = readField(request, resolved);
-      if (communityId === undefined) fail('VALIDATION_FAILED', `${resolved.field} is required`);
+      if (communityId === undefined) fail('VALIDATION_FAILED', `${resolved.field} wajib diisi`);
       const role = await getMembershipRole(context.db, request.principal.id, communityId);
       if (role === undefined || !allowed.includes(role)) {
-        fail('FORBIDDEN', 'The current community role cannot perform this action');
+        fail('FORBIDDEN', 'Peran Anda di komunitas ini tidak boleh melakukan aksi ini');
       }
       request.communityId = communityId;
       request.communityRole = role;

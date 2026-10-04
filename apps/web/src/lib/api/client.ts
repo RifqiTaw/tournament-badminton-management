@@ -143,10 +143,10 @@ export class ApiClient {
       });
     } catch (cause) {
       if (controller.signal.aborted && !sourceSignal?.aborted) {
-        throw new ApiNetworkError('TIMEOUT', 'The request timed out. Check the connection and retry.');
+        throw new ApiNetworkError('TIMEOUT', 'Permintaan terlalu lama. Periksa koneksi lalu coba lagi.');
       }
       if (cause instanceof Error && cause.name === 'AbortError') throw cause;
-      throw new ApiNetworkError('NETWORK', 'The API could not be reached. Check the connection and retry.');
+      throw new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi. Periksa koneksi lalu coba lagi.');
     } finally {
       clearTimeout(timeout);
       sourceSignal?.removeEventListener('abort', abortFromSource);

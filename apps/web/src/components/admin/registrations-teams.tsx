@@ -40,6 +40,11 @@ import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import type { ApiClient } from "@/lib/api/client";
+import {
+  paymentStatusLabel,
+  registrationStatusLabel,
+  teamStatusLabel,
+} from "@/lib/labels";
 
 interface RegistrationData {
   communityId: string;
@@ -92,13 +97,13 @@ export function RegistrationsTeams({
   const [form, setForm] = useState({ paymentStatus: "UNPAID", notes: "" });
 
   if (resource.loading && !resource.data)
-    return <LoadingState label="Loading registrations and teams…" />;
+    return <LoadingState label="Memuat pendaftaran dan tim…" />;
   if (resource.error || !resource.data)
     return <ErrorState description={errorMessage(resource.error)} />;
   const data = resource.data;
   const communityName =
     communities.find((community) => community.id === data.communityId)?.name ??
-    "this community";
+    "komunitas ini";
 
   async function addRegistration(event: React.FormEvent) {
     event.preventDefault();
@@ -114,7 +119,7 @@ export function RegistrationsTeams({
           Promise.reject(
             new Error(
               parsed.error.issues[0]?.message ??
-                "Select the player(s) to register",
+                "Pilih pemain yang akan didaftarkan",
             ),
           ),
         "",
@@ -124,7 +129,7 @@ export function RegistrationsTeams({
     // A player created in this flow is kept (and stays selected) even if this fails.
     const created = await mutation.run(
       () => adminApi.registrations.create(api, category.id, parsed.data),
-      "Registration added.",
+      "Pendaftaran ditambahkan.",
     );
     if (created) {
       resource.setData({
@@ -149,10 +154,10 @@ export function RegistrationsTeams({
         adminApi.registrations.refreshSnapshot(api, registration.id),
     };
     const messages = {
-      confirm: "Registration confirmed.",
-      waitlist: "Registration waitlisted.",
-      cancel: "Registration cancelled.",
-      refresh: "Player details refreshed from the master directory.",
+      confirm: "Pendaftaran dikonfirmasi.",
+      waitlist: "Pendaftaran masuk daftar tunggu.",
+      cancel: "Pendaftaran dibatalkan.",
+      refresh: "Data pemain diperbarui dari direktori pemain.",
     };
     const changed = await mutation.run(operations[action], messages[action]);
     if (changed) await resource.reload();
@@ -161,7 +166,7 @@ export function RegistrationsTeams({
   async function reject(registration: Registration, reason: string) {
     const changed = await mutation.run(
       () => adminApi.registrations.reject(api, registration.id, reason),
-      "Registration rejected.",
+      "Pendaftaran ditolak.",
     );
     if (changed) await resource.reload();
   }
@@ -170,11 +175,11 @@ export function RegistrationsTeams({
     <div className="space-y-6">
       <Card>
         <CardHeader>
-          <CardTitle>Add registration</CardTitle>
+          <CardTitle>Tambah pendaftaran</CardTitle>
           <CardDescription>
-            Search the master directory — any community&apos;s player can be
-            registered. The API enforces singles/doubles membership and
-            duplicate-player constraints.
+            Pilih pemain dari direktori — pemain dari komunitas mana pun bisa
+            didaftarkan. Server memastikan jumlah pemain tunggal/ganda benar
+            dan tidak ada pemain yang terdaftar dua kali.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -184,7 +189,7 @@ export function RegistrationsTeams({
                 api={api}
                 communityId={data.communityId}
                 communityName={communityName}
-                label="Player one"
+                label="Pemain 1"
                 value={playerOne}
                 onChange={setPlayerOne}
                 excludeIds={playerTwo ? [playerTwo.id] : []}
@@ -194,7 +199,7 @@ export function RegistrationsTeams({
                   api={api}
                   communityId={data.communityId}
                   communityName={communityName}
-                  label="Player two"
+                  label="Pemain 2"
                   value={playerTwo}
                   onChange={setPlayerTwo}
                   excludeIds={playerOne ? [playerOne.id] : []}
@@ -202,7 +207,7 @@ export function RegistrationsTeams({
               )}
             </div>
             <div className="grid gap-4 lg:grid-cols-[160px_1fr_200px]">
-              <Field label="Payment">
+              <Field label="Pembayaran">
                 <select
                   className={selectClassName}
                   value={form.paymentStatus}
@@ -210,12 +215,12 @@ export function RegistrationsTeams({
                     setForm({ ...form, paymentStatus: event.target.value })
                   }
                 >
-                  <option value="UNPAID">Unpaid</option>
-                  <option value="PAID">Paid</option>
-                  <option value="WAIVED">Waived</option>
+                  <option value="UNPAID">Belum bayar</option>
+                  <option value="PAID">Lunas</option>
+                  <option value="WAIVED">Dibebaskan</option>
                 </select>
               </Field>
-              <Field label="Notes">
+              <Field label="Catatan">
                 <Textarea
                   className="min-h-20"
                   value={form.notes}
@@ -230,7 +235,7 @@ export function RegistrationsTeams({
                   disabled={mutation.pending}
                   type="submit"
                 >
-                  {mutation.pending ? "Adding…" : "Add registration"}
+                  {mutation.pending ? "Menambahkan…" : "Tambah pendaftaran"}
                 </Button>
               </div>
             </div>
@@ -242,11 +247,10 @@ export function RegistrationsTeams({
       </Card>
       <Card>
         <CardHeader>
-          <CardTitle>Registrations</CardTitle>
+          <CardTitle>Daftar pendaftaran</CardTitle>
           <CardDescription>
-            {data.registrations.length} submitted registration
-            {data.registrations.length === 1 ? "" : "s"} · player details are
-            frozen as submitted
+            {data.registrations.length} pendaftaran · data pemain disimpan
+            sesuai saat didaftarkan
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -254,23 +258,24 @@ export function RegistrationsTeams({
             (registration) => registration.importedFrom === "TMS",
           ) && (
             <p className="mb-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
-              Registrations marked <strong>TMS</strong> are managed in the TMS
-              app: payments, pair changes and withdrawals arrive with the next
-              &ldquo;Refresh from TMS&rdquo; on the tournament page. Withdraw
-              them in TMS — one cancelled only here is added again on refresh
-              while TMS still confirms it.
+              Pendaftaran bertanda <strong>TMS</strong> sudah diverifikasi di
+              aplikasi TMS dan langsung menjadi tim. Pergantian pasangan dan
+              pengunduran diri ikut masuk saat &ldquo;Perbarui dari TMS&rdquo; di
+              halaman turnamen. Batalkan pendaftarannya di TMS — jika hanya
+              dibatalkan di sini, pendaftaran akan masuk lagi saat diperbarui
+              selama TMS masih mengonfirmasinya.
             </p>
           )}
           {data.registrations.length === 0 ? (
-            <EmptyState title="No registrations" />
+            <EmptyState title="Belum ada pendaftaran" />
           ) : (
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Players</TableHead>
+                  <TableHead>Pemain</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Payment</TableHead>
-                  <TableHead>Actions</TableHead>
+                  <TableHead>Pembayaran</TableHead>
+                  <TableHead>Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -285,18 +290,24 @@ export function RegistrationsTeams({
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline">{registration.status}</Badge>
+                      <Badge variant="outline">
+                        {registrationStatusLabel[registration.status]}
+                      </Badge>
                     </TableCell>
-                    <TableCell>{registration.paymentStatus}</TableCell>
+                    <TableCell>
+                      {registration.importedFrom === "TMS"
+                        ? "Diurus di TMS"
+                        : paymentStatusLabel[registration.paymentStatus]}
+                    </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-2">
                         {["PENDING", "WAITLISTED"].includes(
                           registration.status,
                         ) && (
                           <ConfirmAction
-                            label="Confirm"
-                            title="Confirm registration?"
-                            description="This materialises the team and freezes its members' event details."
+                            label="Konfirmasi"
+                            title="Konfirmasi pendaftaran?"
+                            description="Pendaftaran ini akan menjadi tim, dan data anggotanya untuk turnamen ini dikunci."
                             pending={mutation.pending}
                             onConfirm={() =>
                               registrationAction(registration, "confirm")
@@ -314,7 +325,7 @@ export function RegistrationsTeams({
                               void registrationAction(registration, "refresh")
                             }
                           >
-                            Refresh player details
+                            Perbarui data pemain
                           </Button>
                         )}
                         {registration.status === "PENDING" && (
@@ -326,16 +337,16 @@ export function RegistrationsTeams({
                               void registrationAction(registration, "waitlist")
                             }
                           >
-                            Waitlist
+                            Daftar tunggu
                           </Button>
                         )}
                         {!["REJECTED", "CANCELLED", "CONFIRMED"].includes(
                           registration.status,
                         ) && (
                           <ReasonAction
-                            label="Reject"
-                            title="Reject registration?"
-                            description="The reason is recorded on the registration."
+                            label="Tolak"
+                            title="Tolak pendaftaran?"
+                            description="Alasannya dicatat di pendaftaran."
                             variant="destructive"
                             pending={mutation.pending}
                             onConfirm={(reason) => reject(registration, reason)}
@@ -345,9 +356,9 @@ export function RegistrationsTeams({
                           registration.status,
                         ) && (
                           <ConfirmAction
-                            label="Cancel"
-                            title="Cancel registration?"
-                            description="Confirmed teams can only be cancelled before they have played."
+                            label="Batalkan"
+                            title="Batalkan pendaftaran?"
+                            description="Tim yang sudah terkonfirmasi hanya bisa dibatalkan sebelum bertanding."
                             variant="destructive"
                             pending={mutation.pending}
                             onConfirm={() =>
@@ -391,17 +402,17 @@ function TeamsTable({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Teams and pairs</CardTitle>
+        <CardTitle>Tim dan pasangan</CardTitle>
         <CardDescription>
-          Members come from confirmed registrations; team metadata remains
-          editable.
+          Anggota berasal dari pendaftaran yang terkonfirmasi; nama tim,
+          unggulan, dan klub tetap bisa diubah.
         </CardDescription>
       </CardHeader>
       <CardContent>
         {teams.length === 0 ? (
           <EmptyState
-            title="No confirmed teams"
-            description="Confirm a registration to materialise its team."
+            title="Belum ada tim terkonfirmasi"
+            description="Konfirmasi pendaftaran agar menjadi tim."
           />
         ) : (
           <div className="space-y-3">
@@ -450,7 +461,7 @@ function TeamRow({
     if (!parsed.success) return;
     const result = await run(
       () => adminApi.teams.update(api, team.id, parsed.data),
-      "Team updated.",
+      "Tim diperbarui.",
     );
     if (result) {
       setEditing(false);
@@ -460,7 +471,7 @@ function TeamRow({
   async function remove(reason: string, disqualify: boolean) {
     const result = await run(
       () => adminApi.teams.withdraw(api, team.id, reason, disqualify),
-      disqualify ? "Team disqualified." : "Team withdrawn.",
+      disqualify ? "Tim didiskualifikasi." : "Tim diundurkan.",
     );
     if (result) await onChanged();
   }
@@ -473,9 +484,9 @@ function TeamRow({
             <Badge
               variant={team.status === "ACTIVE" ? "default" : "destructive"}
             >
-              {team.status}
+              {teamStatusLabel[team.status]}
             </Badge>
-            {team.seed && <Badge variant="outline">Seed {team.seed}</Badge>}
+            {team.seed && <Badge variant="outline">Unggulan {team.seed}</Badge>}
           </div>
           <p className="mt-1 text-sm text-slate-500">
             {team.members
@@ -492,22 +503,22 @@ function TeamRow({
             variant="outline"
             onClick={() => setEditing(!editing)}
           >
-            Edit
+            Ubah
           </Button>
           {team.status === "ACTIVE" && (
             <ReasonAction
-              label="Withdraw"
-              title="Withdraw team?"
-              description="The server determines any affected walkovers."
+              label="Undurkan"
+              title="Undurkan tim?"
+              description="Server akan menentukan pertandingan yang menjadi walkover."
               pending={pending}
               onConfirm={(reason) => remove(reason, false)}
             />
           )}
           {team.status === "ACTIVE" && (
             <ReasonAction
-              label="Disqualify"
-              title="Disqualify team?"
-              description="This consequential action is audited and may affect fixtures."
+              label="Diskualifikasi"
+              title="Diskualifikasi tim?"
+              description="Tindakan ini dicatat di log dan bisa memengaruhi jadwal pertandingan."
               variant="destructive"
               pending={pending}
               onConfirm={(reason) => remove(reason, true)}
@@ -517,7 +528,7 @@ function TeamRow({
       </div>
       {editing && (
         <div className="mt-4 grid gap-3 sm:grid-cols-3">
-          <Field label="Display name">
+          <Field label="Nama tampilan">
             <Input
               value={form.displayName}
               onChange={(event) =>
@@ -525,7 +536,7 @@ function TeamRow({
               }
             />
           </Field>
-          <Field label="Seed">
+          <Field label="Unggulan">
             <Input
               min="1"
               type="number"
@@ -535,7 +546,7 @@ function TeamRow({
               }
             />
           </Field>
-          <Field label="Club">
+          <Field label="Klub">
             <Input
               value={form.clubName}
               onChange={(event) =>
@@ -544,7 +555,7 @@ function TeamRow({
             />
           </Field>
           <Button disabled={pending} onClick={() => void save()}>
-            Save team
+            Simpan tim
           </Button>
         </div>
       )}

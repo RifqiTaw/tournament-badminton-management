@@ -44,6 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
+import { tournamentStatusLabel } from "@/lib/labels";
 
 export function TournamentsView() {
   const { api, currentCommunityId } = useAuth();
@@ -89,7 +90,7 @@ export function TournamentsView() {
       await create.run(
         () =>
           Promise.reject(
-            new Error(parsed.error.issues[0]?.message ?? "Invalid tournament"),
+            new Error(parsed.error.issues[0]?.message ?? "Data turnamen tidak valid"),
           ),
         "",
       );
@@ -97,7 +98,7 @@ export function TournamentsView() {
     }
     const created = await create.run(
       () => adminApi.tournaments.create(api, parsed.data),
-      "Tournament created.",
+      "Turnamen dibuat.",
     );
     if (created) {
       setOpen(false);
@@ -110,12 +111,12 @@ export function TournamentsView() {
       <>
         <PageHeading
           eyebrow="Administrator"
-          title="Tournaments"
-          description="Create tournaments, monitor lifecycle status, and open each competition workspace."
+          title="Turnamen"
+          description="Buat turnamen, pantau tahapannya, dan buka ruang kerja setiap kompetisi."
         />
         <EmptyState
-          title="No community selected"
-          description="Choose or create a community before managing tournaments."
+          title="Belum memilih komunitas"
+          description="Pilih atau buat komunitas sebelum mengelola turnamen."
         />
       </>
     );
@@ -124,8 +125,8 @@ export function TournamentsView() {
     <>
       <PageHeading
         eyebrow="Administrator"
-        title="Tournaments"
-        description="Create tournaments, monitor lifecycle status, and open each competition workspace."
+        title="Turnamen"
+        description="Buat turnamen, pantau tahapannya, dan buka ruang kerja setiap kompetisi."
         action={
           <div className="flex flex-wrap gap-2">
             <TmsSyncDialog
@@ -134,7 +135,7 @@ export function TournamentsView() {
               trigger={
                 <Button variant="outline">
                   <CloudDownload className="size-4" />
-                  Sync from TMS
+                  Sinkronisasi
                 </Button>
               }
             />
@@ -142,22 +143,22 @@ export function TournamentsView() {
               <DialogTrigger asChild>
                 <Button>
                   <Plus className="size-4" />
-                  New tournament
+                  Turnamen baru
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle>Create tournament</DialogTitle>
+                  <DialogTitle>Buat turnamen</DialogTitle>
                   <DialogDescription>
-                    Start in draft, then add categories before publishing
-                    registration.
+                    Turnamen dimulai sebagai draf. Tambahkan kategori sebelum
+                    membuka pendaftaran.
                   </DialogDescription>
                 </DialogHeader>
                 <form
                   className="max-h-[70vh] space-y-4 overflow-y-auto px-1"
                   onSubmit={submit}
                 >
-                  <Field label="Name">
+                  <Field label="Nama">
                     <Input
                       value={form.name}
                       onChange={(event) =>
@@ -174,7 +175,7 @@ export function TournamentsView() {
                       }
                     />
                   </Field>
-                  <Field label="Slug">
+                  <Field label="Alamat (slug)" hint="Dipakai di link publik, mis. turnamen-agustus-2026.">
                     <Input
                       value={form.slug}
                       onChange={(event) =>
@@ -182,7 +183,7 @@ export function TournamentsView() {
                       }
                     />
                   </Field>
-                  <Field label="Description">
+                  <Field label="Deskripsi">
                     <Textarea
                       value={form.description}
                       onChange={(event) =>
@@ -191,7 +192,7 @@ export function TournamentsView() {
                     />
                   </Field>
                   <div className="grid gap-4 sm:grid-cols-2">
-                    <Field label="Start date">
+                    <Field label="Tanggal mulai">
                       <Input
                         type="date"
                         value={form.startDate}
@@ -200,7 +201,7 @@ export function TournamentsView() {
                         }
                       />
                     </Field>
-                    <Field label="End date">
+                    <Field label="Tanggal selesai">
                       <Input
                         type="date"
                         value={form.endDate}
@@ -209,7 +210,7 @@ export function TournamentsView() {
                         }
                       />
                     </Field>
-                    <Field label="Venue">
+                    <Field label="Tempat">
                       <Input
                         value={form.venue}
                         onChange={(event) =>
@@ -217,7 +218,7 @@ export function TournamentsView() {
                         }
                       />
                     </Field>
-                    <Field label="Organiser">
+                    <Field label="Penyelenggara">
                       <Input
                         value={form.organizerName}
                         onChange={(event) =>
@@ -229,7 +230,7 @@ export function TournamentsView() {
                       />
                     </Field>
                   </div>
-                  <Field label="Timezone">
+                  <Field label="Zona waktu">
                     <Input
                       value={form.timezone}
                       onChange={(event) =>
@@ -243,7 +244,7 @@ export function TournamentsView() {
                     disabled={create.pending}
                     type="submit"
                   >
-                    {create.pending ? "Creating…" : "Create tournament"}
+                    {create.pending ? "Membuat…" : "Buat turnamen"}
                   </Button>
                 </form>
               </DialogContent>
@@ -256,23 +257,23 @@ export function TournamentsView() {
           <Search className="absolute left-3 top-3 size-4 text-slate-400" />
           <Input
             className="pl-9"
-            placeholder="Search tournaments"
+            placeholder="Cari turnamen"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
           />
         </div>
       </div>
       {resource.loading ? (
-        <LoadingState label="Loading tournaments…" />
+        <LoadingState label="Memuat turnamen…" />
       ) : resource.error ? (
         <div className="space-y-3">
           <ErrorState description={errorMessage(resource.error)} />
-          <Button onClick={() => void resource.reload()}>Retry</Button>
+          <Button onClick={() => void resource.reload()}>Coba lagi</Button>
         </div>
       ) : resource.data?.length === 0 ? (
         <EmptyState
-          title="No tournaments yet"
-          description="Create the first tournament to begin configuring categories and registrations."
+          title="Belum ada turnamen"
+          description="Buat turnamen pertama untuk mulai mengatur kategori dan pendaftaran."
         />
       ) : (
         <TournamentTable tournaments={resource.data ?? []} />
@@ -289,19 +290,17 @@ function TournamentTable({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>All tournaments</CardTitle>
-        <CardDescription>
-          {tournaments.length} tournament{tournaments.length === 1 ? "" : "s"}
-        </CardDescription>
+        <CardTitle>Semua turnamen</CardTitle>
+        <CardDescription>{tournaments.length} turnamen</CardDescription>
       </CardHeader>
       <CardContent>
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Name</TableHead>
+              <TableHead>Nama</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Dates</TableHead>
-              <TableHead>Venue</TableHead>
+              <TableHead>Tanggal</TableHead>
+              <TableHead>Tempat</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -314,14 +313,14 @@ function TournamentTable({
                 </TableCell>
                 <TableCell>
                   <Badge variant="outline">
-                    {tournament.status.replaceAll("_", " ")}
+                    {tournamentStatusLabel[tournament.status]}
                   </Badge>
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
-                  {tournament.startDate ?? "TBA"}
+                  {tournament.startDate ?? "Belum ditentukan"}
                   {tournament.endDate ? ` – ${tournament.endDate}` : ""}
                 </TableCell>
-                <TableCell>{tournament.venue ?? "Not set"}</TableCell>
+                <TableCell>{tournament.venue ?? "Belum diisi"}</TableCell>
                 <TableCell>
                   <Button asChild size="sm" variant="outline">
                     <Link href={`/admin/tournaments/${tournament.id}`}>

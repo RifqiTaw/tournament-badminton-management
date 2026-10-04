@@ -32,6 +32,16 @@ export const ConfigurationSection = {
 export type ConfigurationSection =
   (typeof ConfigurationSection)[keyof typeof ConfigurationSection];
 
+/** How a section is named to organisers (Indonesian), e.g. in a lock refusal. */
+const SECTION_LABEL: Readonly<Record<ConfigurationSection, string>> = {
+  groupStage: 'fase grup',
+  qualification: 'kualifikasi',
+  knockout: 'sistem gugur',
+  scoring: 'penilaian',
+  standings: 'klasemen',
+  draw: 'undian grup',
+};
+
 export interface StageSnapshotState {
   readonly type: StageType;
   readonly status: StageStatus;
@@ -114,7 +124,7 @@ export function applyConfigurationChange(
       return err(
         domainError(
           DomainErrorCode.CONFIGURATION_LOCKED,
-          `These configuration sections are locked: ${locked.join(', ')}`,
+          `Bagian pengaturan ini sudah terkunci karena babaknya sudah berjalan: ${locked.map((section) => SECTION_LABEL[section]).join(', ')}`,
           { lockedSections: locked },
         ),
       );

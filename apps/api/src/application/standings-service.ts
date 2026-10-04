@@ -46,7 +46,7 @@ function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect)
 export function createStandingsService(context: ApplicationContext) {
   async function loadCategory(id: string) {
     const category = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (category === undefined) fail('NOT_FOUND', 'Category was not found', { id });
+    if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
     return category;
   }
 
@@ -54,7 +54,7 @@ export function createStandingsService(context: ApplicationContext) {
     const category = await loadCategory(categoryId);
     const rows = await context.db.select().from(tournamentConfigurations).where(and(eq(tournamentConfigurations.categoryId, categoryId), eq(tournamentConfigurations.isCurrent, true))).orderBy(desc(tournamentConfigurations.version)).limit(1);
     const row = rows[0];
-    if (row === undefined) fail('NOT_FOUND', 'Category configuration was not found');
+    if (row === undefined) fail('NOT_FOUND', 'Pengaturan kategori tidak ditemukan');
     return { category, configuration: configurationFromRow(row) };
   }
 
@@ -85,7 +85,7 @@ export function createStandingsService(context: ApplicationContext) {
   async function allTables(categoryId: string) {
     const { category, configuration } = await loadConfiguration(categoryId);
     const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
-    if (tournament === undefined) fail('NOT_FOUND', 'Tournament was not found');
+    if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
     const groupRows = await context.db.select({ group: groups }).from(groups).innerJoin(stages, eq(groups.stageId, stages.id)).where(eq(stages.categoryId, categoryId)).orderBy(asc(groups.displayOrder));
     const tables = await Promise.all(groupRows.map(({ group }) => tableFor(group, configuration, tournament.drawSeed)));
     return { category, configuration, groupRows: groupRows.map(({ group }) => group), tables };
@@ -94,13 +94,13 @@ export function createStandingsService(context: ApplicationContext) {
   return {
     async recordTieBreak(groupId: string, input: RecordTieBreakRequest, actor: Principal, requestId?: string) {
       const group = await context.db.query.groups.findFirst({ where: (table, operators) => operators.eq(table.id, groupId) });
-      if (group === undefined) fail('NOT_FOUND', 'Group was not found');
+      if (group === undefined) fail('NOT_FOUND', 'Grup tidak ditemukan');
       const { category, tables } = await allTables(group.categoryId);
       const table = tables.find((candidate) => candidate.groupId === groupId);
       const tie = table?.unresolvedTies.find((candidate) => candidate.tieGroupId === input.tieGroupId);
-      if (tie === undefined) fail('UNRESOLVED_TIE', 'The referenced unresolved tie does not exist');
+      if (tie === undefined) fail('UNRESOLVED_TIE', 'Hasil seri yang dimaksud tidak ditemukan');
       if (new Set(tie.teamIds).size !== new Set(input.orderedTeamIds).size || input.orderedTeamIds.some((id) => !tie.teamIds.includes(id))) {
-        fail('INVALID_QUALIFICATION', 'Tie-break ordering must contain exactly the tied teams');
+        fail('INVALID_QUALIFICATION', 'Urutan harus berisi tepat tim-tim yang seri');
       }
       const row = await context.db.transaction(async (transaction) => {
         await transaction.update(tieBreakDecisions).set({ isActive: false }).where(and(eq(tieBreakDecisions.groupId, groupId), eq(tieBreakDecisions.tieGroupId, input.tieGroupId), eq(tieBreakDecisions.isActive, true)));
@@ -109,7 +109,7 @@ export function createStandingsService(context: ApplicationContext) {
           orderedTeamIds: input.orderedTeamIds, method: input.method, reason: input.reason, decidedBy: actor.id,
         }).returning();
         const created = rows[0];
-        if (created === undefined) fail('INTERNAL_ERROR', 'Tie-break decision insert returned no row');
+        if (created === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan keputusan hasil seri');
         await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, group.categoryId));
         await writeAudit(context, transaction, actor, { action: 'TIE_BREAK', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: created, reason: input.reason, ...(requestId === undefined ? {} : { requestId }) });
         return created;
@@ -174,7 +174,7 @@ export function createStandingsService(context: ApplicationContext) {
       const { configuration, tables } = await allTables(categoryId);
       if (!configuration.groupStage.enabled) {
         const teamRows = await context.db.select().from(teams).where(and(eq(teams.categoryId, categoryId), eq(teams.status, 'ACTIVE'))).orderBy(asc(teams.seed), asc(teams.displayName));
-        if (teamRows.length < 2) return { status: 'BLOCKED' as const, reason: 'INSUFFICIENT_TEAMS' as const, message: 'At least two active teams are required' };
+        if (teamRows.length < 2) return { status: 'BLOCKED' as const, reason: 'INSUFFICIENT_TEAMS' as const, message: 'Dibutuhkan minimal dua tim aktif' };
         return {
           status: 'RESOLVED' as const,
           qualifiers: teamRows.map((team, index) => ({ teamId: team.id, groupId: categoryId, groupRank: index + 1, seed: index + 1, viaBestThird: false })),
@@ -197,7 +197,7 @@ export function createStandingsService(context: ApplicationContext) {
       await loadCategory(categoryId);
       const bracketRows = await context.db.select().from(brackets).where(eq(brackets.categoryId, categoryId)).limit(1);
       const bracketRow = bracketRows[0];
-      if (bracketRow === undefined) fail('NOT_FOUND', 'Bracket was not found');
+      if (bracketRow === undefined) fail('NOT_FOUND', 'Bagan tidak ditemukan');
       const [roundRows, slotRows, matchRows] = await Promise.all([
         context.db.select().from(bracketRounds).where(eq(bracketRounds.bracketId, bracketRow.id)).orderBy(asc(bracketRounds.roundNumber)),
         context.db.select().from(bracketSlots).where(eq(bracketSlots.bracketId, bracketRow.id)).orderBy(asc(bracketSlots.slotIndex)),
@@ -257,7 +257,7 @@ export function createStandingsService(context: ApplicationContext) {
     async champion(categoryId: string) {
       const bracketRows = await context.db.select().from(brackets).where(eq(brackets.categoryId, categoryId)).limit(1);
       const bracketRow = bracketRows[0];
-      if (bracketRow === undefined) fail('NOT_FOUND', 'Bracket was not found');
+      if (bracketRow === undefined) fail('NOT_FOUND', 'Bagan tidak ditemukan');
       const [slotRows, matchRows, roundRows] = await Promise.all([
         context.db.select().from(bracketSlots).where(eq(bracketSlots.bracketId, bracketRow.id)),
         context.db.select().from(matches).where(eq(matches.bracketId, bracketRow.id)),
@@ -267,7 +267,7 @@ export function createStandingsService(context: ApplicationContext) {
       const slotById = new Map(slotRows.map((slot) => [slot.id, slot]));
       const finalSlot = slotRows.find((slot) => slot.feedsIntoSlotId === null && roundById.get(slot.roundId)?.section === 'MAIN');
       const championTeamId = finalSlot?.teamId ?? null;
-      if (championTeamId === null) fail('NOT_FOUND', 'Champion has not been decided');
+      if (championTeamId === null) fail('NOT_FOUND', 'Juara belum ditentukan');
       const finalMatch = [...matchRows].sort((left, right) => right.roundNumber - left.roundNumber).find((match) => match.resultType !== null);
       const thirdPlaceMatch = matchRows.find((match) => {
         const slot = match.bracketSlotId === null ? undefined : slotById.get(match.bracketSlotId);

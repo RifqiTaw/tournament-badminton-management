@@ -38,7 +38,7 @@ export function createCommunityService(context: ApplicationContext) {
           createdBy: principal.id,
         }).returning();
         const community = rows[0];
-        if (community === undefined) fail('INTERNAL_ERROR', 'Community insert returned no row');
+        if (community === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan komunitas');
         await transaction.insert(communityMemberships).values({
           id: context.id(),
           communityId: community.id,
@@ -93,9 +93,9 @@ export function createCommunityService(context: ApplicationContext) {
           .where(and(eq(communityMemberships.id, membershipId), eq(communityMemberships.communityId, communityId)))
           .for('update');
         const membership = rows[0];
-        if (membership === undefined) fail('NOT_FOUND', 'Membership was not found');
+        if (membership === undefined) fail('NOT_FOUND', 'Keanggotaan tidak ditemukan');
         if (actorRole !== 'OWNER' && (membership.role === 'OWNER' || input.role === 'OWNER')) {
-          fail('FORBIDDEN', 'Only an OWNER can grant OWNER or change another OWNER’s role');
+          fail('FORBIDDEN', 'Hanya pemilik yang bisa menjadikan orang lain pemilik atau mengubah peran pemilik lain');
         }
 
         if (membership.role === 'OWNER' && input.role !== 'OWNER') {
@@ -103,7 +103,7 @@ export function createCommunityService(context: ApplicationContext) {
             .select({ id: communityMemberships.id })
             .from(communityMemberships)
             .where(and(eq(communityMemberships.communityId, communityId), eq(communityMemberships.role, 'OWNER')));
-          if (owners.length <= 1) fail('VALIDATION_FAILED', 'A community must always have at least one OWNER');
+          if (owners.length <= 1) fail('VALIDATION_FAILED', 'Komunitas harus selalu punya minimal satu pemilik');
         }
 
         await transaction
@@ -127,7 +127,7 @@ export function createCommunityService(context: ApplicationContext) {
           .innerJoin(users, eq(communityMemberships.userId, users.id))
           .where(eq(communityMemberships.id, membershipId));
         const updated = rowsAfter[0];
-        if (updated === undefined) fail('INTERNAL_ERROR', 'Membership update returned no row');
+        if (updated === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui keanggotaan');
         return { ...updated, joinedAt: toIsoString(updated.joinedAt) };
       });
     },
@@ -140,15 +140,15 @@ export function createCommunityService(context: ApplicationContext) {
           .where(and(eq(communityMemberships.id, membershipId), eq(communityMemberships.communityId, communityId)))
           .for('update');
         const membership = rows[0];
-        if (membership === undefined) fail('NOT_FOUND', 'Membership was not found');
-        if (membership.role === 'OWNER' && actorRole !== 'OWNER') fail('FORBIDDEN', 'Only an OWNER can remove another OWNER');
+        if (membership === undefined) fail('NOT_FOUND', 'Keanggotaan tidak ditemukan');
+        if (membership.role === 'OWNER' && actorRole !== 'OWNER') fail('FORBIDDEN', 'Hanya pemilik yang bisa mengeluarkan pemilik lain');
 
         if (membership.role === 'OWNER') {
           const owners = await transaction
             .select({ id: communityMemberships.id })
             .from(communityMemberships)
             .where(and(eq(communityMemberships.communityId, communityId), eq(communityMemberships.role, 'OWNER')));
-          if (owners.length <= 1) fail('VALIDATION_FAILED', 'A community must always have at least one OWNER');
+          if (owners.length <= 1) fail('VALIDATION_FAILED', 'Komunitas harus selalu punya minimal satu pemilik');
         }
 
         await transaction.delete(communityMemberships).where(eq(communityMemberships.id, membershipId));
@@ -168,7 +168,7 @@ export function createCommunityService(context: ApplicationContext) {
         expiresAt,
       }).returning();
       const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Invitation insert returned no row');
+      if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan undangan');
       return { ...invitationDto(row), token };
     },
 
@@ -187,7 +187,7 @@ export function createCommunityService(context: ApplicationContext) {
           eq(communityInvitations.status, 'PENDING'),
         ))
         .returning({ id: communityInvitations.id });
-      if (rows.length === 0) fail('NOT_FOUND', 'Pending invitation was not found');
+      if (rows.length === 0) fail('NOT_FOUND', 'Undangan yang menunggu tidak ditemukan');
     },
 
     async previewInvitation(token: string) {
@@ -204,7 +204,7 @@ export function createCommunityService(context: ApplicationContext) {
         .innerJoin(communities, eq(communityInvitations.communityId, communities.id))
         .where(eq(communityInvitations.tokenHash, hashValue(token)));
       const invitation = rows[0];
-      if (invitation === undefined) fail('NOT_FOUND', 'Invitation was not found');
+      if (invitation === undefined) fail('NOT_FOUND', 'Undangan tidak ditemukan');
       const status = invitation.status === 'PENDING' && invitation.expiresAt < context.now().toISOString() ? 'EXPIRED' : invitation.status;
       return { communityName: invitation.communityName, communitySlug: invitation.communitySlug, role: invitation.role as 'ADMIN' | 'MEMBER', email: invitation.email, status };
     },
@@ -218,10 +218,10 @@ export function createCommunityService(context: ApplicationContext) {
           .where(eq(communityInvitations.tokenHash, hashValue(token)))
           .for('update');
         const invitation = rows[0];
-        if (invitation === undefined) fail('NOT_FOUND', 'Invitation was not found');
-        if (invitation.status !== 'PENDING') fail('VALIDATION_FAILED', 'This invitation is no longer pending');
-        if (invitation.expiresAt < context.now().toISOString()) fail('VALIDATION_FAILED', 'This invitation has expired');
-        if (invitation.email !== principal.email.toLowerCase()) fail('FORBIDDEN', 'This invitation was sent to a different email address');
+        if (invitation === undefined) fail('NOT_FOUND', 'Undangan tidak ditemukan');
+        if (invitation.status !== 'PENDING') fail('VALIDATION_FAILED', 'Undangan ini sudah tidak berlaku');
+        if (invitation.expiresAt < context.now().toISOString()) fail('VALIDATION_FAILED', 'Undangan ini sudah kedaluwarsa');
+        if (invitation.email !== principal.email.toLowerCase()) fail('FORBIDDEN', 'Undangan ini dikirim ke alamat email lain');
 
         const existing = await transaction
           .select({ id: communityMemberships.id })
@@ -243,7 +243,7 @@ export function createCommunityService(context: ApplicationContext) {
 
         const communityRows = await transaction.select().from(communities).where(eq(communities.id, invitation.communityId));
         const community = communityRows[0];
-        if (community === undefined) fail('INTERNAL_ERROR', 'Community for invitation was not found');
+        if (community === undefined) fail('INTERNAL_ERROR', 'Komunitas untuk undangan ini tidak ditemukan');
         return { ...communityDto(community), role: invitation.role as 'ADMIN' | 'MEMBER' };
       });
     },

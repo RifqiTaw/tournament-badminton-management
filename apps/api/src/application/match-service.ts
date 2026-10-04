@@ -29,7 +29,7 @@ import {
   type Match,
   type MatchCommand,
 } from '@tournament/domain';
-import { and, asc, eq, inArray, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
@@ -59,11 +59,61 @@ function summary(row: typeof matches.$inferSelect) {
   };
 }
 
+const OPEN_STATUSES = ['SCHEDULED', 'READY', 'IN_PROGRESS'] as const;
+
+/** "10.30" in the tournament's own timezone, for clash messages. */
+function clockTime(iso: string, timezone: string): string {
+  return new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(iso));
+}
+
 export function createMatchService(context: ApplicationContext) {
   async function loadMatch(id: string) {
     const row = await context.db.query.matches.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
-    if (row === undefined) fail('NOT_FOUND', 'Match was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan', { id });
     return row;
+  }
+
+  type Queryable = typeof context.db | Transaction;
+
+  /** A court can take matches unless it was deleted or marked UNAVAILABLE (closed). */
+  async function assertCourtUsable(db: Queryable, courtId: string) {
+    const court = (await db.select({ name: courts.name, status: courts.status, deletedAt: courts.deletedAt }).from(courts).where(eq(courts.id, courtId)).limit(1))[0];
+    if (court === undefined || court.deletedAt !== null) fail('NOT_FOUND', 'Lapangan tidak ditemukan', { courtId });
+    if (court.status === 'UNAVAILABLE') fail('COURT_UNAVAILABLE', `${court.name} sedang ditutup (tidak tersedia). Pilih lapangan lain, atau ubah statusnya di halaman Lapangan.`, { courtId });
+    return court;
+  }
+
+  /**
+   * Refuses a booking that overlaps another open match on the same court, or for the
+   * same team: each scheduled match occupies one estimated match duration from its
+   * start time (the tournament's `matchDurationMinutes`).
+   */
+  async function assertNoScheduleClash(db: Queryable, booking: { matchId: string | null; tournamentId: string; courtId: string | null; scheduledAt: string; teamIds: readonly string[]; ignoreCategoryId?: string }) {
+    const tournament = (await db.select({ duration: tournaments.matchDurationMinutes, timezone: tournaments.timezone }).from(tournaments).where(eq(tournaments.id, booking.tournamentId)).limit(1))[0];
+    if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
+    const window = tournament.duration * 60_000;
+    const start = new Date(booking.scheduledAt).getTime();
+    const near = and(
+      inArray(matches.status, [...OPEN_STATUSES]),
+      sql`${matches.scheduledAt} > ${new Date(start - window).toISOString()}`,
+      sql`${matches.scheduledAt} < ${new Date(start + window).toISOString()}`,
+      ...(booking.matchId === null ? [] : [ne(matches.id, booking.matchId)]),
+      ...(booking.ignoreCategoryId === undefined ? [] : [ne(matches.categoryId, booking.ignoreCategoryId)]),
+    );
+    const range = (iso: string) => `${clockTime(iso, tournament.timezone)}–${clockTime(new Date(new Date(iso).getTime() + window).toISOString(), tournament.timezone)}`;
+    if (booking.courtId !== null) {
+      const clash = (await db.select({ matchNumber: matches.matchNumber, scheduledAt: matches.scheduledAt, court: courts.name }).from(matches).innerJoin(courts, eq(courts.id, matches.courtId)).where(and(near, eq(matches.courtId, booking.courtId))).limit(1))[0];
+      if (clash !== undefined && clash.scheduledAt !== null) {
+        fail('COURT_OCCUPIED', `${clash.court} sudah dipakai pertandingan #${clash.matchNumber} pukul ${range(clash.scheduledAt)}. Satu pertandingan diperkirakan ${tournament.duration} menit.`, { courtId: booking.courtId, scheduledAt: booking.scheduledAt });
+      }
+    }
+    if (booking.teamIds.length > 0) {
+      const ids = [...booking.teamIds];
+      const clash = (await db.select({ matchNumber: matches.matchNumber, scheduledAt: matches.scheduledAt }).from(matches).where(and(near, or(inArray(matches.homeTeamId, ids), inArray(matches.awayTeamId, ids)))).limit(1))[0];
+      if (clash !== undefined && clash.scheduledAt !== null) {
+        fail('TEAM_ALREADY_PLAYING', `Salah satu tim sudah dijadwalkan di pertandingan #${clash.matchNumber} pukul ${range(clash.scheduledAt)}.`, { scheduledAt: booking.scheduledAt });
+      }
+    }
   }
 
   async function detail(row: typeof matches.$inferSelect, admin = false) {
@@ -90,7 +140,7 @@ export function createMatchService(context: ApplicationContext) {
     ]);
     const tournament = tournamentRows[0];
     const category = categoryRows[0];
-    if (tournament === undefined || category === undefined) fail('INTERNAL_ERROR', 'Match display context is incomplete');
+    if (tournament === undefined || category === undefined) fail('INTERNAL_ERROR', 'Data tampilan pertandingan tidak lengkap');
     return {
       tournament,
       category,
@@ -125,7 +175,7 @@ export function createMatchService(context: ApplicationContext) {
       eq(scorerAssignments.tournamentId, row.tournamentId),
       or(...scope),
     )).limit(1);
-    if (assignment.length === 0) fail('FORBIDDEN', 'This match is not assigned to the current scorer');
+    if (assignment.length === 0) fail('FORBIDDEN', 'Pertandingan ini tidak ditugaskan ke Anda');
     return false;
   }
 
@@ -177,8 +227,8 @@ export function createMatchService(context: ApplicationContext) {
     if (source === undefined || source.slot.feedsIntoSlotId === null) return;
     const targets = await transaction.select({ slot: bracketSlots, round: bracketRounds }).from(bracketSlots).innerJoin(bracketRounds, eq(bracketSlots.roundId, bracketRounds.id)).where(eq(bracketSlots.id, source.slot.feedsIntoSlotId)).for('update');
     const target = targets[0];
-    if (target === undefined) fail('INVALID_BRACKET_STATE', 'Bracket target slot was not found');
-    if (target.slot.teamId !== null && target.slot.teamId !== winnerTeamId && !allowReplace) fail('PROPAGATION_BLOCKED', 'Bracket target slot already contains a different team');
+    if (target === undefined) fail('INVALID_BRACKET_STATE', 'Posisi tujuan di bagan tidak ditemukan');
+    if (target.slot.teamId !== null && target.slot.teamId !== winnerTeamId && !allowReplace) fail('PROPAGATION_BLOCKED', 'Posisi tujuan di bagan sudah berisi tim lain');
     await transaction.update(bracketSlots).set({ teamId: winnerTeamId }).where(eq(bracketSlots.id, target.slot.id));
     const targetSlots = await transaction.select().from(bracketSlots).where(and(eq(bracketSlots.bracketId, row.bracketId), eq(bracketSlots.roundId, target.slot.roundId)));
     const firstIndex = target.slot.slotIndex % 2 === 0 ? target.slot.slotIndex - 1 : target.slot.slotIndex;
@@ -189,7 +239,7 @@ export function createMatchService(context: ApplicationContext) {
     if (nextMatch === undefined) return;
     const field = target.slot.slotIndex % 2 === 1 ? 'homeTeamId' : 'awayTeamId';
     const occupied = nextMatch[field];
-    if (occupied !== null && occupied !== winnerTeamId && !allowReplace) fail('PROPAGATION_BLOCKED', 'Downstream match already contains a different team');
+    if (occupied !== null && occupied !== winnerTeamId && !allowReplace) fail('PROPAGATION_BLOCKED', 'Pertandingan berikutnya sudah berisi tim lain');
     await transaction.update(matches).set({ [field]: winnerTeamId, updatedAt: context.now().toISOString() }).where(eq(matches.id, nextMatch.id));
   }
 
@@ -227,17 +277,18 @@ export function createMatchService(context: ApplicationContext) {
     const isCommunityAdmin = await assertScorerAccess(principal, current);
     const updated = await context.db.transaction(async (transaction) => {
       const row = await lockMatchById(transaction, id);
-      if (row === undefined) fail('NOT_FOUND', 'Match was not found');
-      if (expectedRevision !== undefined && row.revision !== expectedRevision) fail('STALE_REVISION', 'Match revision does not match', { expectedRevision, actualRevision: row.revision, currentMatch: summary(row) });
+      if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+      if (expectedRevision !== undefined && row.revision !== expectedRevision) fail('STALE_REVISION', 'Pertandingan sudah diubah dari tempat lain. Muat ulang lalu coba lagi.', { expectedRevision, actualRevision: row.revision, currentMatch: summary(row) });
       const setRows = await transaction.select().from(matchSets).where(eq(matchSets.matchId, id)).orderBy(asc(matchSets.setNumber));
       if (setNumber !== undefined) {
         const active = setRows.find((set) => set.status === 'IN_PROGRESS');
-        if (active?.setNumber !== setNumber) fail('INVALID_SCORE', 'The requested set is not the active set', { setNumber });
+        if (active?.setNumber !== setNumber) fail('INVALID_SCORE', 'Gim ini bukan gim yang sedang berjalan', { setNumber });
       }
       if (matchCommand.type === 'startMatch') {
         if (row.courtId !== null) {
+          await assertCourtUsable(transaction, row.courtId);
           const courtConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, row.courtId), eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id))).limit(1);
-          if (courtConflict.length > 0) fail('COURT_OCCUPIED', 'Court already has a live match');
+          if (courtConflict.length > 0) fail('COURT_OCCUPIED', 'Lapangan ini sedang dipakai pertandingan yang berlangsung');
         }
         const teamIds = [row.homeTeamId, row.awayTeamId].filter((teamId): teamId is string => teamId !== null);
         if (teamIds.length > 0) {
@@ -245,7 +296,7 @@ export function createMatchService(context: ApplicationContext) {
             await lockAdvisoryKey(transaction, `live-team:${teamId}`);
           }
           const teamConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), or(inArray(matches.homeTeamId, teamIds), inArray(matches.awayTeamId, teamIds)))).limit(1);
-          if (teamConflict.length > 0) fail('TEAM_ALREADY_PLAYING', 'A team is already playing another live match');
+          if (teamConflict.length > 0) fail('TEAM_ALREADY_PLAYING', 'Salah satu tim sedang bermain di pertandingan lain');
         }
       }
       const key = await structuralKey(transaction, row.bracketSlotId);
@@ -262,7 +313,7 @@ export function createMatchService(context: ApplicationContext) {
       }
       const changed = await transaction.select().from(matches).where(eq(matches.id, id));
       const after = changed[0];
-      if (after === undefined) fail('INTERNAL_ERROR', 'Match update returned no row');
+      if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pertandingan');
       return after;
     });
     await context.realtime.matchChanged(id);
@@ -291,7 +342,7 @@ export function createMatchService(context: ApplicationContext) {
         const owner = await context.db.query.tournaments.findFirst({
           where: (table, operators) => operators.and(operators.eq(table.id, row.tournamentId), operators.isNotNull(table.publishedAt)),
         });
-        if (owner === undefined) fail('NOT_FOUND', 'Published match was not found', { id });
+        if (owner === undefined) fail('NOT_FOUND', 'Pertandingan yang dipublikasikan tidak ditemukan', { id });
       }
       return detail(row, admin);
     },
@@ -343,9 +394,19 @@ export function createMatchService(context: ApplicationContext) {
 
     async schedule(id: string, input: ScheduleMatchRequest) {
       const before = await loadMatch(id);
-      if (input.courtId !== undefined && input.courtId !== null && input.scheduledAt !== undefined && input.scheduledAt !== null) {
-        const conflict = await context.db.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, input.courtId), eq(matches.scheduledAt, input.scheduledAt), ne(matches.id, id), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS']))).limit(1);
-        if (conflict.length > 0) fail('COURT_OCCUPIED', 'Court is already scheduled at that time');
+      // Checked against the match as it will be after this change, so moving only the
+      // time still respects the court it keeps (and vice versa).
+      const courtId = input.courtId === undefined ? before.courtId : input.courtId;
+      const scheduledAt = input.scheduledAt === undefined ? toIsoStringOrNull(before.scheduledAt) : input.scheduledAt;
+      if (input.courtId !== undefined && input.courtId !== null) await assertCourtUsable(context.db, input.courtId);
+      if (scheduledAt !== null && (OPEN_STATUSES as readonly string[]).includes(before.status)) {
+        await assertNoScheduleClash(context.db, {
+          matchId: id,
+          tournamentId: before.tournamentId,
+          courtId,
+          scheduledAt,
+          teamIds: [before.homeTeamId, before.awayTeamId].filter((teamId): teamId is string => teamId !== null),
+        });
       }
       const rows = await context.db.update(matches).set({ ...input, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
       await context.realtime.matchChanged(id);
@@ -355,7 +416,7 @@ export function createMatchService(context: ApplicationContext) {
     async assignScorer(id: string, input: AssignScorerRequest) {
       const rows = await context.db.update(matches).set({ assignedScorerId: input.userId, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
       const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Match was not found');
+      if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
       await context.realtime.matchChanged(id);
       return detail(row, true);
     },
@@ -370,7 +431,7 @@ export function createMatchService(context: ApplicationContext) {
     async correct(id: string, input: CorrectMatchRequest, actor: Principal, requestId?: string) {
       const updated = await context.db.transaction(async (transaction) => {
         const row = await lockMatchById(transaction, id);
-        if (row === undefined) fail('NOT_FOUND', 'Match was not found');
+        if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
         const setRows = await transaction.select().from(matchSets).where(eq(matchSets.matchId, id)).orderBy(asc(matchSets.setNumber));
         const key = await structuralKey(transaction, row.bracketSlotId);
         const domain = matchFromPersistence(row, setRows, key);
@@ -381,13 +442,13 @@ export function createMatchService(context: ApplicationContext) {
           ...(input.retiredTeamId === undefined ? {} : { retiredTeamId: input.retiredTeamId }),
           reason: input.reason,
         }, { clock: fixedClock(context.now().toISOString()) }));
-        if (input.winnerTeamId !== undefined && corrected.match.winnerTeamId !== input.winnerTeamId) fail('INVALID_SCORE', 'Submitted winner does not match the corrected score');
+        if (input.winnerTeamId !== undefined && corrected.match.winnerTeamId !== input.winnerTeamId) fail('INVALID_SCORE', 'Pemenang yang dikirim tidak sesuai dengan skor koreksi');
         if (corrected.winnerChanged && row.bracketId !== null && row.bracketSlotId !== null) {
           const source = await transaction.select().from(bracketSlots).where(eq(bracketSlots.id, row.bracketSlotId));
           const targetId = source[0]?.feedsIntoSlotId;
           if (targetId !== undefined && targetId !== null) {
             const downstream = await transaction.select().from(matches).where(and(eq(matches.bracketId, row.bracketId), ne(matches.status, 'SCHEDULED'), ne(matches.status, 'READY')));
-            if (downstream.some((match) => match.roundNumber > row.roundNumber)) fail('DOWNSTREAM_MATCHES_PLAYED', 'A downstream knockout match has already been played');
+            if (downstream.some((match) => match.roundNumber > row.roundNumber)) fail('DOWNSTREAM_MATCHES_PLAYED', 'Pertandingan gugur berikutnya sudah dimainkan');
           }
         }
         await persistDomainMatch(transaction, row, corrected.match);
@@ -399,7 +460,7 @@ export function createMatchService(context: ApplicationContext) {
         await writeAudit(context, transaction, actor, { action: 'CORRECT', entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: domain, afterState: corrected.match, reason: input.reason, requestId });
         const changed = await transaction.select().from(matches).where(eq(matches.id, id));
         const after = changed[0];
-        if (after === undefined) fail('INTERNAL_ERROR', 'Match update returned no row');
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pertandingan');
         return after;
       });
       await context.realtime.matchChanged(id);
@@ -408,10 +469,11 @@ export function createMatchService(context: ApplicationContext) {
 
     async autoSchedule(categoryId: string, input: AutoScheduleRequest) {
       const category = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, categoryId) });
-      if (category === undefined) fail('NOT_FOUND', 'Category was not found');
+      if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
       const rows = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.status, 'SCHEDULED'))).orderBy(asc(matches.matchNumber));
-      const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, category.tournamentId), inArray(courts.id, input.courtIds)));
-      if (courtRows.length !== new Set(input.courtIds).size) fail('NOT_FOUND', 'One or more courts do not belong to the tournament');
+      const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, category.tournamentId), inArray(courts.id, input.courtIds), isNull(courts.deletedAt)));
+      if (courtRows.length !== new Set(input.courtIds).size) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
+      for (const courtId of new Set(input.courtIds)) await assertCourtUsable(context.db, courtId);
       const interval = (input.matchDurationMinutes + input.bufferMinutes) * 60 * 1000;
       await context.db.transaction(async (transaction) => {
         for (const [index, row] of rows.entries()) {
@@ -419,8 +481,8 @@ export function createMatchService(context: ApplicationContext) {
           if (courtId === undefined) continue;
           const slot = Math.floor(index / input.courtIds.length);
           const scheduledAt = new Date(new Date(input.startAt).getTime() + slot * interval).toISOString();
-          const conflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, courtId), eq(matches.scheduledAt, scheduledAt), ne(matches.categoryId, categoryId), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS']))).limit(1);
-          if (conflict.length > 0) fail('COURT_OCCUPIED', 'Auto-schedule would overlap an existing court booking', { courtId, scheduledAt });
+          // This category's own matches are being re-laid out, so only other categories' bookings count.
+          await assertNoScheduleClash(transaction, { matchId: null, tournamentId: category.tournamentId, courtId, scheduledAt, teamIds: [], ignoreCategoryId: categoryId });
           await transaction.update(matches).set({ courtId, scheduledAt, revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, row.id));
         }
       });

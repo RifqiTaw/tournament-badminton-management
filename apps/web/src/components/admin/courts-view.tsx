@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
+import { courtStatusLabel } from "@/lib/labels";
 
 export function CourtsView({ tournamentId }: { tournamentId: string }) {
   const { api } = useAuth();
@@ -36,7 +37,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
   const mutation = useAdminMutation();
   const [name, setName] = useState("");
   const [displayOrder, setDisplayOrder] = useState("0");
-  if (resource.loading) return <LoadingState label="Loading courts…" />;
+  if (resource.loading) return <LoadingState label="Memuat lapangan…" />;
   if (resource.error)
     return <ErrorState description={errorMessage(resource.error)} />;
 
@@ -55,7 +56,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
     }
     const created = await mutation.run(
       () => adminApi.courts.create(api, tournamentId, parsed.data),
-      "Court created.",
+      "Lapangan ditambahkan.",
     );
     if (created) {
       resource.setData([...(resource.data ?? []), created]);
@@ -67,13 +68,13 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
   return (
     <>
       <PageHeading
-        eyebrow="Tournament operations"
-        title="Courts"
-        description="Manage court availability and display order. Scheduling conflicts remain enforced by the API and database."
+        eyebrow="Operasional turnamen"
+        title="Lapangan"
+        description="Kelola ketersediaan dan urutan lapangan. Lapangan berstatus “Ditutup” tidak bisa dipakai untuk pertandingan, dan jadwal yang bentrok di lapangan yang sama ditolak."
       />
       <Card className="mb-5">
         <CardHeader>
-          <CardTitle>Add court</CardTitle>
+          <CardTitle>Tambah lapangan</CardTitle>
         </CardHeader>
         <CardContent>
           <form
@@ -81,9 +82,9 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
             onSubmit={create}
           >
             <div className="flex-1">
-              <Field label="Court name">
+              <Field label="Nama lapangan">
                 <Input
-                  placeholder={`Court ${(resource.data?.length ?? 0) + 1}`}
+                  placeholder={`Lapangan ${(resource.data?.length ?? 0) + 1}`}
                   required
                   maxLength={60}
                   value={name}
@@ -92,7 +93,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
               </Field>
             </div>
             <div className="w-full sm:w-36">
-              <Field label="Display order">
+              <Field label="Urutan tampil">
                 <Input
                   min="0"
                   type="number"
@@ -103,7 +104,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
             </div>
             <Button disabled={mutation.pending || name.trim() === ""}>
               <Plus className="size-4" />
-              Add court
+              Tambah lapangan
             </Button>
           </form>
           <div className="mt-3">
@@ -112,7 +113,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
         </CardContent>
       </Card>
       {resource.data?.length === 0 ? (
-        <EmptyState title="No courts" />
+        <EmptyState title="Belum ada lapangan" />
       ) : (
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {resource.data?.map((court) => (
@@ -123,7 +124,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
               onUpdate={async (body) => {
                 const updated = await mutation.run(
                   () => adminApi.courts.update(api, court.id, body),
-                  "Court updated.",
+                  "Lapangan diperbarui.",
                 );
                 if (updated)
                   resource.setData(
@@ -135,7 +136,7 @@ export function CourtsView({ tournamentId }: { tournamentId: string }) {
               onDelete={async () => {
                 const result = await mutation.run(
                   () => adminApi.courts.remove(api, court.id),
-                  "Court removed.",
+                  "Lapangan dihapus.",
                 );
                 if (result)
                   resource.setData(
@@ -186,19 +187,23 @@ function CourtCard({
       <CardHeader>
         <div className="flex justify-between gap-2">
           <CardTitle>{court.name}</CardTitle>
-          <Badge variant="outline">{court.status.replaceAll("_", " ")}</Badge>
+          <Badge
+            variant={court.status === "UNAVAILABLE" ? "destructive" : "outline"}
+          >
+            {courtStatusLabel[court.status]}
+          </Badge>
         </div>
-        <CardDescription>Order {court.displayOrder}</CardDescription>
+        <CardDescription>Urutan {court.displayOrder}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        <Field label="Name">
+        <Field label="Nama">
           <Input
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Order">
+          <Field label="Urutan">
             <Input
               type="number"
               value={order}
@@ -213,21 +218,27 @@ function CourtCard({
                 setStatus(event.target.value as Court["status"])
               }
             >
-              <option value="AVAILABLE">Available</option>
-              <option value="IN_USE">In use</option>
-              <option value="UNAVAILABLE">Unavailable</option>
+              <option value="AVAILABLE">{courtStatusLabel.AVAILABLE}</option>
+              <option value="IN_USE">{courtStatusLabel.IN_USE}</option>
+              <option value="UNAVAILABLE">{courtStatusLabel.UNAVAILABLE}</option>
             </select>
           </Field>
         </div>
+        {status === "UNAVAILABLE" && (
+          <p className="text-xs text-amber-800">
+            Lapangan yang ditutup tidak muncul sebagai pilihan saat menjadwalkan
+            dan pertandingan di lapangan ini tidak bisa dimulai.
+          </p>
+        )}
         <Feedback error={invalid} />
         <div className="flex gap-2">
           <Button size="sm" disabled={pending} onClick={() => void save()}>
-            Save
+            Simpan
           </Button>
           <ConfirmAction
-            label="Delete"
-            title="Delete court?"
-            description="Deletion is refused while a non-terminal match references this court."
+            label="Hapus"
+            title="Hapus lapangan?"
+            description="Lapangan tidak bisa dihapus selama masih dipakai pertandingan yang belum selesai."
             variant="destructive"
             pending={pending}
             onConfirm={onDelete}
@@ -242,10 +253,10 @@ function CourtCard({
 function courtIssue(
   issue: { path: PropertyKey[]; message: string } | undefined,
 ) {
-  if (!issue) return "Invalid court.";
+  if (!issue) return "Data lapangan tidak valid.";
   if (issue.path[0] === "name")
-    return "Court name is required (max 60 characters).";
+    return "Nama lapangan wajib diisi (maks. 60 karakter).";
   if (issue.path[0] === "displayOrder")
-    return "Display order must be a whole number of 0 or more.";
+    return "Urutan tampil harus bilangan bulat 0 atau lebih.";
   return issue.message;
 }

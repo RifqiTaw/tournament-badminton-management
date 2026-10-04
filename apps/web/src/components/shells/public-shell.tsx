@@ -14,13 +14,13 @@ export function PublicShell({ children }: { children: ReactNode }) {
             <span className="grid size-9 place-items-center rounded-xl bg-emerald-700 text-white">
               <Trophy className="size-5" />
             </span>
-            Badminton tournaments
+            Turnamen bulu tangkis
           </Link>
           <Link
             href="/login"
             className="text-sm font-semibold text-emerald-800 hover:underline"
           >
-            Sign in
+            Masuk
           </Link>
         </div>
       </header>
@@ -29,7 +29,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
       </main>
       <footer className="border-t border-stone-200 bg-white">
         <div className="mx-auto max-w-6xl px-4 py-6 text-sm text-slate-500 sm:px-6">
-          Schedules and results are published by tournament officials.
+          Jadwal dan hasil dipublikasikan oleh panitia turnamen.
         </div>
       </footer>
     </div>

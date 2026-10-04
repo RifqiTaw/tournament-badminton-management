@@ -1350,7 +1350,7 @@ describe('TMS sync', () => {
     return connection.db.select().from(registrations).where(eq(registrations.categoryId, categoryId));
   }
 
-  it('previews without writing, then imports: paid pairs become teams and unpaid pairs stay pending', async () => {
+  it('previews without writing, then imports: every confirmed pair becomes a team, paid or not', async () => {
     const fixture = event();
     const tms = fakeTms([fixture]);
     const { owner, headers, call } = await organiserWith(tms.client);
@@ -1363,7 +1363,7 @@ describe('TMS sync', () => {
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
     expect(preview.body.data).toMatchObject({ applied: false, tournamentAction: 'CREATE', playersToCreate: 6, skipped: [{ registrationId: 4 }] });
     expect(preview.body.data.categories).toEqual([
-      expect.objectContaining({ name: 'Grade B - Ganda Umum', action: 'CREATE', teamsToCreate: 1, pendingToCreate: 1 }),
+      expect.objectContaining({ name: 'Grade B - Ganda Umum', action: 'CREATE', teamsToCreate: 2, pendingToCreate: 0 }),
       expect.objectContaining({ name: 'Grade C - Ganda Umum', action: 'CREATE', teamsToCreate: 1, pendingToCreate: 0 }),
     ]);
     expect(await connection.db.select().from(tournaments)).toHaveLength(0);
@@ -1383,13 +1383,16 @@ describe('TMS sync', () => {
     const [tournament] = await connection.db.select().from(tournaments);
     expect(tournament).toMatchObject({ id: plan.tournamentId, communityId: owner.communityId, name: fixture.name, slug: 'wbh-smash-battle-championship-2026', venue: 'Wijaya Badminton Hall', startDate: '2026-11-04', endDate: '2026-11-06', timezone: 'Asia/Makassar', status: 'DRAFT' });
     const categories = await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.tournamentId, plan.tournamentId));
-    expect(categories.map((category) => [category.code, category.discipline, category.format]).sort()).toEqual([['B_GU', 'DOUBLES', 'GROUP_KNOCKOUT'], ['C_GU', 'DOUBLES', 'GROUP_KNOCKOUT']]);
+    expect(categories.map((category) => [category.code, category.discipline]).sort()).toEqual([['B_GU', 'DOUBLES'], ['C_GU', 'DOUBLES']]);
+    // TMS does not know the format, so each imported category waits for the organiser to pick one.
+    expect(categories.every((category) => !category.formatChosen)).toBe(true);
 
     const gradeB = categories.find((category) => category.code === 'B_GU')!;
     const rows = await registrationsOf(gradeB.id);
-    expect(rows.map((row) => [row.status, row.paymentStatus]).sort()).toEqual([['CONFIRMED', 'PAID'], ['PENDING', 'UNPAID']]);
-    const [team] = await connection.db.select().from(teams).where(eq(teams.categoryId, gradeB.id));
-    expect(team).toMatchObject({ displayName: 'Tamzil / Gung Yoga', clubName: 'PB BEDAHULU' });
+    // Payment is recorded as TMS reports it, but never keeps a confirmed pair out.
+    expect(rows.map((row) => [row.status, row.paymentStatus]).sort()).toEqual([['CONFIRMED', 'PAID'], ['CONFIRMED', 'UNPAID']]);
+    const gradeBTeams = await connection.db.select().from(teams).where(eq(teams.categoryId, gradeB.id));
+    expect(gradeBTeams.map((team) => [team.displayName, team.clubName]).sort()).toEqual([['Tamzil / Gung Yoga', 'PB BEDAHULU'], ['Wira / Ezra', 'HAPPY BC']]);
 
     const tamzil = (await connection.db.select().from(players).where(eq(players.fullName, 'Tamzil')))[0]!;
     expect(tamzil).toMatchObject({ gradeLabel: 'B1', gradeScheme: 'TMS', originCommunityId: owner.communityId });
@@ -1420,16 +1423,16 @@ describe('TMS sync', () => {
     expect(await connection.db.select().from(registrations)).toHaveLength(3);
     expect(tms.markSynced).toEqual([7]);
 
-    // In TMS: Wira/Ezra pay, Tamzil/Gung Yoga withdraw, a new paid pair joins.
+    // In TMS: Wira/Ezra pay, Tamzil/Gung Yoga withdraw, a new unpaid pair joins.
     (fixture.registrations[1] as { step: string }).step = 'paid';
     (fixture.registrations[0] as { final_status: string }).final_status = 'cancelled';
-    fixture.registrations.push(registration(6, GRADE_B, [player(110, 'Huda', 'player_1'), player(111, 'Nanda', 'player_2')]));
+    fixture.registrations.push(registration(6, GRADE_B, [player(110, 'Huda', 'player_1'), player(111, 'Nanda', 'player_2')], { step: 'waiting payment' }));
     const refreshed = await call('sync');
     expect(refreshed.status, JSON.stringify(refreshed.body)).toBe(200);
     const gradeBPlan = refreshed.body.data.categories[0];
-    expect(gradeBPlan).toMatchObject({ action: 'SYNC', teamsToCreate: 2, registrationsToCancel: 1 });
+    expect(gradeBPlan).toMatchObject({ action: 'SYNC', teamsToCreate: 1, registrationsToCancel: 1, unchanged: 1 });
     const gradeB = await registrationsOf(gradeBPlan.categoryId);
-    expect(gradeB.map((row) => row.status).sort()).toEqual(['CANCELLED', 'CONFIRMED', 'CONFIRMED']);
+    expect(gradeB.map((row) => [row.status, row.paymentStatus]).sort()).toEqual([['CANCELLED', 'PAID'], ['CONFIRMED', 'PAID'], ['CONFIRMED', 'UNPAID']]);
     expect((await connection.db.select().from(teams).where(eq(teams.categoryId, gradeBPlan.categoryId))).map((team) => team.displayName).sort()).toEqual(['Huda / Nanda', 'Wira / Ezra']);
 
     // After the draw a category's teams are frozen: TMS changes are listed, not applied.
@@ -1441,8 +1444,8 @@ describe('TMS sync', () => {
     expect(locked.status, JSON.stringify(locked.body)).toBe(200);
     expect(locked.body.data.categories[1]).toMatchObject({ action: 'LOCKED', teamsToCreate: 0, registrationsToCancel: 0 });
     expect(locked.body.data.categories[1].differences).toEqual(expect.arrayContaining([
-      expect.stringContaining('New in TMS (paid): Dediana / Rico'),
-      expect.stringContaining('not withdrawn because the draw is done'),
+      expect.stringContaining('Baru di TMS: Dediana / Rico'),
+      expect.stringContaining('tidak dibatalkan karena undian sudah dilakukan'),
     ]));
     expect((await registrationsOf(gradeCId)).map((row) => row.status)).toEqual(['CONFIRMED']);
   });
@@ -1462,7 +1465,7 @@ describe('TMS sync', () => {
     expect(swapped.body.data.skipped).toEqual([{ registrationId: 4, reason: expect.any(String) }]);
     expect(swapped.body.data.categories[0]).toMatchObject({ teamsToCreate: 2, registrationsToCancel: 2 });
     const names = (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).map((team) => team.displayName).sort();
-    expect(names).toEqual(['Gung Yoga / Dewa', 'Tamzil / Bayu']);
+    expect(names).toEqual(['Gung Yoga / Dewa', 'Tamzil / Bayu', 'Wira / Ezra']);
   });
 
   it('matches players across events by TMS id only, never by name', async () => {
@@ -1491,5 +1494,117 @@ describe('TMS sync', () => {
     const foreign = await request(app).post('/api/v1/admin/integrations/tms/events/7/sync').set(headers).send({ communityId: unconfigured.owner.communityId });
     expect(foreign.status).toBe(403);
     expect(await connection.db.select().from(tournaments)).toHaveLength(0);
+  });
+});
+
+describe('category format choice', () => {
+  it('needs a chosen format before planning stages, and fixes the format once a stage starts', async () => {
+    const owner = await seedMember('OWNER', 'format-owner@example.test');
+    const { token } = await login(owner.email, owner.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Format Open', slug: 'format-open', communityId: owner.communityId })).body.data.id as string;
+
+    // Created without a format, like a category imported from TMS.
+    const created = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Grade B', code: 'B', discipline: 'DOUBLES', minTeams: 2 });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data.formatChosen).toBe(false);
+    const categoryId = created.body.data.id as string;
+    const refused = await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set(headers).send({});
+    expect(refused.status).toBe(422);
+    expect(refused.body.error).toMatchObject({ code: 'INVALID_CONFIGURATION', message: expect.stringContaining('Format & aturan') });
+
+    // Group stage only: the group format with the knockout switched off.
+    const groupOnly = { ...twoTeamConfiguration(), knockout: { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, enabled: false } };
+    const saved = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers).send({ configuration: groupOnly });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const detail = await request(app).get(`/api/v1/admin/categories/${categoryId}`).set(headers);
+    expect(detail.body.data).toMatchObject({ formatChosen: true, format: 'GROUP_KNOCKOUT', formatSummary: { knockout: null } });
+    const groupPlan = await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set(headers).send({});
+    expect(groupPlan.status, JSON.stringify(groupPlan.body)).toBe(200);
+    expect(groupPlan.body.data.map((stage: { type: string; name: string }) => [stage.type, stage.name])).toEqual([['GROUP', 'Fase Grup']]);
+
+    // Before play the organiser can still switch; the unstarted plan is rebuilt for the new format.
+    const knockoutOnly = { ...DEFAULT_EXAMPLE_CONFIGURATION, format: 'SINGLE_ELIMINATION', groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, enabled: false }, knockout: { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, enabled: true, seedingStrategy: 'STANDARD_SEEDED' } };
+    const switched = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers).send({ configuration: knockoutOnly });
+    expect(switched.status, JSON.stringify(switched.body)).toBe(200);
+    expect((await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)))[0]?.format).toBe('SINGLE_ELIMINATION');
+    const knockoutPlan = await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set(headers).send({});
+    expect(knockoutPlan.body.data.map((stage: { type: string }) => stage.type)).toEqual(['KNOCKOUT']);
+
+    // Once a stage is under way the format is fixed.
+    await connection.db.update(stages).set({ status: 'ACTIVE', configSnapshot: knockoutOnly, activatedAt: new Date().toISOString() }).where(eq(stages.categoryId, categoryId));
+    const locked = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers).send({ configuration: groupOnly });
+    expect(locked.status).toBe(409);
+    expect(locked.body.error.code).toBe('CONFIGURATION_LOCKED');
+  });
+});
+
+describe('court availability', () => {
+  async function scheduleFixture() {
+    const owner = await seedMember('OWNER', `courts-${randomUUID()}@example.test`);
+    const { token } = await login(owner.email, owner.password);
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    const [open, other, closed] = [randomUUID(), randomUUID(), randomUUID()];
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: owner.communityId, slug: `courts-${tournamentId}`, name: 'Courts Open', drawSeed: 1, matchDurationMinutes: 30 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
+    await connection.db.insert(courts).values([
+      { id: open, tournamentId, name: 'Lapangan 1' },
+      { id: other, tournamentId, name: 'Lapangan 2' },
+      { id: closed, tournamentId, name: 'Lapangan 3', status: 'UNAVAILABLE' },
+    ]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Fase Grup', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'Grup A', displayOrder: 0 });
+    const teamIds = Array.from({ length: 6 }, () => randomUUID());
+    await connection.db.insert(teams).values(teamIds.map((id, index) => ({ id, categoryId, displayName: `Tim ${index + 1}` })));
+    const matchIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    const pairs = [[0, 1], [2, 3], [4, 5], [0, 2]] as const;
+    await connection.db.insert(matches).values(matchIds.map((id, index) => ({
+      id, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Putaran 1', matchNumber: index + 1,
+      homeTeamId: teamIds[pairs[index]![0]], awayTeamId: teamIds[pairs[index]![1]], scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
+    })));
+    const schedule = (matchId: string, body: { courtId?: string | null; scheduledAt?: string | null }) => request(app).patch(`/api/v1/admin/matches/${matchId}/schedule`).set(bearer(token)).send(body);
+    return { token, matchIds, courts: { open, other, closed }, schedule };
+  }
+
+  it('refuses a closed court and a booking that overlaps one match length on the same court', async () => {
+    const { matchIds, courts: court, schedule } = await scheduleFixture();
+    expect((await schedule(matchIds[0]!, { courtId: court.open, scheduledAt: '2026-11-04T02:00:00.000Z' })).status).toBe(200);
+
+    // Twenty minutes later is inside the first match's 30 minutes.
+    const overlap = await schedule(matchIds[1]!, { courtId: court.open, scheduledAt: '2026-11-04T02:20:00.000Z' });
+    expect(overlap.status).toBe(409);
+    expect(overlap.body.error).toMatchObject({ code: 'COURT_OCCUPIED', message: expect.stringContaining('Lapangan 1 sudah dipakai pertandingan #1') });
+    // One full match length later, or another court, is fine.
+    expect((await schedule(matchIds[1]!, { courtId: court.open, scheduledAt: '2026-11-04T02:30:00.000Z' })).status).toBe(200);
+    expect((await schedule(matchIds[2]!, { courtId: court.other, scheduledAt: '2026-11-04T02:00:00.000Z' })).status).toBe(200);
+
+    const closed = await schedule(matchIds[2]!, { courtId: court.closed });
+    expect(closed.status).toBe(409);
+    expect(closed.body.error).toMatchObject({ code: 'COURT_UNAVAILABLE', message: expect.stringContaining('Lapangan 3 sedang ditutup') });
+
+    // Moving only the time is still checked against the court the match keeps.
+    const moved = await schedule(matchIds[1]!, { scheduledAt: '2026-11-04T02:10:00.000Z' });
+    expect(moved.status).toBe(409);
+    expect(moved.body.error.code).toBe('COURT_OCCUPIED');
+  });
+
+  it('refuses to schedule a team into two overlapping matches', async () => {
+    const { matchIds, courts: court, schedule } = await scheduleFixture();
+    expect((await schedule(matchIds[0]!, { courtId: court.open, scheduledAt: '2026-11-04T02:00:00.000Z' })).status).toBe(200);
+    // Match 4 shares team 1 with match 1.
+    const clash = await schedule(matchIds[3]!, { courtId: court.other, scheduledAt: '2026-11-04T02:15:00.000Z' });
+    expect(clash.status).toBe(409);
+    expect(clash.body.error.code).toBe('TEAM_ALREADY_PLAYING');
+  });
+
+  it('will not start a match on a court that was closed after it was scheduled', async () => {
+    const { token, matchIds, courts: court } = await scheduleFixture();
+    await connection.db.update(matches).set({ courtId: court.closed }).where(eq(matches.id, matchIds[0]!));
+    const started = await request(app).post(`/api/v1/scorer/matches/${matchIds[0]!}/start`).set(bearer(token)).send({ expectedRevision: 0 });
+    expect(started.status).toBe(409);
+    expect(started.body.error.code).toBe('COURT_UNAVAILABLE');
   });
 });

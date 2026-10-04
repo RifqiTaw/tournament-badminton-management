@@ -42,11 +42,11 @@ describe('TMS client', () => {
   it('fails clearly without leaking the passkey', async () => {
     const rejected = createTmsClient({ baseUrl: 'https://tms.example/api', passkey: PASSKEY, fetch: fakeFetch(() => ({ status: 401, body: {} })).fetchImpl });
     const error = await rejected.listEvents().catch((cause: unknown) => cause as { code: string; message: string });
-    expect(error).toMatchObject({ code: 'INTEGRATION_FAILED', message: 'TMS rejected the configured passkey' });
+    expect(error).toMatchObject({ code: 'INTEGRATION_FAILED', message: 'TMS menolak passkey yang dipasang' });
     expect(JSON.stringify(error)).not.toContain(PASSKEY);
 
     const unreachable = createTmsClient({ baseUrl: 'https://tms.example/api', passkey: PASSKEY, fetch: (async () => { throw new TypeError('fetch failed'); }) as typeof fetch });
-    await expect(unreachable.markSynced(1)).rejects.toMatchObject({ code: 'INTEGRATION_FAILED', message: 'TMS could not be reached' });
+    await expect(unreachable.markSynced(1)).rejects.toMatchObject({ code: 'INTEGRATION_FAILED', message: 'TMS tidak bisa dihubungi' });
   });
 });
 
@@ -80,7 +80,22 @@ describe('TMS data conversion', () => {
       [2, false, [3, 4]],
     ]);
     expect(normal.skipped.map((entry) => entry.registrationId)).toEqual([4, 5, 6, 7]);
-    expect(normal.skipped.find((entry) => entry.registrationId === 6)?.reason).toContain('already in TMS registration #1');
+    expect(normal.skipped.find((entry) => entry.registrationId === 6)?.reason).toContain('sudah ada di pendaftaran TMS #1');
     expect(normal).toMatchObject({ confirmed: 5, paid: 3 });
+  });
+
+  it('ignores payment when a player is in two confirmed registrations: the older one wins', () => {
+    const category = { id: 20, name: 'Grade B - Ganda Umum', match_format: 'double' };
+    const person = (id: number, role: string) => ({ id, name: `P${id}`, pivot: { role } });
+    const event = tmsEventSchema.parse({
+      ...sampleEvent,
+      registrations: [
+        { id: 10, tournament_category_id: 20, step: 'waiting payment', final_status: 'confirmed', tournament_category: category, players: [person(1, 'player_1'), person(2, 'player_2')] },
+        { id: 11, tournament_category_id: 20, step: 'paid', final_status: 'confirmed', tournament_category: category, players: [person(1, 'player_1'), person(3, 'player_2')] },
+      ],
+    });
+    const normal = normaliseEvent(event);
+    expect(normal.registrations.map((registration) => registration.externalId)).toEqual([10]);
+    expect(normal.skipped.map((entry) => entry.registrationId)).toEqual([11]);
   });
 });

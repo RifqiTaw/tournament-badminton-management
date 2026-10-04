@@ -93,7 +93,7 @@ export function applyMatchCommand(
       return reopenMatch(match);
     default:
       return err(
-        domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'Unknown match command'),
+        domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'Aksi pertandingan tidak dikenal'),
       );
   }
 }
@@ -102,12 +102,12 @@ function guardNotTerminal(match: Match, command: string): DomainError | null {
   if (match.status === MatchStatus.COMPLETED) {
     return domainError(
       DomainErrorCode.MATCH_ALREADY_COMPLETED,
-      `Match "${match.id}" is already completed; use an explicit correction to change it`,
+      `Pertandingan sudah selesai; gunakan koreksi hasil untuk mengubahnya`,
       { matchId: match.id, command },
     );
   }
   if (match.status === MatchStatus.CANCELLED) {
-    return invalidMatchTransition(match.status, command, 'the match has been cancelled');
+    return invalidMatchTransition(match.status, command, 'pertandingan sudah dibatalkan');
   }
   return null;
 }
@@ -117,11 +117,11 @@ function markReady(match: Match): Result<Match, DomainError> {
   if (blocked) return err(blocked);
 
   if (match.status !== MatchStatus.SCHEDULED) {
-    return err(invalidMatchTransition(match.status, 'markReady', 'only a SCHEDULED match can become READY'));
+    return err(invalidMatchTransition(match.status, 'markReady', 'hanya pertandingan terjadwal yang bisa ditandai siap main'));
   }
   if (match.homeTeamId === null || match.awayTeamId === null) {
     return err(
-      invalidMatchTransition(match.status, 'markReady', 'both teams must be assigned'),
+      invalidMatchTransition(match.status, 'markReady', 'kedua tim harus sudah ditentukan'),
     );
   }
   return ok({ ...match, status: MatchStatus.READY });
@@ -133,12 +133,12 @@ function startMatch(match: Match, context: MatchContext): Result<Match, DomainEr
 
   if (match.status !== MatchStatus.READY && match.status !== MatchStatus.SCHEDULED) {
     return err(
-      invalidMatchTransition(match.status, 'startMatch', 'the match is already in progress'),
+      invalidMatchTransition(match.status, 'startMatch', 'pertandingan sudah berlangsung'),
     );
   }
   if (match.homeTeamId === null || match.awayTeamId === null) {
     return err(
-      invalidMatchTransition(match.status, 'startMatch', 'both teams must be assigned'),
+      invalidMatchTransition(match.status, 'startMatch', 'kedua tim harus sudah ditentukan'),
     );
   }
 
@@ -169,19 +169,19 @@ function startSet(match: Match): Result<Match, DomainError> {
 
   if (match.status !== MatchStatus.IN_PROGRESS) {
     return err(
-      invalidMatchTransition(match.status, 'startSet', 'the match is not in progress'),
+      invalidMatchTransition(match.status, 'startSet', 'pertandingan belum berlangsung'),
     );
   }
   if (currentSet(match) !== undefined) {
     return err(
-      invalidMatchTransition(match.status, 'startSet', 'a set is already in progress'),
+      invalidMatchTransition(match.status, 'startSet', 'masih ada gim yang berjalan'),
     );
   }
   if (!canStartAnotherSet(match.sets, match.scoringRules)) {
     return err(
       domainError(
         DomainErrorCode.TOO_MANY_SETS,
-        `No further set may be started: the match is decided or has reached bestOf ${match.scoringRules.bestOf}`,
+        `Tidak bisa memulai gim lagi: pemenang sudah ditentukan atau sudah ${match.scoringRules.bestOf} gim`,
         { matchId: match.id, bestOf: match.scoringRules.bestOf, setsPlayed: match.sets.length },
       ),
     );
@@ -214,14 +214,14 @@ function updateSetScore(
 
   if (match.status !== MatchStatus.IN_PROGRESS) {
     return err(
-      invalidMatchTransition(match.status, 'updateSetScore', 'the match is not in progress'),
+      invalidMatchTransition(match.status, 'updateSetScore', 'pertandingan belum berlangsung'),
     );
   }
 
   const target = match.sets.find((set) => set.setNumber === setNumber);
   if (target === undefined) {
     return err(
-      domainError(DomainErrorCode.NOT_FOUND, `Set ${setNumber} does not exist on this match`, {
+      domainError(DomainErrorCode.NOT_FOUND, `Gim ${setNumber} tidak ada di pertandingan ini`, {
         matchId: match.id,
         setNumber,
       }),
@@ -231,7 +231,7 @@ function updateSetScore(
     return err(
       domainError(
         DomainErrorCode.SET_ALREADY_COMPLETED,
-        `Set ${setNumber} is completed and cannot be edited as a live set`,
+        `Gim ${setNumber} sudah selesai dan tidak bisa diubah langsung`,
         { matchId: match.id, setNumber },
       ),
     );
@@ -253,7 +253,7 @@ function recordPoint(match: Match, side: Side): Result<Match, DomainError> {
   const set = currentSet(match);
   if (set === undefined) {
     return err(
-      invalidMatchTransition(match.status, 'recordPoint', 'no set is currently in progress'),
+      invalidMatchTransition(match.status, 'recordPoint', 'tidak ada gim yang sedang berjalan'),
     );
   }
 
@@ -266,7 +266,7 @@ function recordPoint(match: Match, side: Side): Result<Match, DomainError> {
       invalidMatchTransition(
         match.status,
         'recordPoint',
-        `set ${set.setNumber} has been won and must be completed first`,
+        `gim ${set.setNumber} sudah dimenangkan, selesaikan gim dulu`,
       ),
     );
   }
@@ -283,12 +283,12 @@ function undoLastPoint(match: Match): Result<Match, DomainError> {
   const set = currentSet(match);
   if (set === undefined) {
     return err(
-      invalidMatchTransition(match.status, 'undoLastPoint', 'no set is currently in progress'),
+      invalidMatchTransition(match.status, 'undoLastPoint', 'tidak ada gim yang sedang berjalan'),
     );
   }
   if (set.homeScore === 0 && set.awayScore === 0) {
     return err(
-      invalidMatchTransition(match.status, 'undoLastPoint', 'the set has no points to undo'),
+      invalidMatchTransition(match.status, 'undoLastPoint', 'belum ada poin di gim ini'),
     );
   }
 
@@ -315,14 +315,14 @@ function completeSet(match: Match, context: MatchContext): Result<Match, DomainE
 
   if (match.status !== MatchStatus.IN_PROGRESS) {
     return err(
-      invalidMatchTransition(match.status, 'completeSet', 'the match is not in progress'),
+      invalidMatchTransition(match.status, 'completeSet', 'pertandingan belum berlangsung'),
     );
   }
 
   const set = currentSet(match);
   if (set === undefined) {
     return err(
-      invalidMatchTransition(match.status, 'completeSet', 'no set is currently in progress'),
+      invalidMatchTransition(match.status, 'completeSet', 'tidak ada gim yang sedang berjalan'),
     );
   }
 
@@ -361,7 +361,7 @@ function completeMatch(match: Match, context: MatchContext): Result<Match, Domai
 
   if (match.status !== MatchStatus.IN_PROGRESS) {
     return err(
-      invalidMatchTransition(match.status, 'completeMatch', 'the match is not in progress'),
+      invalidMatchTransition(match.status, 'completeMatch', 'pertandingan belum berlangsung'),
     );
   }
   if (currentSet(match) !== undefined) {
@@ -369,7 +369,7 @@ function completeMatch(match: Match, context: MatchContext): Result<Match, Domai
       invalidMatchTransition(
         match.status,
         'completeMatch',
-        'a set is still in progress and must be completed first',
+        'masih ada gim yang berjalan, selesaikan dulu',
       ),
     );
   }
@@ -381,7 +381,7 @@ function completeMatch(match: Match, context: MatchContext): Result<Match, Domai
       invalidMatchTransition(
         match.status,
         'completeMatch',
-        `neither side has reached ${setsToWin(match.scoringRules)} sets (currently ${tally.home}-${tally.away})`,
+        `belum ada tim yang memenangkan ${setsToWin(match.scoringRules)} gim (sekarang ${tally.home}-${tally.away})`,
       ),
     );
   }
@@ -409,7 +409,7 @@ function reportWalkover(
       invalidMatchTransition(
         match.status,
         'reportWalkover',
-        `team "${walkoverAgainstTeamId}" is not in this match`,
+        `tim itu tidak bermain di pertandingan ini`,
       ),
     );
   }
@@ -448,7 +448,7 @@ function reportRetirement(
       invalidMatchTransition(
         match.status,
         'reportRetirement',
-        'a retirement requires a match that has started',
+        'mundur hanya bisa dicatat setelah pertandingan dimulai',
       ),
     );
   }
@@ -459,7 +459,7 @@ function reportRetirement(
       invalidMatchTransition(
         match.status,
         'reportRetirement',
-        `team "${retiredTeamId}" is not in this match`,
+        `tim itu tidak bermain di pertandingan ini`,
       ),
     );
   }
@@ -489,7 +489,7 @@ function reportDisqualification(
       invalidMatchTransition(
         match.status,
         'reportDisqualification',
-        `team "${disqualifiedTeamId}" is not in this match`,
+        `tim itu tidak bermain di pertandingan ini`,
       ),
     );
   }
@@ -527,12 +527,12 @@ function cancelMatch(
 ): Result<Match, DomainError> {
   if (isMatchTerminal(match)) {
     return err(
-      invalidMatchTransition(match.status, 'cancelMatch', 'the match is already terminal'),
+      invalidMatchTransition(match.status, 'cancelMatch', 'pertandingan sudah selesai atau dibatalkan'),
     );
   }
   if (reason.trim().length === 0) {
     return err(
-      domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'Cancelling a match requires a reason', {
+      domainError(DomainErrorCode.INVALID_MATCH_TRANSITION, 'Membatalkan pertandingan wajib disertai alasan', {
         matchId: match.id,
       }),
     );
@@ -553,7 +553,7 @@ function cancelMatch(
 function reopenMatch(match: Match): Result<Match, DomainError> {
   if (match.status !== MatchStatus.COMPLETED) {
     return err(
-      invalidMatchTransition(match.status, 'reopenMatch', 'only a COMPLETED match can be reopened'),
+      invalidMatchTransition(match.status, 'reopenMatch', 'hanya pertandingan yang sudah selesai yang bisa dibuka kembali'),
     );
   }
   return ok({

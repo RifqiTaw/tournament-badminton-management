@@ -50,7 +50,7 @@ export const createScorerAssignmentRequestSchema = z
     categoryId: entityIdSchema.nullable().optional(),
   })
   .refine((value) => value.courtId != null || value.categoryId != null, {
-    message: 'At least one of courtId or categoryId is required',
+    message: 'Pilih lapangan atau kategori',
   });
 export type CreateScorerAssignmentRequest = z.infer<typeof createScorerAssignmentRequestSchema>;
 

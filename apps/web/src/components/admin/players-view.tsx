@@ -29,9 +29,9 @@ import { adminApi } from "@/lib/api/admin";
 const PAGE_SIZE = 20;
 
 const tabs: { value: PlayerDirectoryScope; label: string; empty: string }[] = [
-  { value: "ALL", label: "Master directory", empty: "No master players match this search." },
-  { value: "MANAGED", label: "Managed by this community", empty: "This community does not manage any players yet." },
-  { value: "REGISTERED", label: "Previously registered", empty: "No player has registered in this community's tournaments yet." },
+  { value: "ALL", label: "Semua pemain", empty: "Tidak ada pemain yang cocok dengan pencarian ini." },
+  { value: "MANAGED", label: "Dikelola komunitas ini", empty: "Komunitas ini belum mengelola pemain." },
+  { value: "REGISTERED", label: "Pernah mendaftar", empty: "Belum ada pemain yang mendaftar di turnamen komunitas ini." },
 ];
 
 /**
@@ -66,18 +66,18 @@ export function PlayersView() {
     return (
       <>
         <PageHeading
-          eyebrow="Roster"
-          title="Players"
-          description="Search the master player directory shared by every community."
+          eyebrow="Daftar pemain"
+          title="Pemain"
+          description="Cari di direktori pemain yang dipakai bersama semua komunitas."
         />
         <EmptyState
-          title="No community selected"
-          description="Choose or create a community before managing players."
+          title="Belum memilih komunitas"
+          description="Pilih atau buat komunitas sebelum mengelola pemain."
         />
       </>
     );
 
-  const communityName = currentCommunity?.name ?? "this community";
+  const communityName = currentCommunity?.name ?? "komunitas ini";
   const pagination = resource.data?.meta.pagination;
   const players = resource.data?.data ?? [];
 
@@ -90,13 +90,13 @@ export function PlayersView() {
   return (
     <>
       <PageHeading
-        eyebrow="Roster"
-        title="Players"
-        description="One master directory shared by every community. Search before creating: a player created here can be registered by any community, and each community keeps its own private notes."
+        eyebrow="Daftar pemain"
+        title="Pemain"
+        description="Satu direktori pemain untuk semua komunitas. Cari dulu sebelum membuat pemain baru: pemain yang dibuat di sini bisa didaftarkan komunitas mana pun, dan setiap komunitas punya catatan pribadinya sendiri."
         action={
           <Button onClick={() => setCreating(true)}>
             <Plus className="size-4" />
-            New player
+            Pemain baru
           </Button>
         }
       />
@@ -122,31 +122,31 @@ export function PlayersView() {
         <div className="relative flex-1">
           <Search className="absolute left-3 top-3 size-4 text-slate-400" />
           <Input
-            aria-label="Search players"
+            aria-label="Cari pemain"
             className="pl-9"
-            placeholder="Search by name"
+            placeholder="Cari nama"
             value={draft.q}
             onChange={(event) => setDraft({ ...draft, q: event.target.value })}
           />
         </div>
         <Input
-          aria-label="Filter by club"
+          aria-label="Saring klub"
           className="sm:max-w-48"
-          placeholder="Club"
+          placeholder="Klub"
           value={draft.club}
           onChange={(event) => setDraft({ ...draft, club: event.target.value })}
         />
         <Button type="submit" variant="outline">
-          Search
+          Cari
         </Button>
       </form>
       {resource.loading && !resource.data ? (
-        <LoadingState label="Loading players…" />
+        <LoadingState label="Memuat pemain…" />
       ) : resource.error ? (
         <ErrorState description={errorMessage(resource.error)} />
       ) : players.length === 0 ? (
         <EmptyState
-          title="No players found"
+          title="Pemain tidak ditemukan"
           description={tabs.find((tab) => tab.value === scope)?.empty}
         />
       ) : (
@@ -155,10 +155,10 @@ export function PlayersView() {
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Player</TableHead>
+                  <TableHead>Pemain</TableHead>
                   <TableHead>Grade</TableHead>
-                  <TableHead>Club</TableHead>
-                  <TableHead>Location</TableHead>
+                  <TableHead>Klub</TableHead>
+                  <TableHead>Lokasi</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -170,7 +170,7 @@ export function PlayersView() {
                         {player.displayName || player.fullName}
                         {player.isManagedByActingCommunity && (
                           <Badge variant="outline" className="ml-2">
-                            Managed
+                            Dikelola
                           </Badge>
                         )}
                       </p>
@@ -196,7 +196,7 @@ export function PlayersView() {
                         variant="ghost"
                         onClick={() => setOpenPlayerId(player.id)}
                       >
-                        Open
+                        Buka
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -206,8 +206,8 @@ export function PlayersView() {
             {pagination && pagination.totalPages > 1 && (
               <div className="mt-4 flex items-center justify-between text-sm">
                 <span className="text-slate-500">
-                  Page {pagination.page} of {pagination.totalPages} ·{" "}
-                  {pagination.total} players
+                  Halaman {pagination.page} dari {pagination.totalPages} ·{" "}
+                  {pagination.total} pemain
                 </span>
                 <div className="flex gap-2">
                   <Button
@@ -216,7 +216,7 @@ export function PlayersView() {
                     disabled={page <= 1}
                     onClick={() => setPage(page - 1)}
                   >
-                    Previous
+                    Sebelumnya
                   </Button>
                   <Button
                     size="sm"
@@ -224,7 +224,7 @@ export function PlayersView() {
                     disabled={page >= pagination.totalPages}
                     onClick={() => setPage(page + 1)}
                   >
-                    Next
+                    Berikutnya
                   </Button>
                 </div>
               </div>

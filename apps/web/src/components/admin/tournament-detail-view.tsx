@@ -33,6 +33,17 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
+import { tournamentStatusLabel } from "@/lib/labels";
+
+const TRANSITION_DONE: Record<
+  "publish" | "close-registration" | "start" | "complete",
+  string
+> = {
+  publish: "Pendaftaran turnamen dibuka.",
+  "close-registration": "Pendaftaran turnamen ditutup.",
+  start: "Turnamen dimulai.",
+  complete: "Turnamen selesai.",
+};
 
 export function TournamentDetailView({
   tournamentId,
@@ -57,6 +68,7 @@ export function TournamentDetailView({
     venue: "",
     organizerName: "",
     timezone: "",
+    matchDurationMinutes: "30",
   });
   useEffect(() => {
     if (resource.data)
@@ -68,30 +80,39 @@ export function TournamentDetailView({
         venue: resource.data.venue ?? "",
         organizerName: resource.data.organizerName ?? "",
         timezone: resource.data.timezone,
+        matchDurationMinutes: String(resource.data.matchDurationMinutes),
       });
   }, [resource.data]);
 
-  if (resource.loading) return <LoadingState label="Loading tournament…" />;
+  if (resource.loading) return <LoadingState label="Memuat turnamen…" />;
   if (resource.error || !resource.data)
     return (
       <div className="space-y-3">
         <ErrorState description={errorMessage(resource.error)} />
-        <Button onClick={() => void resource.reload()}>Retry</Button>
+        <Button onClick={() => void resource.reload()}>Coba lagi</Button>
       </div>
     );
   const tournament = resource.data;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
-    const body = Object.fromEntries(
-      Object.entries(form).filter(([, value]) => value !== ""),
-    );
+    const { matchDurationMinutes, ...text } = form;
+    const body = {
+      ...Object.fromEntries(
+        Object.entries(text).filter(([, value]) => value !== ""),
+      ),
+      matchDurationMinutes: Number(matchDurationMinutes),
+    };
     const parsed = updateTournamentRequestSchema.safeParse(body);
     if (!parsed.success) {
       await mutation.run(
         () =>
           Promise.reject(
-            new Error(parsed.error.issues[0]?.message ?? "Invalid tournament"),
+            new Error(
+              parsed.error.issues[0]?.path[0] === "matchDurationMinutes"
+                ? "Durasi pertandingan harus 5–240 menit."
+                : (parsed.error.issues[0]?.message ?? "Data turnamen tidak valid"),
+            ),
           ),
         "",
       );
@@ -99,7 +120,7 @@ export function TournamentDetailView({
     }
     const updated = await mutation.run(
       () => adminApi.tournaments.update(api, tournamentId, parsed.data),
-      "Tournament details saved.",
+      "Detail turnamen disimpan.",
     );
     if (updated) resource.setData(updated);
   }
@@ -109,7 +130,7 @@ export function TournamentDetailView({
   ) {
     const updated = await mutation.run(
       () => adminApi.tournaments.transition(api, tournamentId, action),
-      `Tournament moved to ${action.replace("-", " ")}.`,
+      TRANSITION_DONE[action],
     );
     if (updated) resource.setData(updated);
   }
@@ -120,7 +141,7 @@ export function TournamentDetailView({
         action === "cancel"
           ? adminApi.tournaments.cancel(api, tournamentId, { reason })
           : adminApi.tournaments.reopen(api, tournamentId, { reason }),
-      `Tournament ${action === "cancel" ? "cancelled" : "reopened"}.`,
+      action === "cancel" ? "Turnamen dibatalkan." : "Turnamen dibuka kembali.",
     );
     if (updated) resource.setData(updated);
   }
@@ -128,17 +149,19 @@ export function TournamentDetailView({
   return (
     <>
       <PageHeading
-        eyebrow="Tournament"
+        eyebrow="Turnamen"
         title={tournament.name}
         description={`${tournament.slug} · ${tournament.timezone}`}
-        action={<Badge>{tournament.status.replaceAll("_", " ")}</Badge>}
+        action={<Badge>{tournamentStatusLabel[tournament.status]}</Badge>}
       />
       {tournament.tms && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
           <p>
-            Registrations come from TMS event #{tournament.tms.eventId} · last
-            synced {new Date(tournament.tms.lastSyncedAt).toLocaleString()}.
-            Refresh to pull new payments, pairs and withdrawals.
+            Pendaftaran berasal dari event TMS #{tournament.tms.eventId} ·
+            terakhir diperbarui{" "}
+            {new Date(tournament.tms.lastSyncedAt).toLocaleString("id-ID")}.
+            Perbarui untuk menarik pendaftar baru, pergantian pasangan, dan
+            pengunduran diri.
           </p>
           <TmsSyncDialog
             communityId={tournament.communityId}
@@ -148,7 +171,7 @@ export function TournamentDetailView({
             trigger={
               <Button size="sm" variant="outline">
                 <RefreshCw className="size-4" />
-                Refresh from TMS
+                Perbarui dari TMS
               </Button>
             }
           />
@@ -158,30 +181,30 @@ export function TournamentDetailView({
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/categories`}
           icon={<Settings2 className="size-5" />}
-          label="Categories & competition"
+          label="Kategori & kompetisi"
         />
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/courts`}
           icon={<MapPin className="size-5" />}
-          label="Courts"
+          label="Lapangan"
         />
         <WorkspaceLink
           href={`/admin/matches?tournamentId=${tournamentId}`}
           icon={<ListChecks className="size-5" />}
-          label="Matches"
+          label="Pertandingan"
         />
       </div>
       <div className="grid gap-6 xl:grid-cols-[1fr_360px]">
         <Card>
           <CardHeader>
-            <CardTitle>Tournament details</CardTitle>
+            <CardTitle>Detail turnamen</CardTitle>
             <CardDescription>
-              Editable fields are validated with the shared request contract.
+              Data dasar turnamen dan pengaturan jadwal.
             </CardDescription>
           </CardHeader>
           <CardContent>
             <form className="space-y-4" onSubmit={save}>
-              <Field label="Name">
+              <Field label="Nama">
                 <Input
                   disabled={tournament.status === "COMPLETED"}
                   value={form.name}
@@ -190,7 +213,7 @@ export function TournamentDetailView({
                   }
                 />
               </Field>
-              <Field label="Description">
+              <Field label="Deskripsi">
                 <Textarea
                   disabled={tournament.status === "COMPLETED"}
                   value={form.description}
@@ -200,7 +223,7 @@ export function TournamentDetailView({
                 />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Start date">
+                <Field label="Tanggal mulai">
                   <Input
                     disabled={tournament.status === "COMPLETED"}
                     type="date"
@@ -210,7 +233,7 @@ export function TournamentDetailView({
                     }
                   />
                 </Field>
-                <Field label="End date">
+                <Field label="Tanggal selesai">
                   <Input
                     disabled={tournament.status === "COMPLETED"}
                     type="date"
@@ -220,7 +243,7 @@ export function TournamentDetailView({
                     }
                   />
                 </Field>
-                <Field label="Venue">
+                <Field label="Tempat">
                   <Input
                     disabled={tournament.status === "COMPLETED"}
                     value={form.venue}
@@ -229,7 +252,7 @@ export function TournamentDetailView({
                     }
                   />
                 </Field>
-                <Field label="Organiser">
+                <Field label="Penyelenggara">
                   <Input
                     disabled={tournament.status === "COMPLETED"}
                     value={form.organizerName}
@@ -239,21 +262,41 @@ export function TournamentDetailView({
                   />
                 </Field>
               </div>
-              <Field label="Timezone">
-                <Input
-                  disabled={tournament.status === "COMPLETED"}
-                  value={form.timezone}
-                  onChange={(event) =>
-                    setForm({ ...form, timezone: event.target.value })
-                  }
-                />
-              </Field>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Zona waktu">
+                  <Input
+                    disabled={tournament.status === "COMPLETED"}
+                    value={form.timezone}
+                    onChange={(event) =>
+                      setForm({ ...form, timezone: event.target.value })
+                    }
+                  />
+                </Field>
+                <Field
+                  label="Perkiraan durasi pertandingan (menit)"
+                  hint="Dipakai untuk cek bentrok: satu pertandingan dianggap memakai lapangan selama ini sejak jam mulainya."
+                >
+                  <Input
+                    disabled={tournament.status === "COMPLETED"}
+                    min="5"
+                    max="240"
+                    type="number"
+                    value={form.matchDurationMinutes}
+                    onChange={(event) =>
+                      setForm({
+                        ...form,
+                        matchDurationMinutes: event.target.value,
+                      })
+                    }
+                  />
+                </Field>
+              </div>
               <Feedback error={mutation.error} success={mutation.success} />
               <Button
                 disabled={mutation.pending || tournament.status === "COMPLETED"}
                 type="submit"
               >
-                {mutation.pending ? "Saving…" : "Save details"}
+                {mutation.pending ? "Menyimpan…" : "Simpan detail"}
               </Button>
             </form>
           </CardContent>
@@ -261,53 +304,53 @@ export function TournamentDetailView({
         <div className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Lifecycle</CardTitle>
+              <CardTitle>Tahapan turnamen</CardTitle>
               <CardDescription>
-                Every transition is revalidated by the server.
+                Setiap perpindahan tahap dicek ulang oleh server.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap gap-2">
               {tournament.status === "DRAFT" && (
                 <ConfirmAction
-                  label="Publish"
-                  title="Open registration?"
-                  description="Categories will move into registration state."
+                  label="Buka pendaftaran"
+                  title="Buka pendaftaran?"
+                  description="Turnamen tampil untuk publik dan semua kategori masuk tahap pendaftaran."
                   pending={mutation.pending}
                   onConfirm={() => transition("publish")}
                 />
               )}
               {tournament.status === "REGISTRATION_OPEN" && (
                 <ConfirmAction
-                  label="Close registration"
-                  title="Close registration?"
-                  description="New registration work should be completed first."
+                  label="Tutup pendaftaran"
+                  title="Tutup pendaftaran?"
+                  description="Pastikan semua pendaftaran sudah diproses dulu."
                   pending={mutation.pending}
                   onConfirm={() => transition("close-registration")}
                 />
               )}
               {tournament.status === "REGISTRATION_CLOSED" && (
                 <ConfirmAction
-                  label="Start tournament"
-                  title="Start tournament?"
-                  description="The server verifies category readiness and minimum teams."
+                  label="Mulai turnamen"
+                  title="Mulai turnamen?"
+                  description="Server mengecek kesiapan setiap kategori dan jumlah tim minimal."
                   pending={mutation.pending}
                   onConfirm={() => transition("start")}
                 />
               )}
               {tournament.status === "IN_PROGRESS" && (
                 <ConfirmAction
-                  label="Complete"
-                  title="Complete tournament?"
-                  description="All categories must already be complete."
+                  label="Selesaikan"
+                  title="Selesaikan turnamen?"
+                  description="Semua kategori harus sudah selesai."
                   pending={mutation.pending}
                   onConfirm={() => transition("complete")}
                 />
               )}
               {!["COMPLETED", "CANCELLED"].includes(tournament.status) && (
                 <ReasonAction
-                  label="Cancel"
-                  title="Cancel tournament?"
-                  description="This consequential action is audited."
+                  label="Batalkan turnamen"
+                  title="Batalkan turnamen?"
+                  description="Tindakan penting ini dicatat di log."
                   variant="destructive"
                   pending={mutation.pending}
                   onConfirm={(reason) => reasonTransition("cancel", reason)}
@@ -315,24 +358,24 @@ export function TournamentDetailView({
               )}
               {["COMPLETED", "CANCELLED"].includes(tournament.status) && (
                 <ReasonAction
-                  label="Reopen"
-                  title="Reopen tournament?"
-                  description="Reopening is audited and may affect downstream operations."
+                  label="Buka kembali"
+                  title="Buka kembali turnamen?"
+                  description="Tindakan ini dicatat di log dan bisa memengaruhi proses selanjutnya."
                   pending={mutation.pending}
                   onConfirm={(reason) => reasonTransition("reopen", reason)}
                 />
               )}
               {tournament.status === "DRAFT" && (
                 <ConfirmAction
-                  label="Delete"
-                  title="Delete draft tournament?"
-                  description="This permanently removes the draft and its draft-only children."
+                  label="Hapus"
+                  title="Hapus draf turnamen?"
+                  description="Draf turnamen beserta isinya akan dihapus permanen."
                   variant="destructive"
                   pending={mutation.pending}
                   onConfirm={async () => {
                     const result = await mutation.run(
                       () => adminApi.tournaments.remove(api, tournamentId),
-                      "Tournament deleted.",
+                      "Turnamen dihapus.",
                     );
                     if (result) router.push("/admin/tournaments");
                   }}
@@ -342,18 +385,19 @@ export function TournamentDetailView({
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle>Schedule</CardTitle>
+              <CardTitle>Jadwal</CardTitle>
             </CardHeader>
             <CardContent className="space-y-2 text-sm text-slate-600">
               <p className="flex items-center gap-2">
                 <CalendarRange className="size-4" />
-                {tournament.startDate ?? "Start date not set"}
+                {tournament.startDate ?? "Tanggal mulai belum diisi"}
                 {tournament.endDate ? ` – ${tournament.endDate}` : ""}
               </p>
-              <p>{tournament.venue ?? "Venue not set"}</p>
+              <p>{tournament.venue ?? "Tempat belum diisi"}</p>
+              <p>{tournament.categoryCount} kategori</p>
               <p>
-                {tournament.categoryCount} categor
-                {tournament.categoryCount === 1 ? "y" : "ies"}
+                Perkiraan {tournament.matchDurationMinutes} menit per
+                pertandingan
               </p>
             </CardContent>
           </Card>

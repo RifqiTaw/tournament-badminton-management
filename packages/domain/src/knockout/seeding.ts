@@ -30,7 +30,7 @@ export function standardSeedOrder(size: number): Result<number[], DomainError> {
     return err(
       domainError(
         DomainErrorCode.INVALID_BRACKET_SIZE,
-        `Bracket size must be a power of two and at least 2, received ${size}`,
+        `Ukuran bagan harus 2/4/8/16/…, bukan ${size}`,
         { size },
       ),
     );
@@ -94,7 +94,7 @@ export function placeParticipants(
     return err(
       domainError(
         DomainErrorCode.INVALID_BRACKET_SIZE,
-        `A bracket of ${size} cannot hold ${qualifiers.length} qualifiers`,
+        `Bagan ${size} posisi tidak muat untuk ${qualifiers.length} tim lolos`,
         { size, qualifierCount: qualifiers.length },
       ),
     );
@@ -112,7 +112,7 @@ export function placeParticipants(
         return err(
           domainError(
             DomainErrorCode.INVALID_BRACKET_STATE,
-            'RANDOM seeding requires a seeded generator',
+            'Penempatan acak butuh pengacak',
           ),
         );
       }
@@ -133,7 +133,7 @@ export function placeParticipants(
       return err(
         domainError(
           DomainErrorCode.UNSUPPORTED_STRATEGY,
-          `Unknown seeding strategy "${String(strategy)}"`,
+          `Cara penempatan bagan tidak dikenal: "${String(strategy)}"`,
           { strategy },
         ),
       );
@@ -301,7 +301,7 @@ function manualPlacement(
     return err(
       domainError(
         DomainErrorCode.INVALID_BRACKET_STATE,
-        'MANUAL seeding requires an explicit slot placement map',
+        'Penempatan manual butuh susunan posisi yang lengkap',
       ),
     );
   }
@@ -321,7 +321,7 @@ function manualPlacement(
       return err(
         domainError(
           DomainErrorCode.INVALID_BRACKET_STATE,
-          `Slot ${slotIndex} is assigned to team "${teamId}", which is not a qualifier`,
+          `Posisi ${slotIndex} diisi tim yang tidak lolos`,
           { slotIndex, teamId },
         ),
       );
@@ -330,7 +330,7 @@ function manualPlacement(
       return err(
         domainError(
           DomainErrorCode.INVALID_BRACKET_STATE,
-          `Team "${teamId}" is placed in more than one slot`,
+          `Ada tim yang ditempatkan di lebih dari satu posisi`,
           { teamId },
         ),
       );
@@ -343,7 +343,7 @@ function manualPlacement(
     return err(
       domainError(
         DomainErrorCode.INVALID_BRACKET_STATE,
-        `Manual placement covers ${used.size} of ${qualifiers.length} qualifiers`,
+        `Baru ${used.size} dari ${qualifiers.length} tim lolos yang ditempatkan`,
         { placed: used.size, expected: qualifiers.length },
       ),
     );

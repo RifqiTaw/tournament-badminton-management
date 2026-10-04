@@ -53,6 +53,12 @@ export type CategoryDetail = z.infer<typeof categoryDetailSchema>;
 
 /** The admin projection adds the full configuration document. */
 export const adminCategoryDetailSchema = categoryDetailSchema.extend({
+  /**
+   * False until an organiser picks the format in the configuration. Categories
+   * imported from TMS (and created without a format) start unchosen; the draw is
+   * refused until a format is saved.
+   */
+  formatChosen: z.boolean(),
   configuration: tournamentConfigurationSchema,
   configurationLockedSections: z.array(
     z.enum(['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw']),
@@ -67,9 +73,10 @@ export const createCategoryRequestSchema = z
       .string()
       .min(1)
       .max(12)
-      .regex(/^[A-Z0-9_]+$/, 'A category code must be uppercase letters, digits or underscores'),
+      .regex(/^[A-Z0-9_]+$/, 'Kode kategori hanya boleh huruf besar, angka, atau garis bawah'),
     discipline: disciplineSchema,
-    format: tournamentFormatSchema,
+    /** Omitted means the organiser picks the format later, in the configuration. */
+    format: tournamentFormatSchema.optional(),
     minTeams: positiveIntSchema.min(2).default(2),
     maxTeams: positiveIntSchema.optional(),
     displayOrder: countSchema.optional(),
@@ -77,7 +84,7 @@ export const createCategoryRequestSchema = z
     configuration: tournamentConfigurationSchema.optional(),
   })
   .refine((body) => body.maxTeams === undefined || body.maxTeams >= body.minTeams, {
-    message: 'maxTeams must be greater than or equal to minTeams',
+    message: 'Maksimal tim tidak boleh kurang dari minimal tim',
     path: ['maxTeams'],
   });
 export type CreateCategoryRequest = z.infer<typeof createCategoryRequestSchema>;
@@ -90,7 +97,7 @@ export const updateCategoryRequestSchema = z
     displayOrder: countSchema.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   });
 export type UpdateCategoryRequest = z.infer<typeof updateCategoryRequestSchema>;
 

@@ -90,7 +90,7 @@ export function executeGroupDraw(input: GroupDrawInput): Result<DrawResult, Doma
     warnings.push({
       code: 'UNEQUAL_GROUP_SIZES',
       message:
-        'Groups have unequal sizes; cross-group comparisons will be normalised to per-match averages',
+        'Ukuran grup berbeda; perbandingan antar grup memakai rata-rata per pertandingan',
       details: { sizes },
     });
   }
@@ -143,7 +143,7 @@ function placeManually(
   manualPlacement: ReadonlyMap<TeamId, number> | undefined,
 ): Result<TeamId[][], DomainError> {
   if (manualPlacement === undefined) {
-    return err(invalidDraw('A MANUAL draw requires an explicit manualPlacement map'));
+    return err(invalidDraw('Undian manual butuh susunan tim yang lengkap'));
   }
 
   const buckets: TeamId[][] = sizes.map(() => []);
@@ -152,13 +152,13 @@ function placeManually(
     const groupIndex = manualPlacement.get(team.id);
     if (groupIndex === undefined) {
       return err(
-        invalidDraw(`Team "${team.id}" has no manual group placement`, { teamId: team.id }),
+        invalidDraw(`Ada tim yang belum ditempatkan ke grup`, { teamId: team.id }),
       );
     }
     const bucket = buckets[groupIndex];
     if (bucket === undefined) {
       return err(
-        invalidDraw(`Team "${team.id}" is placed in group index ${groupIndex}, which does not exist`, {
+        invalidDraw(`Ada tim yang ditempatkan ke grup yang tidak ada (nomor ${groupIndex + 1})`, {
           teamId: team.id,
           groupIndex,
           groupCount: sizes.length,
@@ -173,7 +173,7 @@ function placeManually(
   for (const [index, bucket] of buckets.entries()) {
     if (bucket.length === 0) {
       return err(
-        invalidDraw(`Group ${groupName(index)} is empty in the manual placement`, {
+        invalidDraw(`Grup ${groupName(index)} masih kosong`, {
           groupIndex: index,
         }),
       );
@@ -213,7 +213,7 @@ function placeAutomatically(
     const bucket = buckets[groupIndex];
     if (bucket === undefined || bucket.length >= (sizes[groupIndex] ?? 0)) {
       return err(
-        invalidDraw(`Seeded team "${team.id}" cannot be placed: group is already full`, {
+        invalidDraw(`Tim unggulan tidak bisa ditempatkan: grupnya sudah penuh`, {
           teamId: team.id,
           groupIndex,
         }),
@@ -234,7 +234,7 @@ function placeAutomatically(
 
     if (candidates.length === 0) {
       return err(
-        invalidDraw(`No group has capacity for team "${team.id}"`, { teamId: team.id }),
+        invalidDraw(`Tidak ada grup yang masih punya tempat untuk sebuah tim`, { teamId: team.id }),
       );
     }
 
@@ -251,7 +251,7 @@ function placeAutomatically(
       } else {
         warnings.push({
           code: 'CLUB_SEPARATION_NOT_SATISFIED',
-          message: `Team "${team.id}" from club "${team.clubName}" could not be separated from a club-mate`,
+          message: `Tim dari klub "${team.clubName}" tidak bisa dipisah dari tim satu klubnya`,
           details: { teamId: team.id, clubName: team.clubName },
         });
       }
@@ -263,7 +263,7 @@ function placeAutomatically(
     const emptiest = chosen.filter(({ bucket }) => bucket.length === minSize);
     const pick = emptiest[rng.nextInt(emptiest.length)];
     if (pick === undefined) {
-      return err(invalidDraw(`Failed to select a group for team "${team.id}"`));
+      return err(invalidDraw(`Gagal memilih grup untuk sebuah tim`));
     }
 
     pick.bucket.push(team.id);

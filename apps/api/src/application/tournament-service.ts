@@ -114,15 +114,23 @@ function categorySummary(row: typeof tournamentCategories.$inferSelect) {
   };
 }
 
+const BRACKET_SIZE_TEXT: Record<TournamentConfiguration['knockout']['bracketSizePolicy'], string> = {
+  NEXT_POWER_OF_TWO: 'bagan dibulatkan ke 2/4/8/16',
+  EXACT: 'bagan harus pas 2/4/8/16',
+  PRELIMINARY_ROUND: 'bagan dengan babak penyisihan',
+};
+
+/** The rules in force, worded for organisers and the public (Indonesian). */
 function formatSummary(configuration: TournamentConfiguration) {
-  const cap = configuration.scoring.maxPoints === null ? '' : `, cap ${configuration.scoring.maxPoints}`;
+  const { scoring, groupStage, qualification, knockout } = configuration;
+  const cap = scoring.maxPoints === null ? '' : `, maks ${scoring.maxPoints}`;
   return {
-    scoring: `Best of ${configuration.scoring.bestOf} to ${configuration.scoring.pointsToWin}, win by ${configuration.scoring.winBy}${cap}`,
-    groupStage: configuration.groupStage.enabled
-      ? `${configuration.groupStage.groupCount} groups, top ${configuration.qualification.topNPerGroup} advance`
+    scoring: `Best of ${scoring.bestOf}, gim sampai ${scoring.pointsToWin} poin, selisih ${scoring.winBy}${cap}`,
+    groupStage: groupStage.enabled
+      ? `${groupStage.groupCount} grup${knockout.enabled ? `, ${qualification.topNPerGroup} teratas lolos` : ', juara dari klasemen'}`
       : null,
-    knockout: configuration.knockout.enabled
-      ? `${configuration.knockout.bracketSizePolicy.replaceAll('_', ' ').toLowerCase()} bracket`
+    knockout: knockout.enabled
+      ? `${BRACKET_SIZE_TEXT[knockout.bracketSizePolicy]}${knockout.thirdPlaceMatch ? ', ada perebutan juara 3' : ''}`
       : null,
   };
 }
@@ -132,7 +140,7 @@ export function createTournamentService(context: ApplicationContext) {
     const row = await context.db.query.tournaments.findFirst({
       where: (table, operators) => operators.eq(table.id, id),
     });
-    if (row === undefined) fail('NOT_FOUND', 'Tournament was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan', { id });
     return row;
   }
 
@@ -140,7 +148,7 @@ export function createTournamentService(context: ApplicationContext) {
     const row = await context.db.query.tournamentCategories.findFirst({
       where: (table, operators) => operators.eq(table.id, id),
     });
-    if (row === undefined) fail('NOT_FOUND', 'Category was not found', { id });
+    if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
     return row;
   }
 
@@ -160,7 +168,7 @@ export function createTournamentService(context: ApplicationContext) {
       .orderBy(asc(sql`${tournamentConfigurations.categoryId} is null`), desc(tournamentConfigurations.version))
       .limit(1);
     const row = rows[0];
-    if (row === undefined) fail('NOT_FOUND', 'No effective configuration exists for the category');
+    if (row === undefined) fail('NOT_FOUND', 'Kategori ini belum punya pengaturan');
     return configurationFromRow(row);
   }
 
@@ -184,6 +192,7 @@ export function createTournamentService(context: ApplicationContext) {
       hasBeenReopened: row.hasBeenReopened,
       createdBy: row.createdBy,
       communityId: row.communityId,
+      matchDurationMinutes: row.matchDurationMinutes,
       tms: link === undefined ? null : { eventId: Number(link.externalId), lastSyncedAt: toIsoString(link.lastSyncedAt) },
     };
   }
@@ -204,6 +213,7 @@ export function createTournamentService(context: ApplicationContext) {
     return admin
       ? {
           ...base,
+          formatChosen: row.formatChosen,
           configuration,
           configurationLockedSections: activeStages.length === 0 ? [] : ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'],
         }
@@ -232,7 +242,7 @@ export function createTournamentService(context: ApplicationContext) {
       ...configurationDocuments({ ...configuration, version }),
     }).returning();
     const row = rows[0];
-    if (row === undefined) fail('INTERNAL_ERROR', 'Configuration insert returned no row');
+    if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan pengaturan');
     return configurationFromRow(row);
   }
 
@@ -256,7 +266,7 @@ export function createTournamentService(context: ApplicationContext) {
       const row = await context.db.query.tournaments.findFirst({
         where: (table, operators) => operators.and(operators.eq(table.slug, slug), operators.isNotNull(table.publishedAt)),
       });
-      if (row === undefined) fail('NOT_FOUND', 'Published tournament was not found', { slug });
+      if (row === undefined) fail('NOT_FOUND', 'Turnamen yang dipublikasikan tidak ditemukan', { slug });
       return detail(row, false);
     },
 
@@ -281,7 +291,7 @@ export function createTournamentService(context: ApplicationContext) {
           createdBy: actor.id,
       }).returning();
       const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Tournament insert returned no row');
+      if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan turnamen');
       await createConfigurationVersion(transaction, id, null, DEFAULT_EXAMPLE_CONFIGURATION);
       await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'TOURNAMENT', entityId: id, tournamentId: id, afterState: row, requestId });
       return row;
@@ -295,11 +305,11 @@ export function createTournamentService(context: ApplicationContext) {
 
     async updateTournament(id: string, input: UpdateTournamentRequest, actor: Principal, requestId?: string) {
       const before = await loadTournament(id);
-      if (before.status === 'COMPLETED') fail('TOURNAMENT_COMPLETED', 'Completed tournaments cannot be edited');
+      if (before.status === 'COMPLETED') fail('TOURNAMENT_COMPLETED', 'Turnamen yang sudah selesai tidak bisa diubah');
       const rows = await context.db.transaction(async (transaction) => {
         const changed = await transaction.update(tournaments).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournaments.id, id)).returning();
         const after = changed[0];
-        if (after === undefined) fail('NOT_FOUND', 'Tournament was not found');
+        if (after === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
         await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'TOURNAMENT', entityId: id, tournamentId: id, beforeState: before, afterState: after, requestId });
         return after;
       });
@@ -309,7 +319,7 @@ export function createTournamentService(context: ApplicationContext) {
 
     async deleteTournament(id: string) {
       const row = await loadTournament(id);
-      if (row.status !== 'DRAFT') fail('INVALID_STATE_TRANSITION', 'Only a draft tournament can be deleted');
+      if (row.status !== 'DRAFT') fail('INVALID_STATE_TRANSITION', 'Hanya turnamen berstatus draf yang bisa dihapus');
       await context.db.delete(tournaments).where(eq(tournaments.id, id));
       await context.realtime.tournamentChanged(id);
     },
@@ -318,7 +328,7 @@ export function createTournamentService(context: ApplicationContext) {
       const changed = await context.db.transaction(async (transaction) => {
         const locked = await transaction.select().from(tournaments).where(eq(tournaments.id, id)).for('update');
         const before = locked[0];
-        if (before === undefined) fail('NOT_FOUND', 'Tournament was not found');
+        if (before === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
         const categoryRows = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.tournamentId, id));
         const teamCounts = await transaction.select({ categoryId: teams.categoryId, value: count() }).from(teams).where(and(inArray(teams.categoryId, categoryRows.map((category) => category.id)), eq(teams.status, 'ACTIVE'))).groupBy(teams.categoryId);
         const countByCategory = new Map(teamCounts.map((item) => [item.categoryId, item.value]));
@@ -340,7 +350,7 @@ export function createTournamentService(context: ApplicationContext) {
           updatedAt: context.now().toISOString(),
         }).where(eq(tournaments.id, id)).returning();
         const after = changed[0];
-        if (after === undefined) fail('INTERNAL_ERROR', 'Tournament update returned no row');
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui turnamen');
         if (action === 'publish') {
           for (const category of categoryRows) {
             if (category.status !== 'DRAFT') continue;
@@ -379,7 +389,7 @@ export function createTournamentService(context: ApplicationContext) {
         const owner = await context.db.query.tournaments.findFirst({
           where: (table, operators) => operators.and(operators.eq(table.id, category.tournamentId), operators.isNotNull(table.publishedAt)),
         });
-        if (owner === undefined) fail('NOT_FOUND', 'Published category was not found', { id });
+        if (owner === undefined) fail('NOT_FOUND', 'Kategori yang dipublikasikan tidak ditemukan', { id });
       }
       return categoryDetail(category, admin);
     },
@@ -390,7 +400,10 @@ export function createTournamentService(context: ApplicationContext) {
      * publishes realtime changes after commit.
      */
     async insertCategory(transaction: Transaction, tournamentId: string, input: CreateCategoryRequest, actor: Principal, requestId?: string) {
-      const configuration = input.configuration ?? defaultForFormat(input.format);
+      // Without a format the category gets a placeholder configuration and stays
+      // unchosen: the draw is refused until the organiser saves a format.
+      const formatChosen = input.format !== undefined || input.configuration !== undefined;
+      const configuration = input.configuration ?? defaultForFormat(input.format ?? 'GROUP_KNOCKOUT');
       unwrapDomain(validateStructure(configuration));
       const id = context.id();
       const inserted = await transaction.insert(tournamentCategories).values({
@@ -399,13 +412,14 @@ export function createTournamentService(context: ApplicationContext) {
           name: input.name,
           code: input.code,
           discipline: input.discipline,
-          format: input.format,
+          format: configuration.format,
+          formatChosen,
           minTeams: input.minTeams,
           maxTeams: input.maxTeams,
           displayOrder: input.displayOrder ?? 0,
       }).returning();
       const created = inserted[0];
-      if (created === undefined) fail('INTERNAL_ERROR', 'Category insert returned no row');
+      if (created === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan kategori');
       await createConfigurationVersion(transaction, tournamentId, id, configuration);
       await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'CATEGORY', entityId: id, tournamentId, categoryId: id, afterState: created, requestId });
       return created;
@@ -413,7 +427,7 @@ export function createTournamentService(context: ApplicationContext) {
 
     async createCategory(tournamentId: string, input: CreateCategoryRequest, actor: Principal, requestId?: string) {
       const tournament = await loadTournament(tournamentId);
-      if (!acceptsCategories(tournament.status)) fail('INVALID_STATE_TRANSITION', 'Categories can only be created before registration closes');
+      if (!acceptsCategories(tournament.status)) fail('INVALID_STATE_TRANSITION', 'Kategori hanya bisa dibuat sebelum pendaftaran ditutup');
       const row = await context.db.transaction((transaction) => service.insertCategory(transaction, tournamentId, input, actor, requestId));
       await context.realtime.categoryChanged(row.id);
       return categoryDetail(row, true);
@@ -421,11 +435,11 @@ export function createTournamentService(context: ApplicationContext) {
 
     async updateCategory(id: string, input: UpdateCategoryRequest, actor: Principal, requestId?: string) {
       const before = await loadCategory(id);
-      if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Category structure is already locked');
+      if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
       const rows = await context.db.transaction(async (transaction) => {
         const changed = await transaction.update(tournamentCategories).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id)).returning();
         const after = changed[0];
-        if (after === undefined) fail('NOT_FOUND', 'Category was not found');
+        if (after === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
         await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'CATEGORY', entityId: id, tournamentId: before.tournamentId, categoryId: id, beforeState: before, afterState: after, requestId });
         return after;
       });
@@ -435,7 +449,7 @@ export function createTournamentService(context: ApplicationContext) {
 
     async deleteCategory(id: string) {
       const row = await loadCategory(id);
-      if (row.status !== 'DRAFT') fail('INVALID_STATE_TRANSITION', 'Only a draft category can be deleted');
+      if (row.status !== 'DRAFT') fail('INVALID_STATE_TRANSITION', 'Hanya kategori berstatus draf yang bisa dihapus');
       await context.db.delete(tournamentCategories).where(eq(tournamentCategories.id, id));
       await context.realtime.tournamentChanged(row.tournamentId);
     },
@@ -471,6 +485,14 @@ export function createTournamentService(context: ApplicationContext) {
         context.db.select({ type: stages.type, status: stages.status }).from(stages).where(eq(stages.categoryId, id)),
         loadTournament(category.tournamentId),
       ]);
+      // The format decides which stages exist. It can change only while no stage has
+      // started; a stage plan made for the old format is then discarded and rebuilt.
+      const structureChanged = current.format !== input.configuration.format
+        || current.groupStage.enabled !== input.configuration.groupStage.enabled
+        || current.knockout.enabled !== input.configuration.knockout.enabled;
+      if (structureChanged && stageRows.some((stage) => stage.status !== 'PENDING')) {
+        fail('CONFIGURATION_LOCKED', 'Format tidak bisa diubah setelah babak pertama dimulai');
+      }
       const sectionNames = ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'] as const;
       const changedSections = sectionNames.filter(
         (section) => JSON.stringify(current[section]) !== JSON.stringify(input.configuration[section]),
@@ -486,6 +508,10 @@ export function createTournamentService(context: ApplicationContext) {
       ));
       const created = await context.db.transaction(async (transaction) => {
         const created = await createConfigurationVersion(transaction, category.tournamentId, id, accepted);
+        if (structureChanged) await transaction.delete(stages).where(and(eq(stages.categoryId, id), eq(stages.status, 'PENDING')));
+        if (!category.formatChosen || category.format !== accepted.format) {
+          await transaction.update(tournamentCategories).set({ format: accepted.format, formatChosen: true, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id));
+        }
         if (override) await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, id));
         await writeAudit(context, transaction, actor, { action: override ? 'OVERRIDE_CONFIGURATION' : 'REPLACE_CONFIGURATION', entityType: 'CATEGORY', entityId: id, tournamentId: category.tournamentId, categoryId: id, afterState: created, reason, requestId });
         return created;
@@ -507,7 +533,7 @@ export function createTournamentService(context: ApplicationContext) {
       await loadTournament(tournamentId);
       const rows = await context.db.insert(courts).values({ id: context.id(), tournamentId, name: input.name, displayOrder: input.displayOrder ?? 0 }).returning();
       const row = rows[0];
-      if (row === undefined) fail('INTERNAL_ERROR', 'Court insert returned no row');
+      if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan lapangan');
       await context.realtime.tournamentChanged(tournamentId);
       return { id: row.id, name: row.name, displayOrder: row.displayOrder, status: row.status };
     },
@@ -515,16 +541,16 @@ export function createTournamentService(context: ApplicationContext) {
     async updateCourt(id: string, input: UpdateCourtRequest) {
       const rows = await context.db.update(courts).set({ ...input, updatedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning();
       const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Court was not found');
+      if (row === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
       await context.realtime.tournamentChanged(row.tournamentId);
       return { id: row.id, name: row.name, displayOrder: row.displayOrder, status: row.status };
     },
 
     async deleteCourt(id: string) {
       const referenced = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.courtId, id), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])));
-      if ((referenced[0]?.value ?? 0) > 0) fail('COURT_OCCUPIED', 'Court is referenced by a non-terminal match');
+      if ((referenced[0]?.value ?? 0) > 0) fail('COURT_OCCUPIED', 'Lapangan masih dipakai pertandingan yang belum selesai');
       const rows = await context.db.update(courts).set({ deletedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning({ id: courts.id, tournamentId: courts.tournamentId });
-      if (rows.length === 0) fail('NOT_FOUND', 'Court was not found');
+      if (rows.length === 0) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
       await context.realtime.tournamentChanged(rows[0]!.tournamentId);
     },
 

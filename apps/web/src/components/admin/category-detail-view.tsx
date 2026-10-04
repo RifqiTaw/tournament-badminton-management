@@ -29,6 +29,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
+import {
+  categoryFormatText,
+  categoryStatusLabel,
+  disciplineLabel,
+} from "@/lib/labels";
 
 const TABS = [
   "overview",
@@ -90,7 +95,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
     return resource.error ? (
       <ErrorState description={errorMessage(resource.error)} />
     ) : (
-      <LoadingState label="Loading category…" />
+      <LoadingState label="Memuat kategori…" />
     );
   const category = resource.data;
 
@@ -106,7 +111,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       await mutation.run(
         () =>
           Promise.reject(
-            new Error(parsed.error.issues[0]?.message ?? "Invalid category"),
+            new Error(parsed.error.issues[0]?.message ?? "Data kategori tidak valid"),
           ),
         "",
       );
@@ -114,7 +119,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
     }
     const updated = await mutation.run(
       () => adminApi.categories.update(api, category.id, parsed.data),
-      "Category saved.",
+      "Kategori disimpan.",
     );
     if (updated) resource.setData(updated);
   }
@@ -122,32 +127,58 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
   return (
     <>
       <PageHeading
-        eyebrow="Category workspace"
+        eyebrow="Ruang kerja kategori"
         title={category.name}
-        description={`${category.code} · ${category.discipline} · ${category.format.replaceAll("_", " ")}`}
-        action={<Badge>{category.status.replaceAll("_", " ")}</Badge>}
+        description={`${category.code} · ${disciplineLabel[category.discipline]} · ${categoryFormatText(category)}`}
+        action={
+          <div className="flex flex-wrap gap-2">
+            {!category.formatChosen && (
+              <Badge variant="destructive">Format belum dipilih</Badge>
+            )}
+            <Badge>{categoryStatusLabel[category.status]}</Badge>
+          </div>
+        }
       />
+      {!category.formatChosen && tab !== "configuration" && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p>
+            Kategori ini belum punya format pertandingan. Pilih dulu di tab{" "}
+            <strong>Format & aturan</strong> sebelum undian.
+          </p>
+          <Button size="sm" onClick={() => changeTab("configuration")}>
+            Pilih format
+          </Button>
+        </div>
+      )}
       <Tabs value={tab} onValueChange={changeTab}>
         <TabsList className="mb-5 h-auto max-w-full flex-wrap justify-start">
-          <TabsTrigger value="overview">Overview</TabsTrigger>
-          <TabsTrigger value="configuration">Configuration</TabsTrigger>
-          <TabsTrigger value="registrations">Registrations & teams</TabsTrigger>
-          <TabsTrigger value="stages">Stages & draw</TabsTrigger>
-          <TabsTrigger value="standings">Standings</TabsTrigger>
-          <TabsTrigger value="bracket">Bracket</TabsTrigger>
+          <TabsTrigger value="overview">Ringkasan</TabsTrigger>
+          <TabsTrigger value="configuration">
+            Format & aturan
+            {!category.formatChosen && (
+              <span
+                aria-label="perlu diisi"
+                className="ml-1.5 inline-block size-2 rounded-full bg-amber-500"
+              />
+            )}
+          </TabsTrigger>
+          <TabsTrigger value="registrations">Pendaftaran & tim</TabsTrigger>
+          <TabsTrigger value="stages">Babak & undian</TabsTrigger>
+          <TabsTrigger value="standings">Klasemen</TabsTrigger>
+          <TabsTrigger value="bracket">Bagan</TabsTrigger>
         </TabsList>
         <TabsContent value="overview">
           <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
             <Card>
               <CardHeader>
-                <CardTitle>Category details</CardTitle>
+                <CardTitle>Detail kategori</CardTitle>
                 <CardDescription>
-                  Structure fields lock as the lifecycle advances.
+                  Data ini terkunci setelah undian dilakukan.
                 </CardDescription>
               </CardHeader>
               <CardContent>
                 <form className="space-y-4" onSubmit={save}>
-                  <Field label="Name">
+                  <Field label="Nama">
                     <Input
                       value={form.name}
                       onChange={(event) =>
@@ -157,8 +188,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                   </Field>
                   <div className="grid gap-4 sm:grid-cols-3">
                     <Field
-                      label="Minimum teams"
-                      hint="Confirmed teams needed before the tournament can start. In doubles one pair = one team."
+                      label="Minimal tim"
+                      hint="Jumlah tim terkonfirmasi yang dibutuhkan sebelum turnamen dimulai. Di ganda, satu pasangan = satu tim."
                     >
                       <Input
                         min="2"
@@ -170,8 +201,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                       />
                     </Field>
                     <Field
-                      label="Maximum teams"
-                      hint="Confirming stops once this many teams exist. Blank = no limit."
+                      label="Maksimal tim"
+                      hint="Konfirmasi berhenti jika jumlah tim sudah mencapai angka ini. Kosong = tanpa batas."
                     >
                       <Input
                         min="2"
@@ -183,8 +214,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                       />
                     </Field>
                     <Field
-                      label="Display order"
-                      hint="Sort position of this category in lists (0 = first). Does not affect play."
+                      label="Urutan tampil"
+                      hint="Posisi kategori ini di daftar (0 = paling atas). Tidak memengaruhi pertandingan."
                     >
                       <Input
                         min="0"
@@ -203,44 +234,49 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                       !["DRAFT", "REGISTRATION"].includes(category.status)
                     }
                   >
-                    {mutation.pending ? "Saving…" : "Save category"}
+                    {mutation.pending ? "Menyimpan…" : "Simpan kategori"}
                   </Button>
                 </form>
               </CardContent>
             </Card>
             <Card>
               <CardHeader>
-                <CardTitle>Competition summary</CardTitle>
+                <CardTitle>Ringkasan kompetisi</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3 text-sm">
+                <Summary label="Format" value={categoryFormatText(category)} />
                 <Summary
-                  label="Confirmed teams"
+                  label="Tim terkonfirmasi"
                   value={category.confirmedTeams}
                 />
                 <Summary
-                  label="Scoring"
+                  label="Penilaian"
                   value={category.formatSummary.scoring}
                 />
-                <Summary
-                  label="Groups"
-                  value={category.formatSummary.groupStage ?? "Not used"}
-                />
-                <Summary
-                  label="Knockout"
-                  value={category.formatSummary.knockout ?? "Not used"}
-                />
+                {category.formatChosen && (
+                  <>
+                    <Summary
+                      label="Fase grup"
+                      value={category.formatSummary.groupStage ?? "Tidak dipakai"}
+                    />
+                    <Summary
+                      label="Sistem gugur"
+                      value={category.formatSummary.knockout ?? "Tidak dipakai"}
+                    />
+                  </>
+                )}
                 <Button asChild variant="outline" className="w-full">
                   <Link
                     href={`/admin/matches?categoryId=${category.id}&tournamentId=${category.tournamentId}`}
                   >
-                    View matches
+                    Lihat pertandingan
                   </Link>
                 </Button>
                 <Button asChild variant="outline" className="w-full">
                   <Link
                     href={`/admin/tournaments/${category.tournamentId}/courts`}
                   >
-                    Manage courts
+                    Kelola lapangan
                   </Link>
                 </Button>
               </CardContent>
@@ -257,10 +293,18 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           <StagesWorkspace api={api} category={category} />
         </TabsContent>
         <TabsContent value="standings">
-          <StandingsQualification api={api} categoryId={category.id} />
+          <StandingsQualification
+            api={api}
+            categoryId={category.id}
+            hasKnockout={category.configuration.knockout.enabled}
+          />
         </TabsContent>
         <TabsContent value="bracket">
-          <BracketAdminView api={api} categoryId={category.id} />
+          <BracketAdminView
+            api={api}
+            categoryId={category.id}
+            hasKnockout={category.configuration.knockout.enabled}
+          />
         </TabsContent>
       </Tabs>
     </>

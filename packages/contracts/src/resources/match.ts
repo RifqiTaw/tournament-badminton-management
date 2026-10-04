@@ -192,9 +192,18 @@ export const scheduleMatchRequestSchema = z
     scheduledAt: isoDateTimeSchema.nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
-    message: 'At least one field must be supplied',
+    message: 'Isi minimal satu data',
   });
 export type ScheduleMatchRequest = z.infer<typeof scheduleMatchRequestSchema>;
+
+/**
+ * Two scheduled matches clash (on one court, or for one team) when their start times
+ * are less than one estimated match duration apart. Shared so the admin UI flags
+ * exactly what the API refuses.
+ */
+export function schedulesClash(startA: string, startB: string, durationMinutes: number): boolean {
+  return Math.abs(Date.parse(startA) - Date.parse(startB)) < durationMinutes * 60_000;
+}
 
 /** `POST /admin/matches/:id/assign-scorer` */
 export const assignScorerRequestSchema = z.object({
@@ -235,7 +244,7 @@ export const correctMatchRequestSchema = z
           const numbers = sets.map((set) => set.setNumber).sort((a, b) => a - b);
           return numbers.every((number, index) => number === index + 1);
         },
-        { message: 'Set numbers must be contiguous starting at 1' },
+        { message: 'Nomor gim harus berurutan mulai dari 1' },
       ),
     resultType: matchResultTypeSchema,
     winnerTeamId: entityIdSchema.nullable().optional(),
@@ -246,7 +255,7 @@ export const correctMatchRequestSchema = z
   .refine(
     (body) => body.resultType !== 'WALKOVER' || body.walkoverAgainstTeamId !== undefined,
     {
-      message: 'A walkover correction must name the forfeiting team',
+      message: 'Koreksi walkover harus menyebut tim yang tidak hadir',
       path: ['walkoverAgainstTeamId'],
     },
   )
@@ -255,7 +264,7 @@ export const correctMatchRequestSchema = z
       (body.resultType !== 'RETIREMENT' && body.resultType !== 'DISQUALIFICATION') ||
       body.retiredTeamId !== undefined,
     {
-      message: 'A retirement or disqualification correction must name the affected team',
+      message: 'Koreksi mundur atau diskualifikasi harus menyebut timnya',
       path: ['retiredTeamId'],
     },
   );

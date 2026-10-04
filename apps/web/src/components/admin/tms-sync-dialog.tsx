@@ -41,10 +41,10 @@ import { adminApi } from "@/lib/api/admin";
 import { ApiClientError } from "@/lib/api/client";
 
 const ACTION_LABEL: Record<TmsCategoryAction, string> = {
-  CREATE: "New category",
-  SYNC: "Synced",
-  LOCKED: "Draw done — teams unchanged",
-  BLOCKED: "Not imported",
+  CREATE: "Kategori baru",
+  SYNC: "Diperbarui",
+  LOCKED: "Undian selesai — tim tidak diubah",
+  BLOCKED: "Tidak diimpor",
 };
 
 function describeError(error: unknown): string {
@@ -52,12 +52,12 @@ function describeError(error: unknown): string {
     error instanceof ApiClientError &&
     error.code === "INTEGRATION_NOT_CONFIGURED"
   )
-    return "TMS sync is not set up on the server. Add TMS_API_BASE_URL and TMS_API_PASSKEY to the API .env file and restart the API.";
+    return "Sinkronisasi TMS belum diatur di server. Tambahkan TMS_API_BASE_URL dan TMS_API_PASSKEY ke file .env API, lalu jalankan ulang API.";
   return errorMessage(error);
 }
 
 function dateRange(event: Pick<TmsEventSummary, "startDate" | "endDate">) {
-  if (!event.startDate) return "Dates not set";
+  if (!event.startDate) return "Tanggal belum diisi";
   return event.endDate && event.endDate !== event.startDate
     ? `${event.startDate} – ${event.endDate}`
     : event.startDate;
@@ -108,13 +108,13 @@ export function TmsSyncDialog({
       <DialogContent className="max-w-3xl">
         <DialogHeader>
           <DialogTitle>
-            {step.kind === "list" ? "Sync from TMS" : step.event.name}
+            {step.kind === "list" ? "Sinkronkan" : step.event.name}
           </DialogTitle>
           <DialogDescription>
-            Event details, categories, players and confirmed registrations come
-            from TMS. Paid pairs become teams; pairs still waiting for payment
-            are added as pending. Formats, rules, stages and brackets stay as
-            you set them here.
+            Detail event, kategori, pemain, dan pendaftaran sudah
+            dikonfirmasi. Setiap pendaftaran terkonfirmasi
+            langsung menjadi tim. Format, aturan, babak, dan bagan tetap diatur
+            di sini — kategori baru perlu dipilih formatnya setelah impor.
           </DialogDescription>
         </DialogHeader>
         <div className="max-h-[70vh] overflow-y-auto px-1">
@@ -172,12 +172,12 @@ function EventList({
 
   if (state.error)
     return <ErrorState description={describeError(state.error)} />;
-  if (!state.events) return <LoadingState label="Loading events from TMS…" />;
+  if (!state.events) return <LoadingState label="Memuat event dari TMS…" />;
   if (state.events.length === 0)
     return (
       <EmptyState
-        title="No events to sync"
-        description="TMS has no active event that has not been synced yet, and this community has not imported one."
+        title="Tidak ada event untuk disinkronkan"
+        description="TMS tidak punya event aktif yang belum disinkronkan, dan komunitas ini belum pernah mengimpor event."
       />
     );
 
@@ -192,21 +192,19 @@ function EventList({
             <div className="min-w-0">
               <p className="font-semibold">{event.name}</p>
               <p className="text-sm text-slate-500">
-                {dateRange(event)} · {event.venue ?? "Venue not set"}
+                {dateRange(event)} · {event.venue ?? "Tempat belum diisi"}
               </p>
             </div>
             {event.link ? (
-              <Badge variant="secondary">Imported</Badge>
+              <Badge variant="secondary">Sudah diimpor</Badge>
             ) : (
-              <Badge>New in TMS</Badge>
+              <Badge>Baru di TMS</Badge>
             )}
           </div>
           {event.tms && (
             <div className="mt-3 space-y-2">
               <p className="text-sm text-slate-600">
-                {event.tms.registrations} confirmed registration
-                {event.tms.registrations === 1 ? "" : "s"} · {event.tms.paid}{" "}
-                paid
+                {event.tms.registrations} pendaftaran terkonfirmasi
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {event.tms.categories.map((category) => (
@@ -219,9 +217,10 @@ function EventList({
           )}
           {event.link && (
             <p className="mt-2 text-sm text-slate-600">
-              Imported as{" "}
+              Diimpor sebagai{" "}
               <span className="font-medium">{event.link.tournamentName}</span> ·
-              last synced {new Date(event.link.lastSyncedAt).toLocaleString()}
+              terakhir diperbarui{" "}
+              {new Date(event.link.lastSyncedAt).toLocaleString("id-ID")}
             </p>
           )}
           <div className="mt-3 flex flex-wrap gap-2">
@@ -236,12 +235,12 @@ function EventList({
               ) : (
                 <ArrowRight className="size-4" />
               )}
-              {event.link ? "Review refresh" : "Review import"}
+              {event.link ? "Tinjau pembaruan" : "Tinjau impor"}
             </Button>
             {event.link && (
               <Button asChild size="sm" variant="outline">
                 <Link href={`/admin/tournaments/${event.link.tournamentId}`}>
-                  Open tournament
+                  Buka turnamen
                 </Link>
               </Button>
             )}
@@ -290,8 +289,8 @@ function PlanStep({
     const plan = await mutation.run(
       () => adminApi.tms.sync(api, event.externalId, communityId),
       preview.plan?.tournamentAction === "CREATE"
-        ? "Event imported from TMS."
-        : "Tournament synced from TMS.",
+        ? "Event berhasil diimpor dari TMS."
+        : "Turnamen berhasil diperbarui dari TMS.",
     );
     if (plan) {
       setResult(plan);
@@ -302,7 +301,7 @@ function PlanStep({
   const back = onBack && !result && (
     <Button variant="ghost" size="sm" onClick={onBack}>
       <ArrowLeft className="size-4" />
-      Back to events
+      Kembali ke daftar event
     </Button>
   );
   if (preview.error)
@@ -313,7 +312,7 @@ function PlanStep({
       </div>
     );
   if (!preview.plan)
-    return <LoadingState label="Checking what this sync would change…" />;
+    return <LoadingState label="Mengecek apa saja yang akan berubah…" />;
 
   const plan = result ?? preview.plan;
   return (
@@ -324,14 +323,14 @@ function PlanStep({
           className="flex gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"
         >
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
-          Sync complete. The changes below were applied.
+          Sinkronisasi selesai. Perubahan di bawah sudah diterapkan.
         </div>
       ) : (
         <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
-          Preview — nothing has changed yet.{" "}
+          Pratinjau — belum ada yang berubah.{" "}
           {plan.tournamentAction === "CREATE"
-            ? "A new draft tournament will be created."
-            : "The existing tournament will be updated."}
+            ? "Draf turnamen baru akan dibuat."
+            : "Turnamen yang sudah ada akan diperbarui."}
         </p>
       )}
       <PlanSummary plan={plan} />
@@ -342,7 +341,7 @@ function PlanStep({
           result.tournamentId && (
             <Button asChild>
               <Link href={`/admin/tournaments/${result.tournamentId}`}>
-                Open tournament
+                Buka turnamen
                 <ArrowRight className="size-4" />
               </Link>
             </Button>
@@ -351,10 +350,10 @@ function PlanStep({
           <Button disabled={mutation.pending} onClick={() => void sync()}>
             <RefreshCw className="size-4" />
             {mutation.pending
-              ? "Syncing…"
+              ? "Menyinkronkan…"
               : plan.tournamentAction === "CREATE"
-                ? "Import event"
-                : "Sync now"}
+                ? "Impor event"
+                : "Sinkronkan sekarang"}
           </Button>
         )}
       </div>
@@ -371,27 +370,41 @@ function PlanSummary({ plan }: { plan: TmsSyncPlan }) {
       ),
     ),
   ];
+  const newCategories = plan.categories.filter(
+    (category) => category.action === "CREATE",
+  ).length;
+  const anyPending = plan.categories.some(
+    (category) => category.pendingToCreate > 0,
+  );
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-3">
-        <Stat label="New players" value={plan.playersToCreate} />
-        <Stat label="Players already known" value={plan.playersMatched} />
-        <Stat label="Player details updated" value={plan.playersToUpdate} />
+        <Stat label="Pemain baru" value={plan.playersToCreate} />
+        <Stat label="Pemain yang sudah ada" value={plan.playersMatched} />
+        <Stat label="Data pemain diperbarui" value={plan.playersToUpdate} />
       </div>
+      {newCategories > 0 && (
+        <p className="rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
+          {newCategories} kategori baru belum punya format pertandingan. Setelah
+          impor, buka setiap kategori dan pilih formatnya (fase grup + sistem
+          gugur, fase grup saja, atau sistem gugur saja) di tab Format &amp;
+          aturan.
+        </p>
+      )}
       {plan.categories.length === 0 ? (
         <p className="text-sm text-slate-500">
-          TMS has no confirmed registrations for this event yet.
+          TMS belum punya pendaftaran terkonfirmasi untuk event ini.
         </p>
       ) : (
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>Category</TableHead>
-              <TableHead>What happens</TableHead>
-              <TableHead>New teams</TableHead>
-              <TableHead>Pending</TableHead>
-              <TableHead>Withdrawn</TableHead>
-              <TableHead>Unchanged</TableHead>
+              <TableHead>Kategori</TableHead>
+              <TableHead>Yang terjadi</TableHead>
+              <TableHead>Tim baru</TableHead>
+              {anyPending && <TableHead>Menunggu (kategori penuh)</TableHead>}
+              <TableHead>Dibatalkan</TableHead>
+              <TableHead>Tidak berubah</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -413,7 +426,7 @@ function PlanSummary({ plan }: { plan: TmsSyncPlan }) {
                   </Badge>
                 </TableCell>
                 <TableCell>{category.teamsToCreate}</TableCell>
-                <TableCell>{category.pendingToCreate}</TableCell>
+                {anyPending && <TableCell>{category.pendingToCreate}</TableCell>}
                 <TableCell>{category.registrationsToCancel}</TableCell>
                 <TableCell>{category.unchanged}</TableCell>
               </TableRow>
@@ -422,17 +435,17 @@ function PlanSummary({ plan }: { plan: TmsSyncPlan }) {
         </Table>
       )}
       {notes.length > 0 && (
-        <Notice title="Needs your attention">
+        <Notice title="Perlu diperhatikan">
           {notes.map((note) => (
             <li key={note}>{note}</li>
           ))}
         </Notice>
       )}
       {plan.skipped.length > 0 && (
-        <Notice title="Skipped registrations (fix them in TMS, then sync again)">
+        <Notice title="Pendaftaran yang dilewati (perbaiki di TMS, lalu sinkronkan lagi)">
           {plan.skipped.map((entry) => (
             <li key={`${entry.registrationId}-${entry.reason}`}>
-              TMS registration #{entry.registrationId}: {entry.reason}
+              Pendaftaran TMS #{entry.registrationId}: {entry.reason}
             </li>
           ))}
         </Notice>

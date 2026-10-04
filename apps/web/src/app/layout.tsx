@@ -8,10 +8,10 @@ import { ToastProvider } from '@/components/ui/toast';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: { default: 'Badminton Tournament', template: '%s · Badminton Tournament' },
-  description: 'Tournament operations, scoring, schedules, standings, and results.',
+  title: { default: 'Turnamen Bulu Tangkis', template: '%s · Turnamen Bulu Tangkis' },
+  description: 'Pengelolaan turnamen, pencatatan skor, jadwal, klasemen, dan hasil pertandingan.',
 };
 
 export default function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
-  return <html lang="en"><body><ToastProvider><AuthProvider><RealtimeProvider>{children}</RealtimeProvider></AuthProvider></ToastProvider></body></html>;
+  return <html lang="id"><body><ToastProvider><AuthProvider><RealtimeProvider>{children}</RealtimeProvider></AuthProvider></ToastProvider></body></html>;
 }

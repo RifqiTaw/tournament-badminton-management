@@ -17,6 +17,7 @@ import {
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
+import { disciplineLabel, tournamentStatusLabel } from "@/lib/labels";
 
 export function CategoryDirectory({
   focus,
@@ -37,34 +38,35 @@ export function CategoryDirectory({
     );
     return categoryGroups;
   }, [api, currentCommunityId]);
-  const title = focus === "teams" ? "Teams and pairs" : "Registrations";
+  const title = focus === "teams" ? "Tim dan pasangan" : "Pendaftaran";
+  const description = `Pilih kategori untuk mengelola ${focus === "teams" ? "tim terkonfirmasi, anggota, unggulan, dan statusnya" : "pendaftaran pemain dan statusnya"}.`;
   if (!currentCommunityId)
     return (
       <>
         <PageHeading
-          eyebrow="Category operations"
+          eyebrow="Operasional kategori"
           title={title}
-          description={`Choose a category to manage ${focus === "teams" ? "confirmed teams, members, seeds, and status" : "player registrations and their supported statuses"}.`}
+          description={description}
         />
         <EmptyState
-          title="No community selected"
-          description="Choose or create a community before managing categories."
+          title="Belum memilih komunitas"
+          description="Pilih atau buat komunitas sebelum mengelola kategori."
         />
       </>
     );
   if (resource.loading)
-    return <LoadingState label={`Loading ${title.toLowerCase()}…`} />;
+    return <LoadingState label={`Memuat ${title.toLowerCase()}…`} />;
   if (resource.error)
     return <ErrorState description={errorMessage(resource.error)} />;
   return (
     <>
       <PageHeading
-        eyebrow="Category operations"
+        eyebrow="Operasional kategori"
         title={title}
-        description={`Choose a category to manage ${focus === "teams" ? "confirmed teams, members, seeds, and status" : "player registrations and their supported statuses"}.`}
+        description={description}
       />
       {resource.data?.every((group) => group.categories.length === 0) ? (
-        <EmptyState title="No categories available" />
+        <EmptyState title="Belum ada kategori" />
       ) : (
         <div className="space-y-5">
           {resource.data
@@ -74,7 +76,7 @@ export function CategoryDirectory({
                 <CardHeader>
                   <CardTitle>{tournament.name}</CardTitle>
                   <CardDescription>
-                    {tournament.status.replaceAll("_", " ")}
+                    {tournamentStatusLabel[tournament.status]}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -85,16 +87,18 @@ export function CategoryDirectory({
                     >
                       <div className="flex justify-between gap-2">
                         <p className="font-semibold">{category.name}</p>
-                        <Badge variant="outline">{category.discipline}</Badge>
+                        <Badge variant="outline">
+                          {disciplineLabel[category.discipline]}
+                        </Badge>
                       </div>
                       <p className="mt-1 text-sm text-slate-500">
-                        {category.confirmedTeams} confirmed teams
+                        {category.confirmedTeams} tim terkonfirmasi
                       </p>
                       <Button asChild className="mt-3 w-full" size="sm">
                         <Link
                           href={`/admin/categories/${category.id}?tab=registrations`}
                         >
-                          Manage {focus}
+                          {focus === "teams" ? "Kelola tim" : "Kelola pendaftaran"}
                         </Link>
                       </Button>
                     </div>

@@ -13,7 +13,7 @@ export const scorerUser: User = {
 const context = {
   tournament: { id: 'tournament-1', name: 'City Open', slug: 'city-open' },
   category: { id: 'category-1', name: 'Open Singles', code: 'OS' },
-  court: { id: 'court-1', name: 'Court 1' },
+  court: { id: 'court-1', name: 'Lapangan 1' },
   homeTeam: { id: 'team-a', displayName: 'Alpha' },
   awayTeam: { id: 'team-b', displayName: 'Bravo' },
 };

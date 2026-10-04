@@ -267,7 +267,13 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
   COURT_OCCUPIED: {
     status: 409,
     category: ErrorCategory.STATE_CONFLICT,
-    summary: 'The court already hosts an in-progress match',
+    summary: 'The court is booked at an overlapping time or hosts an in-progress match',
+    retryable: true,
+  },
+  COURT_UNAVAILABLE: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The court is marked unavailable and cannot take matches',
     retryable: true,
   },
   TEAM_ALREADY_PLAYING: {

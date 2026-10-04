@@ -4,5 +4,5 @@ import { TournamentPicker } from '@/components/admin/tournament-picker';
 import { PageHeading } from '@/components/page-heading';
 
 export function CourtsIndexView() {
-  return <><PageHeading eyebrow="Tournament operations" title="Courts" description="Manage court availability and display order per tournament." /><TournamentPicker description="Choose a tournament to manage its courts." linkFor={(id) => `/admin/tournaments/${id}/courts`} /></>;
+  return <><PageHeading eyebrow="Operasional turnamen" title="Lapangan" description="Kelola ketersediaan dan urutan lapangan per turnamen." /><TournamentPicker description="Pilih turnamen untuk mengelola lapangannya." linkFor={(id) => `/admin/tournaments/${id}/courts`} /></>;
 }
