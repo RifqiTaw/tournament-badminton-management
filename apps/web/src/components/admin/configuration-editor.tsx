@@ -378,7 +378,7 @@ export function ConfigurationEditor({
                     className={cn(
                       "flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors",
                       selected
-                        ? "border-emerald-500 bg-emerald-50 ring-1 ring-emerald-500"
+                        ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500"
                         : "border-slate-200 hover:border-slate-300",
                     )}
                   >
@@ -1035,7 +1035,7 @@ function TieBreakerField({
 }
 function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
   return (
-    <Card className={result.valid ? "border-emerald-200" : "border-red-200"}>
+    <Card className={result.valid ? "border-brand-200" : "border-red-200"}>
       <CardHeader>
         <CardTitle>
           {result.valid ? "Pengaturan valid" : "Pengaturan perlu diperbaiki"}

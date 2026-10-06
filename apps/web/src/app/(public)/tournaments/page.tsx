@@ -1,5 +1,7 @@
-import { PageHeading } from "@/components/page-heading";
-import { TournamentList } from "@/components/public/public-views";
+import {
+  TournamentList,
+  TournamentsHero,
+} from "@/components/public/public-views";
 import { publicApi } from "@/lib/api/public";
 import { createServerApiClient } from "@/lib/api/server";
 
@@ -10,11 +12,7 @@ export default async function TournamentsPage() {
   const tournaments = await publicApi.tournaments(createServerApiClient());
   return (
     <>
-      <PageHeading
-        eyebrow="Publik"
-        title="Turnamen bulu tangkis"
-        description="Lihat jadwal, peserta, klasemen, bagan, dan hasil pertandingan tanpa perlu masuk."
-      />
+      <TournamentsHero tournaments={tournaments.data} />
       <TournamentList tournaments={tournaments.data} />
     </>
   );

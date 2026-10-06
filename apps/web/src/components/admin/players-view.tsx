@@ -157,8 +157,8 @@ export function PlayersView() {
                 <TableRow>
                   <TableHead>Pemain</TableHead>
                   <TableHead>Grade</TableHead>
-                  <TableHead>Klub</TableHead>
-                  <TableHead>Lokasi</TableHead>
+                  <TableHead className="hidden md:table-cell">Klub</TableHead>
+                  <TableHead className="hidden lg:table-cell">Lokasi</TableHead>
                   <TableHead />
                 </TableRow>
               </TableHeader>
@@ -177,6 +177,8 @@ export function PlayersView() {
                       {player.displayName && (
                         <p className="text-xs text-slate-500">{player.fullName}</p>
                       )}
+                      {/* The club column is hidden on phones, so it rides under the name. */}
+                      <p className="mt-0.5 text-xs text-slate-500 md:hidden">{clubText(player.club)}</p>
                     </TableCell>
                     <TableCell>
                       {player.gradeLabel ? (
@@ -185,12 +187,12 @@ export function PlayersView() {
                         "—"
                       )}
                     </TableCell>
-                    <TableCell>{clubText(player.club)}</TableCell>
-                    <TableCell>
+                    <TableCell className="hidden md:table-cell">{clubText(player.club)}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       {[player.city, player.country].filter(Boolean).join(", ") ||
                         "—"}
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="text-right">
                       <Button
                         size="sm"
                         variant="ghost"

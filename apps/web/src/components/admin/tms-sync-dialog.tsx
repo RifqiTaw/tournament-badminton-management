@@ -320,7 +320,7 @@ function PlanStep({
       {result ? (
         <div
           role="status"
-          className="flex gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"
+          className="flex gap-2 rounded-lg border border-brand-200 bg-brand-50 p-3 text-sm text-brand-900"
         >
           <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
           Sinkronisasi selesai. Perubahan di bawah sudah diterapkan.

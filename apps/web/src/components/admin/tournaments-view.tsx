@@ -44,6 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
+import { dateRange } from "@/lib/dates";
 import { tournamentStatusLabel } from "@/lib/labels";
 
 export function TournamentsView() {
@@ -298,9 +299,9 @@ function TournamentTable({
           <TableHeader>
             <TableRow>
               <TableHead>Nama</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead>Tanggal</TableHead>
-              <TableHead>Tempat</TableHead>
+              <TableHead className="hidden sm:table-cell">Status</TableHead>
+              <TableHead className="hidden lg:table-cell">Tanggal</TableHead>
+              <TableHead className="hidden lg:table-cell">Tempat</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
@@ -310,21 +311,28 @@ function TournamentTable({
                 <TableCell>
                   <p className="font-semibold">{tournament.name}</p>
                   <p className="text-xs text-slate-500">{tournament.slug}</p>
+                  {/* Below lg the date and venue columns are hidden, so they ride under the name. */}
+                  <p className="mt-1 text-xs text-slate-500 lg:hidden">
+                    {dateRange(tournament.startDate, tournament.endDate)}
+                    {tournament.venue ? ` · ${tournament.venue}` : ""}
+                  </p>
+                  <Badge variant="outline" className="mt-1.5 sm:hidden">
+                    {tournamentStatusLabel[tournament.status]}
+                  </Badge>
                 </TableCell>
-                <TableCell>
+                <TableCell className="hidden sm:table-cell">
                   <Badge variant="outline">
                     {tournamentStatusLabel[tournament.status]}
                   </Badge>
                 </TableCell>
-                <TableCell className="whitespace-nowrap">
-                  {tournament.startDate ?? "Belum ditentukan"}
-                  {tournament.endDate ? ` – ${tournament.endDate}` : ""}
+                <TableCell className="hidden whitespace-nowrap lg:table-cell">
+                  {dateRange(tournament.startDate, tournament.endDate)}
                 </TableCell>
-                <TableCell>{tournament.venue ?? "Belum diisi"}</TableCell>
-                <TableCell>
+                <TableCell className="hidden lg:table-cell">{tournament.venue ?? "Belum diisi"}</TableCell>
+                <TableCell className="text-right">
                   <Button asChild size="sm" variant="outline">
-                    <Link href={`/admin/tournaments/${tournament.id}`}>
-                      Detail
+                    <Link href={`/admin/tournaments/${tournament.id}`} aria-label={`Detail ${tournament.name}`}>
+                      <span className="hidden sm:inline">Detail</span>
                       <ArrowRight className="size-4" />
                     </Link>
                   </Button>

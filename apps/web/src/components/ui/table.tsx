@@ -3,7 +3,8 @@ import type { HTMLAttributes, TableHTMLAttributes, TdHTMLAttributes, ThHTMLAttri
 import { cn } from '@/lib/utils';
 
 export function Table({ className, ...props }: TableHTMLAttributes<HTMLTableElement>) {
-  return <div className="w-full overflow-auto"><table className={cn('w-full text-sm', className)} {...props} /></div>;
+  // `scroll-shadow` fades in an edge shadow only on the side that has more columns to scroll to.
+  return <div className="scroll-shadow w-full overflow-auto"><table className={cn('w-full text-sm', className)} {...props} /></div>;
 }
 export function TableHeader({ className, ...props }: HTMLAttributes<HTMLTableSectionElement>) {
   return <thead className={cn('border-b border-slate-200', className)} {...props} />;
@@ -15,8 +16,8 @@ export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowEle
   return <tr className={cn('border-b border-slate-100 transition-colors hover:bg-slate-50', className)} {...props} />;
 }
 export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
-  return <th className={cn('h-11 px-4 text-left align-middle font-medium text-slate-500', className)} {...props} />;
+  return <th className={cn('h-11 whitespace-nowrap px-3 text-left align-middle font-medium text-slate-500 sm:px-4', className)} {...props} />;
 }
 export function TableCell({ className, ...props }: TdHTMLAttributes<HTMLTableCellElement>) {
-  return <td className={cn('p-4 align-middle', className)} {...props} />;
+  return <td className={cn('px-3 py-3 align-middle sm:p-4', className)} {...props} />;
 }

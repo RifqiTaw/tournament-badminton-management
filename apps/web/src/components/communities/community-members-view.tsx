@@ -2,7 +2,8 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { createInvitationRequestSchema, type CommunityRole, type CreateInvitationRequest } from '@tournament/contracts';
-import { Check, Copy, LayoutDashboard } from 'lucide-react';
+import { ArrowLeft, Check, Copy, LayoutDashboard, MailCheck, UserMinus, UserPlus } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -10,17 +11,19 @@ import { useForm } from 'react-hook-form';
 import { Feedback, errorMessage } from '@/components/admin/feedback';
 import { selectClassName } from '@/components/admin/form-field';
 import { useAuth } from '@/components/auth/auth-provider';
-import { PageHeading } from '@/components/page-heading';
+import { CourtLines } from '@/components/public/court-art';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
 import { Input } from '@/components/ui/input';
-import { EmptyState, ErrorState, LoadingState } from '@/components/ui/states';
+import { ErrorState, LoadingState } from '@/components/ui/states';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { useAdminMutation, useAdminResource } from '@/hooks/use-admin-resource';
 import { communitiesApi } from '@/lib/api/communities';
 import { communityRoleLabel } from '@/lib/labels';
+
+import { CommunityAvatar, initials } from './community-avatar';
 
 const roleOptions: CommunityRole[] = ['OWNER', 'ADMIN', 'MEMBER'];
 
@@ -61,13 +64,53 @@ export function CommunityMembersView({ communityId }: { communityId: string }) {
     if (result) await resource.reload();
   }
 
-  return <><PageHeading eyebrow="Komunitas" title={community?.name ?? 'Anggota'} description="Anggota dan perannya. Pemilik dan admin bisa mengundang anggota baru dan mengatur peran." action={<Button onClick={goToDashboard}><LayoutDashboard className="size-4" />Ke dasbor</Button>} />
-    <div className="space-y-6">
-      <Card><CardHeader><CardTitle>Anggota</CardTitle><CardDescription>{resource.data.members.length} anggota</CardDescription></CardHeader><CardContent><Table><TableHeader><TableRow><TableHead>Nama</TableHead><TableHead>Email</TableHead><TableHead>Peran</TableHead>{canManage && <TableHead />}</TableRow></TableHeader><TableBody>{resource.data.members.map((member) => <TableRow key={member.membershipId}><TableCell className="font-semibold">{member.fullName}</TableCell><TableCell className="text-slate-500">{member.email}</TableCell><TableCell>{canManage ? <select className={selectClassName} value={member.role} disabled={mutation.pending} onChange={(event) => void changeRole(member.membershipId, event.target.value as CommunityRole)}>{roleOptions.map((role) => <option key={role} value={role}>{communityRoleLabel[role]}</option>)}</select> : <Badge variant="outline">{communityRoleLabel[member.role]}</Badge>}</TableCell>{canManage && <TableCell><Button size="sm" variant="ghost" disabled={mutation.pending} onClick={() => void removeMember(member.membershipId)}>Keluarkan</Button></TableCell>}</TableRow>)}</TableBody></Table><div className="mt-4"><Feedback error={mutation.error} success={mutation.success} /></div></CardContent></Card>
+  const pendingInvitations = resource.data.invitations.filter((invitation) => invitation.status === 'PENDING');
+  const name = community?.name ?? 'Anggota';
 
-      {canManage && <Card><CardHeader><CardTitle>Undang anggota</CardTitle><CardDescription>Undangan diterima dengan email yang sama — sistem tidak mengirim email; bagikan sendiri link-nya.</CardDescription></CardHeader><CardContent><InviteForm communityId={communityId} onCreated={(invitation) => { setCreatedInvitation(invitation); void resource.reload(); }} />{createdInvitation && <AcceptanceLink email={createdInvitation.email} token={createdInvitation.token} />}</CardContent></Card>}
+  return <>
+    <Link href="/communities" className="mb-4 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-brand-700"><ArrowLeft className="size-4" />Semua komunitas</Link>
+    <section className="relative mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-brand-950 to-brand-900 text-white shadow-xl shadow-brand-950/20">
+      <CourtLines className="pointer-events-none absolute -right-24 -bottom-20 w-[34rem] rotate-[-8deg] text-white/[0.07]" />
+      <div className="relative flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between sm:p-8">
+        <div className="flex items-center gap-4">
+          <CommunityAvatar name={name} className="size-16 rounded-2xl text-xl ring-4 ring-white/10" />
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand-300">Komunitas</p>
+            <h1 className="mt-1 text-2xl font-black tracking-tight sm:text-3xl">{name}</h1>
+            <p className="mt-1 text-sm text-slate-300">{resource.data.members.length} anggota{community ? <> · Anda sebagai <span className="font-semibold text-white">{communityRoleLabel[community.role].toLowerCase()}</span></> : null}</p>
+          </div>
+        </div>
+        <Button onClick={goToDashboard} className="h-11 rounded-full bg-accent-400 px-5 font-bold text-slate-950 hover:bg-accent-300"><LayoutDashboard className="size-4" />Ke dasbor</Button>
+      </div>
+    </section>
 
-      {canManage && <Card><CardHeader><CardTitle>Undangan menunggu</CardTitle></CardHeader><CardContent>{resource.data.invitations.filter((invitation) => invitation.status === 'PENDING').length === 0 ? <EmptyState title="Tidak ada undangan yang menunggu" /> : <Table><TableHeader><TableRow><TableHead>Email</TableHead><TableHead>Peran</TableHead><TableHead>Kedaluwarsa</TableHead><TableHead /></TableRow></TableHeader><TableBody>{resource.data.invitations.filter((invitation) => invitation.status === 'PENDING').map((invitation) => <TableRow key={invitation.id}><TableCell>{invitation.email}</TableCell><TableCell><Badge variant="outline">{communityRoleLabel[invitation.role]}</Badge></TableCell><TableCell className="text-slate-500">{new Date(invitation.expiresAt).toLocaleString('id-ID')}</TableCell><TableCell><Button size="sm" variant="ghost" disabled={mutation.pending} onClick={() => void revokeInvitation(invitation.id)}>Cabut</Button></TableCell></TableRow>)}</TableBody></Table>}</CardContent></Card>}
+    <div className={canManage ? 'grid items-start gap-6 lg:grid-cols-[1fr_380px]' : ''}>
+      <Card className="rounded-3xl">
+        <CardHeader className="flex-row items-center justify-between gap-3 space-y-0">
+          <div><CardTitle>Anggota</CardTitle><CardDescription>Anggota dan perannya. Pemilik dan admin bisa mengatur peran.</CardDescription></div>
+          <span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">{resource.data.members.length}</span>
+        </CardHeader>
+        <CardContent>
+          <Table><TableHeader><TableRow><TableHead>Nama</TableHead><TableHead>Peran</TableHead>{canManage && <TableHead />}</TableRow></TableHeader><TableBody>{resource.data.members.map((member) => <TableRow key={member.membershipId}><TableCell><div className="flex items-center gap-3"><span aria-hidden="true" className="grid size-9 shrink-0 place-items-center rounded-full bg-brand-50 text-xs font-bold text-brand-800">{initials(member.fullName)}</span><div className="min-w-0"><p className="truncate font-semibold text-slate-900">{member.fullName}</p><p className="truncate text-xs text-slate-500">{member.email}</p></div></div></TableCell><TableCell>{canManage ? <select aria-label={`Peran ${member.fullName}`} className={selectClassName} value={member.role} disabled={mutation.pending} onChange={(event) => void changeRole(member.membershipId, event.target.value as CommunityRole)}>{roleOptions.map((role) => <option key={role} value={role}>{communityRoleLabel[role]}</option>)}</select> : <Badge variant="outline">{communityRoleLabel[member.role]}</Badge>}</TableCell>{canManage && <TableCell className="text-right"><Button size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" disabled={mutation.pending} onClick={() => void removeMember(member.membershipId)}><UserMinus className="size-4" />Keluarkan</Button></TableCell>}</TableRow>)}</TableBody></Table>
+          <div className="mt-4"><Feedback error={mutation.error} success={mutation.success} /></div>
+        </CardContent>
+      </Card>
+
+      {canManage && <div className="space-y-6">
+        <Card className="rounded-3xl">
+          <CardHeader>
+            <span className="grid size-10 place-items-center rounded-xl bg-brand-50 text-brand-700"><UserPlus className="size-5" /></span>
+            <CardTitle className="mt-2">Undang anggota</CardTitle>
+            <CardDescription>Undangan diterima dengan email yang sama — sistem tidak mengirim email; bagikan sendiri link-nya.</CardDescription>
+          </CardHeader>
+          <CardContent><InviteForm communityId={communityId} onCreated={(invitation) => { setCreatedInvitation(invitation); void resource.reload(); }} />{createdInvitation && <AcceptanceLink email={createdInvitation.email} token={createdInvitation.token} />}</CardContent>
+        </Card>
+
+        <Card className="rounded-3xl">
+          <CardHeader className="flex-row items-center justify-between gap-3 space-y-0"><CardTitle>Undangan menunggu</CardTitle><span className="rounded-full bg-slate-100 px-3 py-1 text-sm font-semibold text-slate-700">{pendingInvitations.length}</span></CardHeader>
+          <CardContent>{pendingInvitations.length === 0 ? <p className="flex items-center gap-2 rounded-xl bg-slate-50 p-4 text-sm text-slate-500"><MailCheck className="size-4" />Tidak ada undangan yang menunggu</p> : <ul className="space-y-2">{pendingInvitations.map((invitation) => <li key={invitation.id} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"><div className="min-w-0"><p className="truncate text-sm font-semibold text-slate-900">{invitation.email}</p><p className="mt-0.5 text-xs text-slate-500">{communityRoleLabel[invitation.role]} · berlaku s.d. {new Date(invitation.expiresAt).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' })}</p></div><Button size="sm" variant="ghost" className="text-red-700 hover:bg-red-50" disabled={mutation.pending} onClick={() => void revokeInvitation(invitation.id)}>Cabut</Button></li>)}</ul>}</CardContent>
+        </Card>
+      </div>}
     </div>
   </>;
 }
@@ -88,7 +131,7 @@ function InviteForm({ communityId, onCreated }: { communityId: string; onCreated
     }
   }
 
-  return <Form {...form}><form className="grid gap-4 sm:grid-cols-[1fr_160px_auto] sm:items-end" onSubmit={form.handleSubmit(onSubmit)}><FormField control={form.control} name="email" render={({ field }) => <FormItem><FormLabel>Email</FormLabel><FormControl><Input type="email" {...field} /></FormControl><FormMessage /></FormItem>} /><FormField control={form.control} name="role" render={({ field }) => <FormItem><FormLabel>Peran</FormLabel><FormControl><select className={selectClassName} {...field}><option value="MEMBER">Anggota</option><option value="ADMIN">Admin</option></select></FormControl><FormMessage /></FormItem>} /><Button disabled={form.formState.isSubmitting} type="submit">{form.formState.isSubmitting ? 'Mengundang…' : 'Buat undangan'}</Button>{error && <p role="alert" className="col-span-full rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}</form></Form>;
+  return <Form {...form}><form className="space-y-4" onSubmit={form.handleSubmit(onSubmit)}><FormField control={form.control} name="email" render={({ field }) => <FormItem><FormLabel>Email</FormLabel><FormControl><Input type="email" {...field} /></FormControl><FormMessage /></FormItem>} /><FormField control={form.control} name="role" render={({ field }) => <FormItem><FormLabel>Peran</FormLabel><FormControl><select className={selectClassName} {...field}><option value="MEMBER">Anggota</option><option value="ADMIN">Admin</option></select></FormControl><FormMessage /></FormItem>} /><Button className="w-full rounded-full" disabled={form.formState.isSubmitting} type="submit">{form.formState.isSubmitting ? 'Mengundang…' : 'Buat undangan'}</Button>{error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}</form></Form>;
 }
 
 function AcceptanceLink({ email, token }: { email: string; token: string }) {
@@ -105,5 +148,5 @@ function AcceptanceLink({ email, token }: { email: string; token: string }) {
     }
   }
 
-  return <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3"><p className="text-sm text-emerald-900">Undangan untuk {email} sudah dibuat. Bagikan link sekali pakai ini — link hanya ditampilkan sekali:</p><div className="mt-2 flex items-center gap-2"><Input readOnly value={link} className="bg-white" /><Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? <Check className="size-4" /> : <Copy className="size-4" />}{copied ? 'Tersalin' : 'Salin'}</Button></div></div>;
+  return <div className="mt-4 rounded-lg border border-brand-200 bg-brand-50 p-3"><p className="text-sm text-brand-900">Undangan untuk {email} sudah dibuat. Bagikan link sekali pakai ini — link hanya ditampilkan sekali:</p><div className="mt-2 flex items-center gap-2"><Input readOnly value={link} className="bg-white" /><Button type="button" size="sm" variant="outline" onClick={() => void copy()}>{copied ? <Check className="size-4" /> : <Copy className="size-4" />}{copied ? 'Tersalin' : 'Salin'}</Button></div></div>;
 }

@@ -31,7 +31,7 @@ export function AssignedMatchesView() {
 
   return <div className="space-y-4">
     <PageHeading eyebrow="Pencatat skor" title="Pertandingan saya" description="Buka pertandingan untuk mencatat skornya." action={<Button variant="outline" onClick={() => void resource.reload()} disabled={resource.loading}><RefreshCw className="size-4" />Muat ulang</Button>} />
-    <div className="flex gap-2 overflow-x-auto pb-1" aria-label="Saring status pertandingan">
+    <div className="scrollbar-none flex gap-2 overflow-x-auto pb-1" aria-label="Saring status pertandingan">
       {filters.map((filter) => <Button key={filter.label} size="sm" variant={status === filter.value ? 'default' : 'outline'} onClick={() => setStatus(filter.value)}>{filter.label}</Button>)}
     </div>
     {resource.data === null && resource.loading ? <LoadingState label="Memuat pertandingan…" /> : null}
@@ -40,7 +40,7 @@ export function AssignedMatchesView() {
     <div className="grid gap-3 sm:grid-cols-2">
       {resource.data?.data.map((match) => <Card key={match.id} className="overflow-hidden">
         <CardHeader className="pb-3">
-          <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">{match.context.tournament.name}</p><CardTitle className="mt-1 text-lg">{match.context.category.name} · {match.roundLabel}</CardTitle></div><Badge variant={match.status === 'CANCELLED' ? 'destructive' : match.status === 'IN_PROGRESS' ? 'default' : 'secondary'}>{matchStatusLabel[match.status]}</Badge></div>
+          <div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-wide text-brand-700">{match.context.tournament.name}</p><CardTitle className="mt-1 text-lg">{match.context.category.name} · {match.roundLabel}</CardTitle></div><Badge variant={match.status === 'CANCELLED' ? 'destructive' : match.status === 'IN_PROGRESS' ? 'default' : 'secondary'}>{matchStatusLabel[match.status]}</Badge></div>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center"><p className="font-semibold">{match.context.homeTeam?.displayName ?? 'Belum ditentukan'}</p><span className="text-xs text-slate-400">vs</span><p className="font-semibold">{match.context.awayTeam?.displayName ?? 'Belum ditentukan'}</p></div>
