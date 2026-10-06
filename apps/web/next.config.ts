@@ -1,6 +1,6 @@
 import type { NextConfig } from 'next';
 
-const apiOrigin = (process.env.API_ORIGIN ?? 'http://localhost:3000').replace(/\/+$/, '');
+const apiOrigin = (process.env.API_ORIGIN ?? 'http://localhost:3002').replace(/\/+$/, '');
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,

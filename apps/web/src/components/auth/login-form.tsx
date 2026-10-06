@@ -2,6 +2,7 @@
 
 import { zodResolver } from '@hookform/resolvers/zod';
 import { loginRequestSchema, type LoginRequest } from '@tournament/contracts';
+import { ArrowRight, LockKeyhole, Mail } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -9,9 +10,9 @@ import { useForm } from 'react-hook-form';
 
 import { Button } from '@/components/ui/button';
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/components/ui/form';
-import { Input } from '@/components/ui/input';
 import { ApiClientError } from '@/lib/api/client';
 
+import { FormError, IconInput, PasswordInput } from './auth-fields';
 import { useAuth } from './auth-provider';
 
 export function LoginForm() {
@@ -33,5 +34,32 @@ export function LoginForm() {
     }
   }
 
-  return <Form {...form}><form className="space-y-5" onSubmit={form.handleSubmit(onSubmit)}><FormField control={form.control} name="email" render={({ field }) => <FormItem><FormLabel>Email</FormLabel><FormControl><Input autoComplete="email" type="email" {...field} /></FormControl><FormMessage /></FormItem>} /><FormField control={form.control} name="password" render={({ field }) => <FormItem><FormLabel>Kata sandi</FormLabel><FormControl><Input autoComplete="current-password" type="password" {...field} /></FormControl><FormMessage /></FormItem>} />{error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}<Button className="w-full" disabled={form.formState.isSubmitting} type="submit">{form.formState.isSubmitting ? 'Masuk…' : 'Masuk'}</Button><p className="text-center text-sm text-slate-500">Belum punya akun? <Link className="font-semibold text-emerald-700 hover:underline" href={registerHref}>Daftar</Link></p></form></Form>;
+  return (
+    <Form {...form}>
+      <form className="space-y-5" onSubmit={form.handleSubmit(onSubmit)}>
+        <FormField control={form.control} name="email" render={({ field }) => (
+          <FormItem>
+            <FormLabel>Email</FormLabel>
+            <FormControl><IconInput icon={Mail} autoComplete="email" type="email" placeholder="nama@email.com" {...field} /></FormControl>
+            <FormMessage />
+          </FormItem>
+        )} />
+        <FormField control={form.control} name="password" render={({ field }) => (
+          <FormItem>
+            <FormLabel>Kata sandi</FormLabel>
+            <FormControl><PasswordInput icon={LockKeyhole} autoComplete="current-password" placeholder="••••••••" {...field} /></FormControl>
+            <FormMessage />
+          </FormItem>
+        )} />
+        <FormError message={error} />
+        <Button className="h-11 w-full rounded-xl" disabled={form.formState.isSubmitting} type="submit">
+          {form.formState.isSubmitting ? 'Masuk…' : <>Masuk<ArrowRight className="size-4" /></>}
+        </Button>
+        <p className="text-center text-sm text-slate-500">
+          Belum punya akun?{' '}
+          <Link className="font-semibold text-brand-700 hover:underline" href={registerHref}>Daftar sekarang</Link>
+        </p>
+      </form>
+    </Form>
+  );
 }

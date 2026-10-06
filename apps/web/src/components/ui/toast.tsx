@@ -43,7 +43,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         role="status"
         className={cn(
           'pointer-events-auto flex items-start gap-2 rounded-xl border p-3 text-sm shadow-lg',
-          item.kind === 'success' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-red-200 bg-red-50 text-red-900',
+          item.kind === 'success' ? 'border-brand-200 bg-brand-50 text-brand-900' : 'border-red-200 bg-red-50 text-red-900',
         )}
       >
         {item.kind === 'success' ? <CheckCircle2 className="mt-0.5 size-4 shrink-0" /> : <AlertCircle className="mt-0.5 size-4 shrink-0" />}

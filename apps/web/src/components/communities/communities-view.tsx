@@ -5,7 +5,15 @@ import {
   createCommunityRequestSchema,
   type CreateCommunityRequest,
 } from "@tournament/contracts";
-import { ClipboardList, Plus, Users } from "lucide-react";
+import {
+  ArrowRight,
+  Building2,
+  ClipboardList,
+  LayoutDashboard,
+  Plus,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
@@ -13,16 +21,9 @@ import { useForm } from "react-hook-form";
 
 import { errorMessage } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
-import { PageHeading } from "@/components/page-heading";
+import { CourtLines } from "@/components/public/court-art";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -40,15 +41,17 @@ import {
   FormMessage,
 } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
-import { EmptyState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { communitiesApi } from "@/lib/api/communities";
 import { scorerApi } from "@/lib/api/scorer";
 import { communityRoleLabel } from "@/lib/labels";
 
+import { CommunityAvatar } from "./community-avatar";
+
 export function CommunitiesView() {
   const {
     api,
+    user,
     communities,
     communitiesStatus,
     currentCommunityId,
@@ -66,106 +69,204 @@ export function CommunitiesView() {
     router.push("/admin");
   }
 
+  const assignedCount = assignedMatches.data?.length ?? 0;
+  const managedCount = communities.filter(
+    (community) => community.role === "OWNER" || community.role === "ADMIN",
+  ).length;
+  const firstName = user?.fullName.trim().split(/\s+/)[0];
+  const stats = [
+    { label: "Komunitas", value: communities.length, icon: Building2 },
+    { label: "Anda kelola", value: managedCount, icon: ShieldCheck },
+    { label: "Tugas pencatat", value: assignedCount, icon: ClipboardList },
+  ];
+
   return (
     <>
-      <PageHeading
-        eyebrow="Ruang kerja"
-        title="Komunitas"
-        description="Semua komunitas tempat Anda bergabung, beserta peran Anda di masing-masing. Masuk ke salah satunya untuk mengelola turnamen, atau buat komunitas baru."
-        action={
-          <Dialog open={open} onOpenChange={setOpen}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="size-4" />
-                Buat komunitas
-              </Button>
-            </DialogTrigger>
-            <DialogContent>
-              <DialogHeader>
-                <DialogTitle>Buat komunitas</DialogTitle>
-                <DialogDescription>
-                  Anda langsung menjadi pemiliknya.
-                </DialogDescription>
-              </DialogHeader>
-              <CreateCommunityForm
-                onCreated={(id) => {
-                  setOpen(false);
-                  switchTo(id);
-                }}
-              />
-            </DialogContent>
-          </Dialog>
-        }
-      />
-      {assignedMatches.data && assignedMatches.data.length > 0 && (
-        <Card className="mb-6 border-emerald-200 bg-emerald-50">
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 pt-6">
+      <section className="relative mb-8 overflow-hidden rounded-3xl bg-gradient-to-br from-slate-950 via-brand-950 to-brand-900 text-white shadow-xl shadow-brand-950/20">
+        <div className="pointer-events-none absolute -top-28 -left-20 size-72 rounded-full bg-brand-500/20 blur-3xl" />
+        <CourtLines className="pointer-events-none absolute -right-24 -bottom-20 w-[36rem] rotate-[-8deg] text-white/[0.07]" />
+        <div className="relative grid gap-8 p-6 sm:p-10 lg:grid-cols-[1.3fr_1fr] lg:items-end">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand-300">
+              Ruang kerja
+            </p>
+            <h1 className="mt-3 text-3xl font-black tracking-tight sm:text-4xl">
+              {firstName ? `Halo, ${firstName}!` : "Komunitas"}
+            </h1>
+            <p className="mt-3 max-w-lg text-sm leading-6 text-slate-300 sm:text-base">
+              Semua komunitas tempat Anda bergabung, beserta peran Anda di
+              masing-masing. Masuk ke salah satunya untuk mengelola turnamen,
+              atau buat komunitas baru.
+            </p>
+            <Dialog open={open} onOpenChange={setOpen}>
+              <DialogTrigger asChild>
+                <Button className="mt-6 h-11 rounded-full bg-accent-400 px-5 font-bold text-slate-950 hover:bg-accent-300">
+                  <Plus className="size-4" />
+                  Buat komunitas
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Buat komunitas</DialogTitle>
+                  <DialogDescription>
+                    Anda langsung menjadi pemiliknya.
+                  </DialogDescription>
+                </DialogHeader>
+                <CreateCommunityForm
+                  onCreated={(id) => {
+                    setOpen(false);
+                    switchTo(id);
+                  }}
+                />
+              </DialogContent>
+            </Dialog>
+          </div>
+          <dl className="grid grid-cols-3 gap-3">
+            {stats.map((stat) => (
+              <div
+                key={stat.label}
+                className="rounded-2xl border border-white/10 bg-white/10 p-4 backdrop-blur"
+              >
+                <stat.icon className="size-5 text-brand-300" />
+                <dd className="mt-3 text-2xl font-black sm:text-3xl">
+                  {communitiesStatus === "ready" ? stat.value : "–"}
+                </dd>
+                <dt className="text-xs text-slate-300">{stat.label}</dt>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
+
+      {assignedCount > 0 && (
+        <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent-300 bg-accent-100 p-5">
+          <div className="flex items-center gap-4">
+            <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent-400 text-slate-950">
+              <ClipboardList className="size-5" />
+            </span>
             <div>
-              <p className="font-semibold text-emerald-900">
-                Anda ditugaskan di {assignedMatches.data.length} pertandingan
+              <p className="font-bold text-slate-950">
+                Anda ditugaskan di {assignedCount} pertandingan
               </p>
-              <p className="text-sm text-emerald-700">
+              <p className="text-sm text-slate-700">
                 Buka halaman pencatat skor untuk mulai atau melanjutkan
                 pencatatan hasil.
               </p>
             </div>
-            <Button asChild>
-              <Link href="/scorer">
-                <ClipboardList className="size-4" />
-                Ke halaman pencatat skor
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
+          </div>
+          <Button asChild className="rounded-full bg-slate-950 hover:bg-slate-800">
+            <Link href="/scorer">
+              Ke halaman pencatat skor
+              <ArrowRight className="size-4" />
+            </Link>
+          </Button>
+        </div>
       )}
+
+      <div className="mb-5 flex items-end justify-between gap-3">
+        <div>
+          <p className="text-xs font-bold uppercase tracking-[0.16em] text-brand-700">
+            Keanggotaan
+          </p>
+          <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+            Komunitas Anda
+          </h2>
+        </div>
+      </div>
+
       {communitiesStatus !== "ready" ? (
-        <p className="text-sm text-slate-500">Memuat komunitas Anda…</p>
-      ) : communities.length === 0 ? (
-        <EmptyState
-          title="Belum ada komunitas"
-          description="Buat komunitas pertama Anda untuk mulai mengelola turnamen."
-        />
+        <div
+          className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3"
+          aria-label="Memuat komunitas Anda…"
+        >
+          {[0, 1, 2].map((key) => (
+            <div
+              key={key}
+              className="h-52 animate-pulse rounded-3xl border border-slate-200 bg-white"
+            />
+          ))}
+        </div>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2">
-          {communities.map((community) => (
-            <Card key={community.id}>
-              <CardHeader>
-                <div className="flex items-center justify-between gap-2">
-                  <CardTitle>{community.name}</CardTitle>
-                  <Badge
-                    variant={
-                      community.role === "OWNER"
-                        ? "default"
-                        : community.role === "ADMIN"
-                          ? "secondary"
-                          : "outline"
-                    }
-                  >
+        <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {communities.map((community) => {
+            const current = community.id === currentCommunityId;
+            return (
+              <article
+                key={community.id}
+                className={`flex flex-col rounded-3xl border bg-white p-5 shadow-sm transition-shadow hover:shadow-lg hover:shadow-brand-900/5 ${current ? "border-brand-300 ring-2 ring-brand-500/30" : "border-slate-200"}`}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <CommunityAvatar name={community.name} />
+                  <Badge variant={ROLE_BADGE[community.role]}>
                     {communityRoleLabel[community.role]}
                   </Badge>
                 </div>
-                <CardDescription>{community.slug}</CardDescription>
-              </CardHeader>
-              <CardContent className="flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => switchTo(community.id)}>
-                  {community.id === currentCommunityId
-                    ? "Sedang dipakai"
-                    : "Masuk ke sini"}
-                </Button>
-                <Button asChild size="sm" variant="outline">
-                  <Link href={`/communities/${community.id}`}>
-                    <Users className="size-4" />
-                    Anggota
-                  </Link>
-                </Button>
-              </CardContent>
-            </Card>
-          ))}
+                <h3 className="mt-4 text-lg font-bold leading-snug tracking-tight text-slate-950">
+                  {community.name}
+                </h3>
+                <p className="text-sm text-slate-500">/{community.slug}</p>
+                {current ? (
+                  <p className="mt-3 inline-flex w-fit items-center gap-1.5 rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold text-brand-800">
+                    <span className="size-1.5 rounded-full bg-brand-500" />
+                    Sedang dipakai
+                  </p>
+                ) : null}
+                <div className="mt-auto flex gap-2 pt-5">
+                  <Button
+                    size="sm"
+                    className="flex-1 rounded-full"
+                    onClick={() => switchTo(community.id)}
+                  >
+                    <LayoutDashboard className="size-4" />
+                    {current ? "Lanjut ke dasbor" : "Masuk ke sini"}
+                  </Button>
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="rounded-full"
+                  >
+                    <Link href={`/communities/${community.id}`}>
+                      <Users className="size-4" />
+                      Anggota
+                    </Link>
+                  </Button>
+                </div>
+              </article>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setOpen(true)}
+            className="group flex min-h-52 cursor-pointer flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-slate-300 bg-white/50 p-5 text-center transition-colors hover:border-brand-400 hover:bg-brand-50/50"
+          >
+            <span className="grid size-12 place-items-center rounded-2xl bg-slate-100 text-slate-500 transition-colors group-hover:bg-brand-600 group-hover:text-white">
+              <Plus className="size-6" />
+            </span>
+            <span>
+              <span className="block font-semibold text-slate-900">
+                {communities.length === 0
+                  ? "Belum ada komunitas"
+                  : "Komunitas baru"}
+              </span>
+              <span className="mt-1 block text-sm text-slate-500">
+                {communities.length === 0
+                  ? "Buat komunitas pertama Anda untuk mulai mengelola turnamen."
+                  : "Kelola turnamen untuk klub atau acara lain."}
+              </span>
+            </span>
+          </button>
         </div>
       )}
     </>
   );
 }
+
+const ROLE_BADGE = {
+  OWNER: "default",
+  ADMIN: "secondary",
+  MEMBER: "outline",
+} as const;
 
 function CreateCommunityForm({
   onCreated,

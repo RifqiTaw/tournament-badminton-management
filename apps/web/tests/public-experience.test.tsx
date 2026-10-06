@@ -26,7 +26,7 @@ describe('public tournament experience', () => {
   it('renders tournament discovery and its empty state', () => {
     const { rerender } = render(<TournamentList tournaments={[tournament satisfies TournamentSummary]} />);
     expect(screen.getByText('City Open')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Lihat turnamen' })).toHaveAttribute('href', '/tournaments/city-open');
+    expect(screen.getByRole('link', { name: 'Lihat turnamen City Open' })).toHaveAttribute('href', '/tournaments/city-open');
     expect(screen.getByText('Berlangsung')).toBeInTheDocument();
     rerender(<TournamentList tournaments={[]} />);
     expect(screen.getByText('Belum ada turnamen')).toBeInTheDocument();

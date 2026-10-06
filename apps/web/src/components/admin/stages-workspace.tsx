@@ -521,7 +521,7 @@ function DropColumn({
       className={cn(
         "min-h-32 space-y-2 rounded-xl border-2 border-dashed p-3 transition-colors",
         muted ? "border-slate-200 bg-slate-50" : "border-slate-300 bg-white",
-        highlighted && "border-emerald-500 bg-emerald-50",
+        highlighted && "border-brand-500 bg-brand-50",
       )}
     >
       <p className="text-sm font-semibold text-slate-800">{title}</p>
@@ -746,14 +746,14 @@ function KnockoutStagePanel({
           (bracket.loading && !bracket.data ? (
             <LoadingState label="Memuat bagan…" />
           ) : bracket.data ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-200 bg-brand-50 p-4">
               <div className="flex items-center gap-3">
-                <Trophy className="size-6 text-emerald-700" />
+                <Trophy className="size-6 text-brand-700" />
                 <div>
-                  <p className="font-semibold text-emerald-900">
+                  <p className="font-semibold text-brand-900">
                     Bagan sudah dibuat · {bracket.data.bracket.size} posisi
                   </p>
-                  <p className="text-sm text-emerald-800">
+                  <p className="text-sm text-brand-800">
                     {bracket.data.matches.filter((match) => match.status === "COMPLETED").length}{" "}
                     dari {bracket.data.matches.length} pertandingan gugur selesai.
                   </p>
@@ -1002,7 +1002,7 @@ function BracketPlacementBoard({
           <p className="truncate font-medium">
             {teamNames.get(teamId) ?? teamId}
           </p>
-          <p className="truncate text-xs text-emerald-700">{label(teamId)}</p>
+          <p className="truncate text-xs text-brand-700">{label(teamId)}</p>
         </div>
         <select
           aria-label={`Posisi untuk ${teamNames.get(teamId) ?? teamId}`}
@@ -1100,7 +1100,7 @@ function BracketPlacementBoard({
                       className={cn(
                         "min-h-14 rounded-lg border-2 border-dashed p-1.5",
                         hoverSlot === slot
-                          ? "border-emerald-500 bg-emerald-50"
+                          ? "border-brand-500 bg-brand-50"
                           : "border-slate-200",
                       )}
                     >

@@ -21,8 +21,9 @@ describe('admin player directory', () => {
     const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([rifqi, made]));
     renderAsAdmin(<PlayersView />);
     expect(await screen.findByText('Rifqi Taufiqurrohman')).toBeInTheDocument();
-    expect(screen.getByText('PB Bedahulu')).toBeInTheDocument();
-    expect(screen.getByText('Tanpa klub')).toBeInTheDocument();
+    // The club renders twice: as its own column on wide screens and under the name on phones.
+    expect(screen.getAllByText('PB Bedahulu').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Tanpa klub').length).toBeGreaterThan(0);
     expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: adminCommunity.id, scope: 'ALL', page: 1 }));
 
     fireEvent.mouseDown(screen.getByRole('tab', { name: 'Dikelola komunitas ini' }));

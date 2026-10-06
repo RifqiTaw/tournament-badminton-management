@@ -1,5 +1,5 @@
 import type { MyCommunity, User } from '@tournament/contracts';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { AuthProvider } from '@/components/auth/auth-provider';
@@ -53,6 +53,8 @@ describe('route access and responsive shells', () => {
   it('renders the responsive admin and scorer navigation foundations', () => {
     const { unmount } = render(<AuthProvider initialSession={{ accessToken: 'token', user: baseUser, communities: [ownerCommunity], assignments: [] }}><AdminShell><p>Admin body</p></AdminShell></AuthProvider>);
     expect(screen.getByRole('navigation', { name: 'Navigasi admin' })).toBeInTheDocument();
+    // On phones the same sidebar opens as a drawer from the menu button.
+    fireEvent.click(screen.getByRole('button', { name: 'Buka menu' }));
     expect(screen.getByRole('navigation', { name: 'Navigasi admin (ponsel)' })).toBeInTheDocument();
     unmount();
 

@@ -19,7 +19,7 @@ const STATUS_STYLE: Record<MatchSummary['status'], string> = {
   SCHEDULED: 'bg-slate-100 text-slate-600',
   READY: 'bg-sky-100 text-sky-700',
   IN_PROGRESS: 'bg-red-100 text-red-700',
-  COMPLETED: 'bg-emerald-100 text-emerald-700',
+  COMPLETED: 'bg-brand-100 text-brand-700',
   CANCELLED: 'bg-slate-200 text-slate-500',
 };
 
@@ -93,7 +93,7 @@ function matchFor(view: BracketView, first: BracketSlot): MatchSummary | undefin
 }
 
 function MatchCard({ home, away, match, name }: { home: BracketSlot; away: BracketSlot; match: MatchSummary | undefined; name: (teamId: string | null) => string | null }) {
-  const body = <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-emerald-300 hover:shadow">
+  const body = <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-brand-300 hover:shadow">
     <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-500">
       <span>{match ? (match.scheduledAt ? new Date(match.scheduledAt).toLocaleString('id-ID', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'Belum dijadwalkan') : 'Bye — otomatis lolos'}</span>
       {match && <span className={cn('rounded-full px-2 py-0.5 font-semibold', STATUS_STYLE[match.status])}>{matchStatusLabel[match.status]}</span>}
@@ -107,7 +107,7 @@ function MatchCard({ home, away, match, name }: { home: BracketSlot; away: Brack
 function Side({ slot, sets, winner, label }: { slot: BracketSlot; sets: number | undefined; winner: string | null | undefined; label: string | null }) {
   const won = slot.teamId !== null && winner === slot.teamId;
   const lost = winner !== null && winner !== undefined && slot.teamId !== null && winner !== slot.teamId;
-  return <div className={cn('flex items-center justify-between gap-2 px-3 py-2 text-sm', won && 'bg-emerald-50 font-semibold text-emerald-900', lost && 'text-slate-400')}>
+  return <div className={cn('flex items-center justify-between gap-2 px-3 py-2 text-sm', won && 'bg-brand-50 font-semibold text-brand-900', lost && 'text-slate-400')}>
     <span className="flex min-w-0 items-center gap-2">
       {slot.seedNumber && <span className="rounded bg-slate-100 px-1.5 text-[10px] font-bold text-slate-500">{slot.seedNumber}</span>}
       <span className="truncate">{label ?? (slot.isBye ? 'BYE' : 'Belum ditentukan')}</span>

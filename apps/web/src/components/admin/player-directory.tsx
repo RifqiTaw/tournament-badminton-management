@@ -310,8 +310,8 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
 
   return <div className="space-y-2" ref={rootRef}>
     <p className="text-sm font-medium text-slate-800">{label}</p>
-    {value ? <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm" aria-label={`${label} dipilih`}>
-      <span className="font-medium text-emerald-900">{playerSummaryText(value)}</span>
+    {value ? <div className="flex items-center justify-between gap-2 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm" aria-label={`${label} dipilih`}>
+      <span className="font-medium text-brand-900">{playerSummaryText(value)}</span>
       <Button type="button" size="sm" variant="ghost" onClick={() => { onChange(null); setOpen(true); }}>Ganti</Button>
     </div> : <div className="relative">
       <button
@@ -331,7 +331,7 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
           ? <p className="px-1 text-sm text-slate-500">Memuat pemain…</p>
           : visible.length === 0
             ? <p className="px-1 text-sm text-slate-500">Pemain tidak ditemukan.</p>
-            : <ul id={listId} role="listbox" aria-label={`Pilihan ${label.toLowerCase()}`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-100">{visible.map((player, index) => <li key={player.id} role="option" aria-selected={index === highlighted}><button type="button" className={cn('flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-emerald-50 focus:outline-none', index === highlighted && 'bg-emerald-50')} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Dikelola</Badge>}</button></li>)}</ul>}
+            : <ul id={listId} role="listbox" aria-label={`Pilihan ${label.toLowerCase()}`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-100">{visible.map((player, index) => <li key={player.id} role="option" aria-selected={index === highlighted}><button type="button" className={cn('flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-brand-50 focus:outline-none', index === highlighted && 'bg-brand-50')} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Dikelola</Badge>}</button></li>)}</ul>}
         {results !== null && results.length === PICKER_PAGE_SIZE && <p className="px-1 text-xs text-slate-500">Menampilkan {PICKER_PAGE_SIZE} pemain pertama — ketik nama untuk mempersempit.</p>}
         {error && <Feedback error={error} />}
         <Button type="button" size="sm" variant="ghost" onClick={() => { setOpen(false); setCreating(true); }}><UserPlus className="size-4" />Buat pemain baru</Button>
