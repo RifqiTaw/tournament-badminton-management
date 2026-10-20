@@ -32,6 +32,37 @@ export async function apiGet<T>(path: string, token: string): Promise<T> {
   return body.data;
 }
 
+/**
+ * Setup-only writes: a spec that is about one screen's behaviour seeds everything
+ * upstream of it through the real API (the same endpoints the UI calls), so the
+ * browser time goes to the screens under test.
+ */
+export async function apiSend<T>(method: 'POST' | 'PUT' | 'PATCH', path: string, token: string | null, body: unknown): Promise<T> {
+  const response = await fetch(`${API_ORIGIN}${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      'idempotency-key': crypto.randomUUID(),
+      ...(token === null ? {} : { authorization: `Bearer ${token}` }),
+    },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${method} ${path} failed: ${response.status} ${await response.text()}`);
+  const parsed = (await response.json()) as Envelope<T>;
+  return parsed.data;
+}
+
+/**
+ * What is left of the public API's per-minute request budget, read from its own rate-limit
+ * header. Every public page render (and so every realtime refresh of one) draws on the same
+ * budget, so this is how a spec measures how hard a screen leans on it. The probe itself costs
+ * one request.
+ */
+export async function publicBudgetRemaining(): Promise<number> {
+  const response = await fetch(`${API_ORIGIN}/api/v1/public/tournaments`);
+  return Number(response.headers.get('ratelimit-remaining'));
+}
+
 export interface AdminTeamRef {
   readonly id: string;
   readonly displayName: string;

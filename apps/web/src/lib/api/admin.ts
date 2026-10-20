@@ -35,13 +35,16 @@ import {
   type CreatePlayerInput,
   type CreateRegistrationRequest,
   type CreateStagePlanRequest,
+  type CreateTeamRosterRequest,
   type CreateTournamentRequest,
   type ExecuteDrawRequest,
   type GenerateBracketRequest,
   type ListMatchesQuery,
   type ListRegistrationsQuery,
   type RecordTieBreakRequest,
+  type ReplaceTeamRosterRequest,
   type ScheduleMatchRequest,
+  type SetRubberLineupRequest,
   type SearchClubsInput,
   type SearchPlayerDirectoryInput,
   type TournamentConfiguration,
@@ -420,6 +423,31 @@ export const adminApi = {
       api.collection(`/admin/categories/${categoryId}/teams`, adminTeamSchema, {
         auth: true,
       }),
+    createRoster: async (
+      api: ApiClient,
+      categoryId: string,
+      body: CreateTeamRosterRequest,
+    ) =>
+      (
+        await api.request(
+          `/admin/categories/${categoryId}/teams`,
+          adminTeamSchema,
+          { method: "POST", body, headers: idempotentHeaders(), auth: true },
+        )
+      ).data,
+    replaceRoster: async (
+      api: ApiClient,
+      id: string,
+      body: ReplaceTeamRosterRequest,
+    ) =>
+      (
+        await api.request(`/admin/teams/${id}/roster`, adminTeamSchema, {
+          method: "PUT",
+          body,
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
     update: async (api: ApiClient, id: string, body: UpdateTeamRequest) =>
       (
         await api.request(`/admin/teams/${id}`, adminTeamSchema, {
@@ -609,6 +637,15 @@ export const adminApi = {
           adminMatchDetailSchema,
           { method: "PATCH", body, auth: true },
         )
+      ).data,
+    setLineup: async (api: ApiClient, id: string, body: SetRubberLineupRequest) =>
+      (
+        await api.request(`/admin/matches/${id}/lineup`, adminMatchDetailSchema, {
+          method: "PUT",
+          body,
+          headers: idempotentHeaders(),
+          auth: true,
+        })
       ).data,
     assignScorer: async (
       api: ApiClient,

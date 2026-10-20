@@ -31,6 +31,40 @@ export const Discipline = {
 } as const;
 export type Discipline = (typeof Discipline)[keyof typeof Discipline];
 
+/**
+ * A category's competition mode (Phase 12.2, tournament-rules.md §3).
+ *
+ * `TEAM` is declared here but not yet operational: no roster, registration, draw, or
+ * match-creation support exists for it. The application layer refuses those operations
+ * for a `TEAM` category until a later phase builds them.
+ */
+export const CompetitionMode = {
+  INDIVIDUAL: 'INDIVIDUAL',
+  TEAM: 'TEAM',
+} as const;
+export type CompetitionMode = (typeof CompetitionMode)[keyof typeof CompetitionMode];
+
+/** How a TEAM category's squads meet. Only NORMAL is operational (Phase 12.5). */
+export const TeamMatchFormat = {
+  /** A tie of independent singles/doubles rubbers; the squad winning a majority wins. */
+  NORMAL: 'NORMAL',
+  /** One continuous contest of doubles segments with cumulative checkpoints. */
+  RELAY: 'RELAY',
+} as const;
+export type TeamMatchFormat = (typeof TeamMatchFormat)[keyof typeof TeamMatchFormat];
+
+/**
+ * What a persisted match row represents. `TIE` and `RUBBER` exist only in TEAM NORMAL
+ * categories: the tie is the parent that occupies the group fixture or bracket slot,
+ * and each rubber is an ordinary scored match that belongs to it.
+ */
+export const MatchKind = {
+  SINGLE: 'SINGLE',
+  TIE: 'TIE',
+  RUBBER: 'RUBBER',
+} as const;
+export type MatchKind = (typeof MatchKind)[keyof typeof MatchKind];
+
 export const TournamentFormat = {
   GROUP_KNOCKOUT: 'GROUP_KNOCKOUT',
   SINGLE_ELIMINATION: 'SINGLE_ELIMINATION',

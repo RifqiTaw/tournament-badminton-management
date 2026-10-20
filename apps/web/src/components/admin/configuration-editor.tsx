@@ -14,6 +14,7 @@ import {
   walkoverPolicySchema,
   type AdminCategoryDetail,
   type ConfigurationValidationResult,
+  type RoundScoringOverride,
   type TieBreakerId,
   type TournamentConfiguration,
 } from "@tournament/contracts";
@@ -459,7 +460,7 @@ export function ConfigurationEditor({
               </Grid>
             </ConfigSection>
           )}
-          {format !== null && (
+          {format !== null && category.teamMatchFormat !== "RELAY" && (
             <ConfigSection
               title="Penilaian"
               description="Cara memenangkan satu gim dan satu pertandingan."
@@ -739,6 +740,12 @@ export function ConfigurationEditor({
                   update("knockout", { ...knockout, thirdPlaceMatch })
                 }
               />
+              <RoundOverridesEditor
+                overrides={knockout.roundOverrides}
+                onChange={(roundOverrides) =>
+                  update("knockout", { ...knockout, roundOverrides })
+                }
+              />
             </ConfigSection>
           )}
           {format !== null && hasGroups && (
@@ -981,6 +988,167 @@ function SelectField<T extends string>({
         ))}
       </select>
     </Field>
+  );
+}
+/** A checkbox-gated number input: unchecked means "not overridden" (`undefined`), not zero. */
+function OptionalNumberField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number | undefined;
+  onChange: (value: number | undefined) => void;
+}) {
+  const active = value !== undefined;
+  return (
+    <Field label={label}>
+      <div className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={active}
+          onChange={(event) => onChange(event.target.checked ? 0 : undefined)}
+          aria-label={`Timpa ${label.toLowerCase()}`}
+        />
+        <Input
+          type="number"
+          disabled={!active}
+          value={active ? value : ""}
+          onChange={(event) => onChange(Number(event.target.value))}
+        />
+      </div>
+    </Field>
+  );
+}
+/**
+ * Like `OptionalNumberField`, but the overridden value itself may also be `null`
+ * ("no cap") — distinct from the checkbox being off ("not overridden, use the
+ * category default"). Checked + empty = `null`; checked + a number = that number.
+ */
+function OptionalNullableNumberField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: number | null | undefined;
+  onChange: (value: number | null | undefined) => void;
+}) {
+  const active = value !== undefined;
+  return (
+    <Field label={label} hint="Dicentang lalu dikosongkan artinya tanpa batas.">
+      <div className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={active}
+          onChange={(event) => onChange(event.target.checked ? null : undefined)}
+          aria-label={`Timpa ${label.toLowerCase()}`}
+        />
+        <Input
+          type="number"
+          disabled={!active}
+          value={active && value !== null ? value : ""}
+          onChange={(event) =>
+            onChange(event.target.value === "" ? null : Number(event.target.value))
+          }
+        />
+      </div>
+    </Field>
+  );
+}
+/**
+ * Per-round scoring overrides (Phase 12.1). Rounds are counted from the start of the
+ * bracket (1 = first knockout round); a round with no entry here uses the category's
+ * default `scoring` unchanged. Each field here is independently optional — a row may
+ * override only `pointsToWin` and leave `winBy`/`maxPoints`/`bestOf` at the default.
+ */
+function RoundOverridesEditor({
+  overrides,
+  onChange,
+}: {
+  overrides: readonly RoundScoringOverride[];
+  onChange: (overrides: RoundScoringOverride[]) => void;
+}) {
+  function updateRow(index: number, patch: Partial<RoundScoringOverride>) {
+    onChange(
+      overrides.map((row, rowIndex) =>
+        rowIndex === index ? { ...row, ...patch } : row,
+      ),
+    );
+  }
+  function addRow() {
+    const nextRound =
+      overrides.reduce((max, row) => Math.max(max, row.roundNumber), 0) + 1;
+    onChange([...overrides, { roundNumber: nextRound }]);
+  }
+  function removeRow(index: number) {
+    onChange(overrides.filter((_row, rowIndex) => rowIndex !== index));
+  }
+
+  return (
+    <div className="space-y-3 border-t border-slate-100 pt-3">
+      <div className="flex items-center justify-between">
+        <p className="text-sm font-semibold text-slate-800">
+          Aturan skor per babak
+        </p>
+        <Button type="button" variant="outline" size="sm" onClick={addRow}>
+          Tambah babak
+        </Button>
+      </div>
+      <p className="text-xs text-slate-500">
+        Babak dihitung dari awal bagan gugur (1 = babak pertama, bukan nama
+        babak seperti &quot;16 besar&quot;). Babak tanpa aturan di sini memakai
+        aturan penilaian bawaan kategori di atas; kolom yang tidak dicentang
+        juga memakai nilai bawaan pada kolom itu saja.
+      </p>
+      {overrides.length === 0 && (
+        <p className="text-xs text-slate-400">
+          Belum ada aturan skor khusus untuk babak tertentu.
+        </p>
+      )}
+      {overrides.map((row, index) => (
+        <div
+          key={index}
+          className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-5"
+        >
+          <NumberField
+            label="Babak ke"
+            value={row.roundNumber}
+            onChange={(roundNumber) => updateRow(index, { roundNumber })}
+          />
+          <OptionalNumberField
+            label="Best of"
+            value={row.bestOf}
+            onChange={(bestOf) => updateRow(index, { bestOf })}
+          />
+          <OptionalNumberField
+            label="Poin menang"
+            value={row.pointsToWin}
+            onChange={(pointsToWin) => updateRow(index, { pointsToWin })}
+          />
+          <OptionalNumberField
+            label="Selisih menang"
+            value={row.winBy}
+            onChange={(winBy) => updateRow(index, { winBy })}
+          />
+          <OptionalNullableNumberField
+            label="Poin maksimal"
+            value={row.maxPoints}
+            onChange={(maxPoints) => updateRow(index, { maxPoints })}
+          />
+          <div className="flex items-end sm:col-span-5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => removeRow(index)}
+            >
+              Hapus babak ini
+            </Button>
+          </div>
+        </div>
+      ))}
+    </div>
   );
 }
 function TieBreakerField({

@@ -3,22 +3,37 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BracketAdminView } from '@/components/admin/bracket-admin-view';
+import { CategoriesView } from '@/components/admin/categories-view';
 import { ConfigurationEditor } from '@/components/admin/configuration-editor';
 import { RegistrationsTeams } from '@/components/admin/registrations-teams';
 import { StagesWorkspace } from '@/components/admin/stages-workspace';
 import { StandingsQualification } from '@/components/admin/standings-qualification';
 import { adminApi } from '@/lib/api/admin';
 
-import { category, collection, configuration, renderAsAdmin, tournament } from './admin-support';
+import { SINGLE_MATCH, category, collection, configuration, renderAsAdmin, tournament } from './admin-support';
 
 const player: TeamMemberPlayer = { id: 'player-1', fullName: 'Player One', displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null };
 const directoryPlayer: PlayerDirectorySummary = { id: 'player-1', fullName: 'Player One', displayName: null, gradeLabel: 'C2', gradeScheme: null, club: { id: null, name: 'PB Bedahulu' }, city: 'Denpasar', country: null, isManagedByActingCommunity: false };
 const snapshot: RegistrationPlayerSnapshot = { schemaVersion: 1, source: 'REGISTRATION', capturedAt: '2026-09-24T10:00:00.000Z', playerId: 'player-1', fullName: 'Player One', displayName: null, gradeLabel: 'C2', gradeScheme: null, club: { id: null, name: 'PB Bedahulu' }, city: 'Denpasar', country: null };
-const teamA: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player }], withdrawnAt: null, withdrawalReason: null, registrationId: 'registration-1' };
+const teamA: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player }], roster: null, withdrawnAt: null, withdrawalReason: null, registrationId: 'registration-1' };
 const teamB: AdminTeam = { ...teamA, id: 'team-b', displayName: 'Bravo', seed: 2, registrationId: 'registration-2', members: [{ position: 1, player: { ...player, id: 'player-2', fullName: 'Player Two' } }] };
 
 describe('admin category workflows', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('creates a category, defaulting competition mode to INDIVIDUAL unless beregu is chosen (Phase 12.2/12.3)', async () => {
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([]));
+    const create = vi.spyOn(adminApi.categories, 'create').mockResolvedValue({ ...category, competitionMode: 'TEAM', rosterSize: 4 });
+    renderAsAdmin(<CategoriesView tournamentId={tournament.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Kategori baru' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByLabelText('Nama'), { target: { value: 'Beregu Campuran' } });
+    fireEvent.change(within(dialog).getByLabelText('Mode kompetisi'), { target: { value: 'TEAM' } });
+    expect(within(dialog).getByText(/Beregu mendaftar lewat skuad tim/)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Ukuran skuad')).toHaveValue(4);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Buat kategori' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ competitionMode: 'TEAM', rosterSize: 4 })));
+  });
 
   it('edits and saves a contract-valid category configuration', async () => {
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
@@ -67,6 +82,28 @@ describe('admin category workflows', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalled());
   });
 
+  it('registers a squad directly for a TEAM category (Phase 12.3)', async () => {
+    const teamCategory = { ...category, competitionMode: 'TEAM' as const, rosterSize: 2 };
+    const directoryPlayerTwo: PlayerDirectorySummary = { ...directoryPlayer, id: 'player-2', fullName: 'Player Two' };
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([directoryPlayer, directoryPlayerTwo]));
+    vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([]));
+    vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
+    const createRoster = vi.spyOn(adminApi.teams, 'createRoster').mockResolvedValue({ ...teamA, roster: [{ position: 1, player }] });
+    renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={teamCategory} />);
+    expect(await screen.findByText(/Kategori ini beregu/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Nama skuad'), { target: { value: 'Garuda A' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Pilih pemain 1…' }));
+    const optionsOne = await screen.findByRole('listbox', { name: 'Pilihan pemain 1' });
+    fireEvent.click(within(optionsOne).getByRole('button', { name: /Player One/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pilih pemain 2…' }));
+    const optionsTwo = await screen.findByRole('listbox', { name: 'Pilihan pemain 2' });
+    fireEvent.click(within(optionsTwo).getByRole('button', { name: /Player Two/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Daftarkan skuad' }));
+    await waitFor(() => expect(createRoster).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ displayName: 'Garuda A', playerIds: ['player-1', 'player-2'] })));
+    expect(search).toHaveBeenCalled();
+  });
+
   it('lays a random draw on the board, lets it be adjusted, and activates exactly the board', async () => {
     const stage: AdminStage = { id: 'stage-1', categoryId: category.id, sequence: 1, name: 'Groups', type: 'GROUP', status: 'PENDING', activatedAt: null, completedAt: null, configSnapshot: null };
     const draw = { seed: 42, groups: [{ name: 'A', displayOrder: 0, members: [{ teamId: teamA.id, position: 1, assignmentMethod: 'SEEDED' as const }] }, { name: 'B', displayOrder: 1, members: [{ teamId: teamB.id, position: 1, assignmentMethod: 'RANDOM' as const }] }], warnings: [] };
@@ -111,7 +148,8 @@ describe('admin category workflows', () => {
 
   it('renders bracket rounds, structural positions, progression, and champion', async () => {
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([teamA, teamB]));
-    vi.spyOn(adminApi.competition, 'bracket').mockResolvedValue({ categoryId: category.id, championTeamId: teamA.id, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 2, roundCount: 1, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false, rounds: [{ roundNumber: 1, name: 'Final', section: 'MAIN', slotCount: 2, hasMatches: true }], slots: [{ id: 'database-slot-1', roundNumber: 1, slotIndex: 1, section: 'MAIN', teamId: teamA.id, sourceType: 'QUALIFIER', sourceRef: { group: 'A', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 1 }, { id: 'database-slot-2', roundNumber: 1, slotIndex: 2, section: 'MAIN', teamId: teamB.id, sourceType: 'QUALIFIER', sourceRef: { group: 'B', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 2 }] }, matches: [{ id: 'match-1', categoryId: category.id, stageId: 'stage-2', groupId: null, bracketSlotId: 'database-slot-1', roundNumber: 1, roundLabel: 'Final', homeTeamId: teamA.id, awayTeamId: teamB.id, courtId: null, scheduledAt: null, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: teamA.id, homeSetsWon: 2, awaySetsWon: 0, revision: 4 }] });
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
+    vi.spyOn(adminApi.competition, 'bracket').mockResolvedValue({ categoryId: category.id, championTeamId: teamA.id, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 2, roundCount: 1, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false, rounds: [{ roundNumber: 1, name: 'Final', section: 'MAIN', slotCount: 2, hasMatches: true }], slots: [{ id: 'database-slot-1', roundNumber: 1, slotIndex: 1, section: 'MAIN', teamId: teamA.id, sourceType: 'QUALIFIER', sourceRef: { group: 'A', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 1 }, { id: 'database-slot-2', roundNumber: 1, slotIndex: 2, section: 'MAIN', teamId: teamB.id, sourceType: 'QUALIFIER', sourceRef: { group: 'B', rank: 1 }, feedsIntoSlotId: null, isBye: false, seedNumber: 2 }] }, matches: [{ id: 'match-1', categoryId: category.id, stageId: 'stage-2', groupId: null, bracketSlotId: 'database-slot-1', roundNumber: 1, roundLabel: 'Final', homeTeamId: teamA.id, awayTeamId: teamB.id, courtId: null, scheduledAt: null, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: teamA.id, homeSetsWon: 2, awaySetsWon: 0, revision: 4, ...SINGLE_MATCH }] });
     renderAsAdmin(<BracketAdminView api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} categoryId={category.id} />);
     expect(await screen.findByText('Juara')).toBeInTheDocument();
     const final = screen.getByRole('link', { name: /Alpha/ });

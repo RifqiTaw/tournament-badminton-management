@@ -14,6 +14,7 @@ import {
   getSetWinnerFromScore,
   isMatchDecided,
   isSetWon,
+  resolveRoundScoring,
   resolveSetRules,
   setsToWin,
   validateCompletedSetScore,
@@ -171,6 +172,51 @@ describe('deciding set override', () => {
 
   it('applies the base rules everywhere when there is no override', () => {
     expect(resolveSetRules(3, DEFAULT_SCORING).pointsToWin).toBe(21);
+  });
+});
+
+describe('knockout round scoring override (Phase 12.1)', () => {
+  it('falls back to the category default when no override list is given', () => {
+    expect(resolveRoundScoring(DEFAULT_SCORING, [], 1)).toEqual(DEFAULT_SCORING);
+  });
+
+  it('falls back to the category default for a round with no matching override', () => {
+    const overrides = [{ roundNumber: 2, pointsToWin: 42 }];
+    expect(resolveRoundScoring(DEFAULT_SCORING, overrides, 1)).toEqual(DEFAULT_SCORING);
+  });
+
+  it('applies only the fields a partial override names, keeping the rest', () => {
+    const overrides = [{ roundNumber: 1, pointsToWin: 30 }];
+    const resolved = resolveRoundScoring(DEFAULT_SCORING, overrides, 1);
+    expect(resolved.pointsToWin).toBe(30);
+    expect(resolved.winBy).toBe(DEFAULT_SCORING.winBy);
+    expect(resolved.maxPoints).toBe(DEFAULT_SCORING.maxPoints);
+    expect(resolved.bestOf).toBe(DEFAULT_SCORING.bestOf);
+  });
+
+  it('applies different rules to different rounds (R16 vs Final example)', () => {
+    const overrides = [
+      { roundNumber: 1, pointsToWin: 30 },
+      { roundNumber: 2, pointsToWin: 42, winBy: 2, maxPoints: null },
+    ];
+    expect(resolveRoundScoring(DEFAULT_SCORING, overrides, 1).pointsToWin).toBe(30);
+    const final = resolveRoundScoring(DEFAULT_SCORING, overrides, 2);
+    expect(final.pointsToWin).toBe(42);
+    expect(final.maxPoints).toBeNull();
+  });
+
+  it('never lets a round override change decidingSetRules, walkoverPolicy, or retirementPolicy', () => {
+    const base: ScoringRules = { ...DEFAULT_SCORING, decidingSetRules: RULES_15 };
+    const resolved = resolveRoundScoring(base, [{ roundNumber: 1, pointsToWin: 30 }], 1);
+    expect(resolved.decidingSetRules).toBe(base.decidingSetRules);
+    expect(resolved.walkoverPolicy).toBe(base.walkoverPolicy);
+    expect(resolved.retirementPolicy).toBe(base.retirementPolicy);
+  });
+
+  it('a null maxPoints override removes the cap even though the default has one', () => {
+    expect(DEFAULT_SCORING.maxPoints).not.toBeNull();
+    const resolved = resolveRoundScoring(DEFAULT_SCORING, [{ roundNumber: 1, maxPoints: null }], 1);
+    expect(resolved.maxPoints).toBeNull();
   });
 });
 

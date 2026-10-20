@@ -1,0 +1,68 @@
+import { z } from 'zod';
+import type { RelayState as DomainRelayState } from '@tournament/domain';
+import type { Expect, Equals } from '../common/type-assert.js';
+import { entityIdSchema, revisionSchema } from '../common/primitives.js';
+import { sideSchema } from '../enums.js';
+
+const score = z.number().int().min(0).max(2147483647);
+export const relayConfigurationSchema = z.object({
+  checkpoints: z.array(score.positive()).min(1).refine(
+    (values) => values.every((value, index) => index === 0 || value > values[index - 1]!),
+    'Relay checkpoints must strictly increase',
+  ),
+});
+export type RelayConfiguration = z.infer<typeof relayConfigurationSchema>;
+const lineup = z.array(entityIdSchema).length(2).refine((ids) => new Set(ids).size === ids.length, 'Players must be distinct');
+export const relaySegmentSchema = z.object({
+  segmentNumber: z.number().int().positive(),
+  homeLineup: lineup,
+  awayLineup: lineup,
+  homeScore: score,
+  awayScore: score,
+});
+export type RelaySegment = z.infer<typeof relaySegmentSchema>;
+/** Shape only: cumulative continuity, roster eligibility and winners belong to domain. */
+export const relayStateSchema = z.object({
+  configuration: relayConfigurationSchema,
+  status: z.enum(['READY', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']),
+  segments: z.array(relaySegmentSchema),
+  resultType: z.enum(['NORMAL', 'RETIREMENT', 'WALKOVER']).nullable(),
+  winner: sideSchema.nullable(),
+  forfeitingSide: sideSchema.nullable(),
+});
+export type RelayState = z.infer<typeof relayStateSchema>;
+/** Separate resource until Phase 12.8 connects relay to existing match projections. */
+export const relayMatchStateSchema = z.object({
+  matchId: entityIdSchema,
+  revision: revisionSchema,
+  state: relayStateSchema,
+});
+export type RelayMatchState = z.infer<typeof relayMatchStateSchema>;
+// Readonly domain collections intentionally differ from mutable parsed wire arrays.
+export type RelayStatusDriftGuard = Expect<Equals<RelayState['status'], DomainRelayState['status']>>;
+
+export const relayCommandRequestSchema = z.object({
+  expectedRevision: revisionSchema,
+  command: z.discriminatedUnion('type', [
+    z.object({ type: z.literal('START_SEGMENT'), homeLineup: lineup, awayLineup: lineup }),
+    z.object({ type: z.literal('POINT'), side: sideSchema }),
+    z.object({ type: z.literal('CORRECT_SCORE'), segmentNumber: z.number().int().positive(), homeScore: score, awayScore: score }),
+    z.object({ type: z.literal('WALKOVER'), side: sideSchema }),
+    z.object({ type: z.literal('RETIRE'), side: sideSchema }),
+    z.object({ type: z.literal('CANCEL') }),
+  ]),
+  reason: z.string().trim().min(1).max(1000).optional(),
+}).refine((body) => !['CORRECT_SCORE', 'CANCEL'].includes(body.command.type) || !!body.reason, { message: 'Alasan wajib diisi', path: ['reason'] });
+export type RelayCommandRequest = z.infer<typeof relayCommandRequestSchema>;
+export const relayProjectionSchema = z.object({
+  state: relayStateSchema,
+  homeScore: score,
+  awayScore: score,
+  activeSegment: z.number().int().positive().nullable(),
+  checkpoint: score.positive().nullable(),
+  canScore: z.boolean(),
+  canStartSegment: z.boolean(),
+  canCorrect: z.boolean(),
+  rosters: z.object({ home: z.array(z.object({ id: entityIdSchema, name: z.string() })), away: z.array(z.object({ id: entityIdSchema, name: z.string() })) }),
+});
+export type RelayProjection = z.infer<typeof relayProjectionSchema>;

@@ -1,5 +1,5 @@
 import type { TournamentFormat } from '../types/enums.js';
-import type { ScoringRules } from './scoring-rules.js';
+import type { RoundScoringOverride, ScoringRules } from './scoring-rules.js';
 
 /**
  * The complete rule set that drives the engine for one category
@@ -121,6 +121,13 @@ export interface KnockoutConfiguration {
   readonly byePolicy: ByePolicy;
   readonly seedingStrategy: SeedingStrategy;
   readonly thirdPlaceMatch: boolean;
+  /**
+   * Per-round scoring overrides (Phase 12.1). Empty means every knockout round uses
+   * the category default `scoring` unchanged — today's behaviour. Lives inside
+   * `knockout` deliberately: it is then covered by the same "locked while any stage is
+   * active" rule as the rest of the configuration, with no new locking logic needed.
+   */
+  readonly roundOverrides: readonly RoundScoringOverride[];
 }
 
 export interface StandingsRules {

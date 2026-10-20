@@ -39,4 +39,9 @@ export const publicApi = {
   matches: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryMatches(id), matchSummarySchema),
   bracket: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.categoryBracket(id), bracketViewSchema)).data,
   match: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.match(id), matchDetailSchema)).data,
+  /** A TEAM NORMAL tie's rubbers, each with its games and lineup. */
+  rubbers: async (client: ApiClient, categoryId: string, tieId: string) => {
+    const page = await client.collection(`${apiEndpoints.public.categoryMatches(categoryId)}?parentMatchId=${encodeURIComponent(tieId)}`, matchSummarySchema);
+    return Promise.all(page.data.map(async (rubber) => (await client.request(apiEndpoints.public.match(rubber.id), matchDetailSchema)).data));
+  },
 } as const;

@@ -13,6 +13,7 @@ import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation';
 import { adminApi } from '@/lib/api/admin';
 import { ApiClientError, type ApiClient } from '@/lib/api/client';
 import { matchStatusLabel } from '@/lib/labels';
+import { isTie, scoreOf } from '@/lib/team-tie';
 import { cn } from '@/lib/utils';
 
 const STATUS_STYLE: Record<MatchSummary['status'], string> = {
@@ -25,14 +26,19 @@ const STATUS_STYLE: Record<MatchSummary['status'], string> = {
 
 export function BracketAdminView({ api, categoryId, hasKnockout = true }: { api: ApiClient; categoryId: string; hasKnockout?: boolean }) {
   const resource = useAdminResource(async () => {
-    const [teams, bracket] = await Promise.all([
+    const [teams, bracket, configuration] = await Promise.all([
       adminApi.teams.list(api, categoryId),
       adminApi.competition.bracket(api, categoryId).catch((error: unknown) => {
         if (error instanceof ApiClientError && error.status === 404) return null;
         throw error;
       }),
+      adminApi.categories.configuration(api, categoryId),
     ]);
-    return { bracket, names: new Map(teams.data.map((team) => [team.id, team.displayName])) };
+    return {
+      bracket,
+      names: new Map(teams.data.map((team) => [team.id, team.displayName])),
+      overriddenRounds: new Set(configuration.knockout.roundOverrides.map((override) => override.roundNumber)),
+    };
   }, [api, categoryId]);
   useRealtimeInvalidation({ scope: 'CATEGORY', id: categoryId }, () => { void resource.reload(); });
   if (!resource.data) return resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Memuat bagan…" />;
@@ -41,6 +47,7 @@ export function BracketAdminView({ api, categoryId, hasKnockout = true }: { api:
     : <EmptyState title="Tanpa babak gugur" description="Format kategori ini fase grup saja — juara ditentukan dari klasemen grup di tab Klasemen." />;
   const view = resource.data.bracket;
   const names = resource.data.names;
+  const overriddenRounds = resource.data.overriddenRounds;
   const name = (teamId: string | null) => (teamId === null ? null : names.get(teamId) ?? teamId);
   const main = view.bracket.rounds.filter((round) => round.section === 'MAIN');
   const thirdPlace = view.bracket.rounds.filter((round) => round.section === 'THIRD_PLACE' && round.hasMatches);
@@ -57,7 +64,10 @@ export function BracketAdminView({ api, categoryId, hasKnockout = true }: { api:
           {main.map((round) => {
             const slots = slotsOf(view, round.roundNumber, 'MAIN');
             return <div key={round.roundNumber} className="flex min-w-60 flex-1 flex-col">
-              <p className="mb-3 text-center text-xs font-bold uppercase tracking-wider text-slate-500">{round.name}</p>
+              <p className="mb-3 flex items-center justify-center gap-1.5 text-center text-xs font-bold uppercase tracking-wider text-slate-500">
+                {round.name}
+                {overriddenRounds.has(round.roundNumber) && <Badge variant="outline" className="text-[10px] font-semibold uppercase tracking-wide text-brand-700">Skor khusus</Badge>}
+              </p>
               <div className="flex flex-1 flex-col justify-around gap-4">
                 {round.hasMatches
                   ? pairs(slots).map(([home, away]) => <MatchCard key={home.id} home={home} away={away} match={matchFor(view, home)} name={name} />)
@@ -96,10 +106,10 @@ function MatchCard({ home, away, match, name }: { home: BracketSlot; away: Brack
   const body = <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm transition hover:border-brand-300 hover:shadow">
     <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-3 py-1.5 text-[11px] text-slate-500">
       <span>{match ? (match.scheduledAt ? new Date(match.scheduledAt).toLocaleString('id-ID', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : 'Belum dijadwalkan') : 'Bye — otomatis lolos'}</span>
-      {match && <span className={cn('rounded-full px-2 py-0.5 font-semibold', STATUS_STYLE[match.status])}>{matchStatusLabel[match.status]}</span>}
+      {match && <span className="flex items-center gap-1.5">{isTie(match) && <span className="font-semibold text-slate-600">Beregu · skor partai</span>}<span className={cn('rounded-full px-2 py-0.5 font-semibold', STATUS_STYLE[match.status])}>{matchStatusLabel[match.status]}</span></span>}
     </div>
-    <Side slot={home} sets={match?.homeSetsWon} winner={match?.winnerTeamId} label={name(home.teamId)} />
-    <Side slot={away} sets={match?.awaySetsWon} winner={match?.winnerTeamId} label={name(away.teamId)} />
+    <Side slot={home} sets={match ? scoreOf(match).home : undefined} winner={match?.winnerTeamId} label={name(home.teamId)} />
+    <Side slot={away} sets={match ? scoreOf(match).away : undefined} winner={match?.winnerTeamId} label={name(away.teamId)} />
   </div>;
   return match ? <Link href={`/admin/matches/${match.id}`} className="block">{body}</Link> : body;
 }

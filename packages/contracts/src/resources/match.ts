@@ -1,3 +1,4 @@
+import { relayProjectionSchema } from './relay.js';
 import { z } from 'zod';
 import {
   countSchema,
@@ -10,6 +11,8 @@ import {
   revisionSchema,
 } from '../common/primitives.js';
 import {
+  disciplineSchema,
+  matchKindSchema,
   matchResultTypeSchema,
   matchStatusSchema,
   setStatusSchema,
@@ -37,6 +40,7 @@ export const matchSetSchema = z.object({
 export type MatchSet = z.infer<typeof matchSetSchema>;
 
 export const matchSummarySchema = z.object({
+  relay: relayProjectionSchema.nullable().optional(),
   id: entityIdSchema,
   categoryId: entityIdSchema,
   stageId: entityIdSchema,
@@ -51,13 +55,28 @@ export const matchSummarySchema = z.object({
   status: matchStatusSchema,
   resultType: matchResultTypeSchema.nullable(),
   winnerTeamId: entityIdSchema.nullable(),
+  /** Games won. Always 0 on a TIE, which has no games of its own. */
   homeSetsWon: countSchema,
   awaySetsWon: countSchema,
   revision: revisionSchema,
+  /**
+   * SINGLE everywhere outside TEAM NORMAL. A TIE occupies the fixture or bracket slot;
+   * its RUBBERs reference it through `parentMatchId` and are the matches actually scored.
+   */
+  kind: matchKindSchema,
+  parentMatchId: entityIdSchema.nullable(),
+  rubberNumber: positiveIntSchema.nullable(),
+  rubberDiscipline: disciplineSchema.nullable(),
+  /** Rubbers won, on a TIE only (0 elsewhere) — deliberately separate from games won. */
+  homeRubbersWon: countSchema,
+  awayRubbersWon: countSchema,
 });
 export type MatchSummary = z.infer<typeof matchSummarySchema>;
 
 export const matchDetailSchema = matchSummarySchema.extend({
+  /** A RUBBER's players, drawn from each squad's roster; null until set or on other kinds. */
+  homeLineup: z.array(entityIdSchema).nullable(),
+  awayLineup: z.array(entityIdSchema).nullable(),
   sets: z.array(matchSetSchema),
   walkoverAgainstTeamId: entityIdSchema.nullable(),
   retiredTeamId: entityIdSchema.nullable(),
@@ -83,6 +102,18 @@ export const scorerMatchContextSchema = z.object({
   court: z.object({ id: entityIdSchema, name: nonEmptyTextSchema }).nullable(),
   homeTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
   awayTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
+  /** For a TEAM NORMAL rubber: how its tie stands. Null on any other match. */
+  tie: z
+    .object({
+      id: entityIdSchema,
+      roundLabel: nonEmptyTextSchema,
+      status: matchStatusSchema,
+      homeRubbersWon: countSchema,
+      awayRubbersWon: countSchema,
+    })
+    .nullable(),
+  /** For a rubber with both lineups set: the players' names, home then away. Null otherwise. */
+  lineup: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).nullable(),
 });
 export type ScorerMatchContext = z.infer<typeof scorerMatchContextSchema>;
 
@@ -293,8 +324,17 @@ export const listMatchesQuerySchema = z.object({
   status: matchStatusSchema.optional(),
   round: z.coerce.number().int().min(1).optional(),
   date: isoDateSchema.optional(),
+  /** Lists that tie's rubbers. Omitted, only fixtures (singles matches and ties) are listed. */
+  parentMatchId: entityIdSchema.optional(),
 });
 export type ListMatchesQuery = z.infer<typeof listMatchesQuerySchema>;
+
+/** `PUT /admin/matches/:id/lineup` — a TEAM NORMAL rubber's players, before it starts. */
+export const setRubberLineupRequestSchema = z.object({
+  homePlayerIds: z.array(entityIdSchema).min(1).max(2),
+  awayPlayerIds: z.array(entityIdSchema).min(1).max(2),
+});
+export type SetRubberLineupRequest = z.infer<typeof setRubberLineupRequestSchema>;
 
 /** `GET /public/tournaments/:slug/schedule` */
 export const scheduleQuerySchema = z.object({

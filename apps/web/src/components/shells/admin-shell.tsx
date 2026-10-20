@@ -23,7 +23,7 @@ import { AccountMenu } from "@/components/auth/account-menu";
 import { useAuth } from "@/components/auth/auth-provider";
 import { BrandLogo } from "@/components/brand-logo";
 import { CommunityAvatar } from "@/components/communities/community-avatar";
-import { CourtLines, Shuttlecock } from "@/components/public/court-art";
+import { CourtLines } from "@/components/public/court-art";
 import { communityRoleLabel } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 

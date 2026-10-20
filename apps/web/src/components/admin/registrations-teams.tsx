@@ -2,6 +2,8 @@
 
 import {
   createRegistrationRequestSchema,
+  createTeamRosterRequestSchema,
+  replaceTeamRosterRequestSchema,
   updateTeamRequestSchema,
   type AdminCategoryDetail,
   type AdminTeam,
@@ -169,6 +171,19 @@ export function RegistrationsTeams({
       "Pendaftaran ditolak.",
     );
     if (changed) await resource.reload();
+  }
+
+  if (category.competitionMode === "TEAM") {
+    return (
+      <TeamRosterWorkspace
+        api={api}
+        category={category}
+        teams={data.teams}
+        communityId={data.communityId}
+        communityName={communityName}
+        onChanged={() => resource.reload()}
+      />
+    );
   }
 
   return (
@@ -382,6 +397,302 @@ export function RegistrationsTeams({
         onChanged={() => resource.reload()}
         run={mutation.run}
       />
+    </div>
+  );
+}
+
+/**
+ * TEAM categories register squads instead of pairs (Phase 12.3): there is no
+ * pending/confirm step — creating the squad *is* the registration — and the roster
+ * size is whatever the category configured, not a fixed 1-or-2 slots.
+ */
+function TeamRosterWorkspace({
+  api,
+  category,
+  teams,
+  communityId,
+  communityName,
+  onChanged,
+}: {
+  api: ApiClient;
+  category: AdminCategoryDetail;
+  teams: AdminTeam[];
+  communityId: string;
+  communityName: string;
+  onChanged: () => Promise<unknown>;
+}) {
+  const mutation = useAdminMutation();
+  const rosterSize = category.rosterSize ?? 0;
+  const [displayName, setDisplayName] = useState("");
+  const [clubName, setClubName] = useState("");
+  const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(
+    Array.from({ length: rosterSize }, () => null),
+  );
+
+  async function register(event: React.FormEvent) {
+    event.preventDefault();
+    const playerIds = players.flatMap((player) => (player ? [player.id] : []));
+    const parsed = createTeamRosterRequestSchema.safeParse({
+      displayName,
+      clubName: clubName || undefined,
+      playerIds,
+    });
+    if (!parsed.success) {
+      await mutation.run(
+        () =>
+          Promise.reject(
+            new Error(
+              parsed.error.issues[0]?.message ?? "Isi nama skuad dan semua pemain",
+            ),
+          ),
+        "",
+      );
+      return;
+    }
+    const created = await mutation.run(
+      () => adminApi.teams.createRoster(api, category.id, parsed.data),
+      "Skuad terdaftar.",
+    );
+    if (created) {
+      setDisplayName("");
+      setClubName("");
+      setPlayers(Array.from({ length: rosterSize }, () => null));
+      await onChanged();
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <Card>
+        <CardHeader>
+          <CardTitle>Daftarkan skuad</CardTitle>
+          <CardDescription>
+            Kategori ini beregu — tiap tim butuh tepat {rosterSize} pemain dari
+            direktori pemain. Mendaftarkan skuad langsung membuat tim.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="space-y-4" onSubmit={register}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Nama skuad">
+                <Input
+                  value={displayName}
+                  onChange={(event) => setDisplayName(event.target.value)}
+                />
+              </Field>
+              <Field label="Klub" hint="Opsional">
+                <Input
+                  value={clubName}
+                  onChange={(event) => setClubName(event.target.value)}
+                />
+              </Field>
+            </div>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {players.map((player, index) => (
+                <PlayerPicker
+                  key={index}
+                  api={api}
+                  communityId={communityId}
+                  communityName={communityName}
+                  label={`Pemain ${index + 1}`}
+                  value={player}
+                  onChange={(next) =>
+                    setPlayers(
+                      players.map((entry, position) =>
+                        position === index ? next : entry,
+                      ),
+                    )
+                  }
+                  excludeIds={players
+                    .filter((_, position) => position !== index)
+                    .flatMap((entry) => (entry ? [entry.id] : []))}
+                />
+              ))}
+            </div>
+            <Button disabled={mutation.pending} type="submit">
+              {mutation.pending ? "Mendaftarkan…" : "Daftarkan skuad"}
+            </Button>
+          </form>
+          <div className="mt-4">
+            <Feedback error={mutation.error} success={mutation.success} />
+          </div>
+        </CardContent>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Skuad terdaftar</CardTitle>
+          <CardDescription>
+            {teams.length} skuad · undian dan bagan masih ditolak sampai fitur
+            beregu lengkap tersedia.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {teams.length === 0 ? (
+            <EmptyState
+              title="Belum ada skuad"
+              description="Daftarkan skuad pertama di atas."
+            />
+          ) : (
+            <div className="space-y-3">
+              {teams.map((team) => (
+                <SquadRow
+                  key={team.id}
+                  api={api}
+                  team={team}
+                  rosterSize={rosterSize}
+                  communityId={communityId}
+                  communityName={communityName}
+                  pending={mutation.pending}
+                  onChanged={onChanged}
+                  run={mutation.run}
+                />
+              ))}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function SquadRow({
+  api,
+  team,
+  rosterSize,
+  communityId,
+  communityName,
+  pending,
+  onChanged,
+  run,
+}: {
+  api: ApiClient;
+  team: AdminTeam;
+  rosterSize: number;
+  communityId: string;
+  communityName: string;
+  pending: boolean;
+  onChanged: () => Promise<unknown>;
+  run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(
+    () => {
+      const roster = team.roster ?? [];
+      return Array.from({ length: rosterSize }, (_, index) => {
+        const entry = roster.find((member) => member.position === index + 1);
+        return entry
+          ? {
+              id: entry.player.id,
+              fullName: entry.player.fullName,
+              displayName: entry.player.displayName,
+              gradeLabel: entry.player.gradeLabel,
+              gradeScheme: entry.player.gradeScheme,
+              club: entry.player.club ? { id: null, name: entry.player.club } : null,
+              city: entry.player.city,
+              country: entry.player.country,
+              isManagedByActingCommunity: false,
+            }
+          : null;
+      });
+    },
+  );
+
+  async function replace() {
+    const playerIds = players.flatMap((player) => (player ? [player.id] : []));
+    const parsed = replaceTeamRosterRequestSchema.safeParse({ playerIds });
+    if (!parsed.success) return;
+    const result = await run(
+      () => adminApi.teams.replaceRoster(api, team.id, parsed.data),
+      "Skuad diperbarui.",
+    );
+    if (result) {
+      setEditing(false);
+      await onChanged();
+    }
+  }
+
+  async function remove(reason: string, disqualify: boolean) {
+    const result = await run(
+      () => adminApi.teams.withdraw(api, team.id, reason, disqualify),
+      disqualify ? "Tim didiskualifikasi." : "Tim diundurkan.",
+    );
+    if (result) await onChanged();
+  }
+
+  return (
+    <div className="rounded-xl border border-slate-200 p-4">
+      <div className="flex flex-col justify-between gap-3 sm:flex-row">
+        <div>
+          <div className="flex items-center gap-2">
+            <p className="font-semibold">{team.displayName}</p>
+            <Badge variant={team.status === "ACTIVE" ? "default" : "destructive"}>
+              {teamStatusLabel[team.status]}
+            </Badge>
+            {team.clubName && <Badge variant="outline">{team.clubName}</Badge>}
+          </div>
+          <p className="mt-1 text-sm text-slate-500">
+            {(team.roster ?? [])
+              .map(
+                (member) =>
+                  `${member.position}. ${member.player.displayName || member.player.fullName}`,
+              )
+              .join(" · ")}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button size="sm" variant="outline" onClick={() => setEditing(!editing)}>
+            Ubah skuad
+          </Button>
+          {team.status === "ACTIVE" && (
+            <ReasonAction
+              label="Undurkan"
+              title="Undurkan tim?"
+              description="Server akan menentukan pertandingan yang menjadi walkover."
+              pending={pending}
+              onConfirm={(reason) => remove(reason, false)}
+            />
+          )}
+          {team.status === "ACTIVE" && (
+            <ReasonAction
+              label="Diskualifikasi"
+              title="Diskualifikasi tim?"
+              description="Tindakan ini dicatat di log dan bisa memengaruhi jadwal pertandingan."
+              variant="destructive"
+              pending={pending}
+              onConfirm={(reason) => remove(reason, true)}
+            />
+          )}
+        </div>
+      </div>
+      {editing && (
+        <div className="mt-4 space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            {players.map((player, index) => (
+              <PlayerPicker
+                key={index}
+                api={api}
+                communityId={communityId}
+                communityName={communityName}
+                label={`Pemain ${index + 1}`}
+                value={player}
+                onChange={(next) =>
+                  setPlayers(
+                    players.map((entry, position) =>
+                      position === index ? next : entry,
+                    ),
+                  )
+                }
+                excludeIds={players
+                  .filter((_, position) => position !== index)
+                  .flatMap((entry) => (entry ? [entry.id] : []))}
+              />
+            ))}
+          </div>
+          <Button disabled={pending} onClick={() => void replace()}>
+            Simpan skuad
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

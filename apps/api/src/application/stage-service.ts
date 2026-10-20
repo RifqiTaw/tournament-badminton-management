@@ -18,6 +18,8 @@ import {
   matches,
   matchFromPersistence,
   matchSets,
+  relayStates,
+  type Transaction,
   stages,
   teams,
   tournamentCategories,
@@ -34,6 +36,7 @@ import {
   matchSourceSlots,
   placeParticipants,
   recomputeBracket as rebuildBracket,
+  resolveRoundScoring,
   transitionStage,
   type SeedPlacement,
   type Team,
@@ -46,6 +49,7 @@ import { toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import type { StandingsService } from './standings-service.js';
+import { expandFixtures, tieRubbersFor } from './team-tie.js';
 
 function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
   return {
@@ -94,6 +98,16 @@ export function createStageService(context: ApplicationContext, standings: Stand
     return configurationFromRow(row);
   }
 
+  async function insertFixtures(transaction: Transaction, rows: Array<typeof matches.$inferInsert>) {
+    if (!rows.length) return;
+    const [category] = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, rows[0]!.categoryId)).for('update');
+    await tieRubbersFor(transaction, rows[0]!.categoryId);
+    await transaction.insert(matches).values(rows);
+    if (category?.teamMatchFormat === 'RELAY') {
+      await transaction.insert(relayStates).values(rows.map((row) => ({ matchId: row.id, checkpoints: category.relayCheckpoints! })));
+    }
+  }
+
   async function draw(stageId: string, input: ExecuteDrawRequest) {
     const stage = await loadStage(stageId);
     if (stage.type !== 'GROUP') fail('INVALID_DRAW', 'Undian grup hanya untuk fase grup');
@@ -102,6 +116,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
       loadConfiguration(stage.categoryId),
       context.db.select().from(teams).where(and(eq(teams.categoryId, stage.categoryId), eq(teams.status, 'ACTIVE'))).orderBy(asc(teams.seed), asc(teams.displayName)),
     ]);
+    // Validate team configuration before creating NORMAL ties or RELAY fixtures.
+    const rubbers = await tieRubbersFor(context.db, stage.categoryId);
     const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
     if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
     const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
@@ -119,12 +135,14 @@ export function createStageService(context: ApplicationContext, standings: Stand
       rng: createSeededRng(seed),
       ...(input.manualPlacement === undefined ? {} : { manualPlacement: new Map(Object.entries(input.manualPlacement)) }),
     }));
-    return { stage, category, configuration, result: { ...result, seed } };
+    return { stage, category, configuration, rubbers, result: { ...result, seed } };
   }
 
   async function bracketPlan(stageId: string, input: GenerateBracketRequest) {
     const stage = await loadStage(stageId);
     if (stage.type !== 'KNOCKOUT') fail('INVALID_BRACKET_STATE', 'Hanya babak gugur yang punya bagan');
+    const category = await loadCategory(stage.categoryId);
+    const rubbers = await tieRubbersFor(context.db, stage.categoryId);
     const configuration = stage.configSnapshot === null
       ? await loadConfiguration(stage.categoryId)
       : stage.configSnapshot as TournamentConfiguration;
@@ -132,7 +150,6 @@ export function createStageService(context: ApplicationContext, standings: Stand
     if (qualification.status === 'BLOCKED') fail(qualification.reason, qualification.message, qualification.blockedBy);
     const sizing = await import('@tournament/domain').then(({ calculateBracketSize }) => unwrapDomain(calculateBracketSize(qualification.qualifiers.length, configuration.knockout.bracketSizePolicy)));
     const strategy = input.seedingStrategy ?? configuration.knockout.seedingStrategy;
-    const category = await loadCategory(stage.categoryId);
     const tournament = await context.db.query.tournaments.findFirst({ where: (table, operators) => operators.eq(table.id, category.tournamentId) });
     if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
     const seed = input.drawSeed ?? deriveSeed(tournament.drawSeed, stage.id);
@@ -145,7 +162,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     }));
     const structure = unwrapDomain(generateBracketStructure(sizing.size, { thirdPlaceMatch: configuration.knockout.thirdPlaceMatch }));
     const bracket = unwrapDomain(activateBracket(structure, placements.placements));
-    return { stage, category, configuration, sizing, strategy, placements, bracket };
+    return { stage, category, configuration, sizing, strategy, placements, bracket, rubbers };
   }
 
   return {
@@ -178,6 +195,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     async activate(stageId: string, input: ExecuteDrawRequest, actor: Principal, requestId?: string) {
       const target = await loadStage(stageId);
       if (target.type === 'KNOCKOUT') {
+        if ((await loadCategory(target.categoryId)).teamMatchFormat === 'RELAY') await tieRubbersFor(context.db, target.categoryId);
         const [configuration, category] = await Promise.all([
           loadConfiguration(target.categoryId),
           loadCategory(target.categoryId),
@@ -229,7 +247,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
           await transaction.insert(groupMemberships).values(memberships);
           const fixtures = unwrapDomain(generateGroupFixtures(groupId, memberships.map((member) => ({ groupId, teamId: member.teamId, position: member.position, assignmentMethod: member.assignmentMethod })), { matchesPerOpponent: snapshot.groupStage.matchesPerOpponent }));
           if (fixtures.length > 0) {
-            await transaction.insert(matches).values(fixtures.map((fixture) => ({
+            await insertFixtures(transaction, expandFixtures(fixtures.map((fixture) => ({
               id: context.id(),
               tournamentId: planned.category.tournamentId,
               categoryId: before.categoryId,
@@ -241,7 +259,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
               homeTeamId: fixture.homeTeamId,
               awayTeamId: fixture.awayTeamId,
               scoringRulesSnapshot: snapshot.scoring,
-            })));
+            })), planned.rubbers, context.id));
           }
         }
         await transaction.update(tournamentCategories).set({ status: 'GROUP_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
@@ -328,7 +346,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
       if ((played[0]?.value ?? 0) > 0) fail('INVALID_STATE_TRANSITION', 'Isi grup tidak bisa diubah setelah pertandingan grup dimulai');
       const [category, stage] = await Promise.all([loadCategory(group.categoryId), loadStage(group.stageId)]);
       const configuration = stage.configSnapshot === null ? await loadConfiguration(group.categoryId) : stage.configSnapshot as TournamentConfiguration;
+      const rubbers = await tieRubbersFor(context.db, group.categoryId);
       await context.db.transaction(async (transaction) => {
+        // Deleting a tie deletes its rubbers with it (parent_match_id cascades).
         await transaction.delete(matches).where(eq(matches.groupId, groupId));
         await transaction.delete(groupMemberships).where(eq(groupMemberships.groupId, groupId));
         const replacementMemberships = input.memberships.map((membership) => ({ id: context.id(), groupId, stageId: group.stageId, categoryId: group.categoryId, teamId: membership.teamId, position: membership.position, assignmentMethod: 'REPLACEMENT' as const, assignedBy: actor.id }));
@@ -336,11 +356,11 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const fixtures = unwrapDomain(generateGroupFixtures(groupId, replacementMemberships.map((membership) => ({ groupId, teamId: membership.teamId, position: membership.position, assignmentMethod: membership.assignmentMethod })), { matchesPerOpponent: configuration.groupStage.matchesPerOpponent }));
         const highest = await transaction.select({ value: max(matches.matchNumber) }).from(matches).where(eq(matches.categoryId, group.categoryId));
         let matchNumber = (highest[0]?.value ?? 0) + 1;
-        if (fixtures.length > 0) await transaction.insert(matches).values(fixtures.map((fixture) => ({
+        if (fixtures.length > 0) await insertFixtures(transaction, expandFixtures(fixtures.map((fixture) => ({
           id: context.id(), tournamentId: category.tournamentId, categoryId: group.categoryId, stageId: group.stageId, groupId,
           roundNumber: fixture.roundNumber, roundLabel: `Putaran ${fixture.roundNumber}`, matchNumber: matchNumber++,
           homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, scoringRulesSnapshot: configuration.scoring,
-        })));
+        })), rubbers, context.id));
         await writeAudit(context, transaction, actor, { action: 'UPDATE_MEMBERSHIPS', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: input.memberships, reason: input.reason, requestId });
       });
       await context.realtime.categoryChanged(group.categoryId);
@@ -398,11 +418,17 @@ export function createStageService(context: ApplicationContext, standings: Stand
               matchNumber: matchNumber++,
               homeTeamId: source.teamId,
               awayTeamId: opponent.teamId,
-              scoringRulesSnapshot: planned.configuration.scoring,
+              // Phase 12.1: a round-specific override, when one exists for this round
+              // number, applied on top of the category default — then frozen exactly
+              // like the default always was (ADR-004). `recomputeBracket` never
+              // touches this field, so a later recompute cannot disturb it.
+              scoringRulesSnapshot: resolveRoundScoring(planned.configuration.scoring, planned.configuration.knockout.roundOverrides, roundNumber),
             });
           }
         }
-        if (matchRows.length > 0) await transaction.insert(matches).values(matchRows);
+        // Every rubber of a later-round tie starts without squads, like its tie, and is
+        // filled in by the same propagation that fills the tie.
+        if (matchRows.length > 0) await insertFixtures(transaction, expandFixtures(matchRows, planned.rubbers, context.id));
         await transaction.update(tournamentCategories).set({ status: 'KNOCKOUT_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, planned.stage.categoryId));
         await writeAudit(context, transaction, actor, { action: 'GENERATE_BRACKET', entityType: 'BRACKET', entityId: bracketId, tournamentId: planned.category.tournamentId, categoryId: planned.stage.categoryId, afterState: { size: planned.bracket.size, strategy: planned.strategy }, requestId });
       });
@@ -414,6 +440,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const rows = await context.db.select({ slot: bracketSlots, bracket: brackets }).from(bracketSlots).innerJoin(brackets, eq(bracketSlots.bracketId, brackets.id)).where(eq(bracketSlots.id, id)).limit(1);
       const found = rows[0];
       if (found === undefined) fail('NOT_FOUND', 'Posisi bagan tidak ditemukan');
+      if ((await loadCategory(found.bracket.categoryId)).teamMatchFormat === 'RELAY') fail('INVALID_BRACKET_STATE', 'Posisi estafet dikunci setelah bagan dibuat; atur unggulan sebelum membuat bagan');
       if (found.bracket.seedingStrategy !== 'MANUAL') fail('INVALID_BRACKET_STATE', 'Posisi hanya bisa diatur di bagan manual');
       const played = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.bracketId, found.bracket.id), ne(matches.status, 'SCHEDULED')));
       if ((played[0]?.value ?? 0) > 0) fail('DOWNSTREAM_MATCHES_PLAYED', 'Posisi bagan tidak bisa diubah setelah pertandingan dimulai');
@@ -430,6 +457,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const bracketRows = await context.db.select().from(brackets).where(eq(brackets.id, id)).limit(1);
       const bracketRow = bracketRows[0];
       if (bracketRow === undefined) fail('NOT_FOUND', 'Bagan tidak ditemukan');
+      // Generic recompute reads unlocked snapshots; relay results must only advance atomically.
+      if ((await loadCategory(bracketRow.categoryId)).teamMatchFormat === 'RELAY') fail('INVALID_BRACKET_STATE', 'Bagan estafet mengikuti hasil pertandingan dan tidak dapat ditulis ulang');
       const [roundRows, slotRows, matchRows] = await Promise.all([
         context.db.select().from(bracketRounds).where(eq(bracketRounds.bracketId, id)),
         context.db.select().from(bracketSlots).where(eq(bracketSlots.bracketId, id)),

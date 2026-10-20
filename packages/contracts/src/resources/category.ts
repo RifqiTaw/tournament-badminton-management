@@ -1,3 +1,4 @@
+import { relayConfigurationSchema } from './relay.js';
 import { z } from 'zod';
 import {
   countSchema,
@@ -5,7 +6,13 @@ import {
   nonEmptyTextSchema,
   positiveIntSchema,
 } from '../common/primitives.js';
-import { categoryStatusSchema, disciplineSchema, tournamentFormatSchema } from '../enums.js';
+import {
+  categoryStatusSchema,
+  competitionModeSchema,
+  disciplineSchema,
+  teamMatchFormatSchema,
+  tournamentFormatSchema,
+} from '../enums.js';
 import { tournamentConfigurationSchema } from './configuration.js';
 
 /**
@@ -21,6 +28,7 @@ export const categorySummarySchema = z.object({
   name: nonEmptyTextSchema,
   code: z.string().min(1).max(12),
   discipline: disciplineSchema,
+  competitionMode: competitionModeSchema,
   format: tournamentFormatSchema,
   status: categoryStatusSchema,
   displayOrder: countSchema,
@@ -43,11 +51,29 @@ export const formatSummarySchema = z.object({
 });
 export type FormatSummary = z.infer<typeof formatSummarySchema>;
 
+/** One rubber of a TEAM NORMAL tie; its position in the list is its order of play. */
+export const tieRubberDefinitionSchema = z.object({ discipline: disciplineSchema });
+export type TieRubberDefinition = z.infer<typeof tieRubberDefinitionSchema>;
+
+/** Odd so the winning squad always holds an outright majority (Phase 12.5). */
+export const tieRubbersSchema = z
+  .array(tieRubberDefinitionSchema)
+  .min(1)
+  .max(9)
+  .refine((rubbers) => rubbers.length % 2 === 1, { message: 'Jumlah partai harus ganjil' });
+
 export const categoryDetailSchema = categorySummarySchema.extend({
   minTeams: positiveIntSchema,
   maxTeams: positiveIntSchema.nullable(),
   confirmedTeams: countSchema,
   formatSummary: formatSummarySchema,
+  /** Squad size for a TEAM category (Phase 12.3); always null for INDIVIDUAL. */
+  rosterSize: positiveIntSchema.nullable(),
+  /** How TEAM squads meet; always null for INDIVIDUAL. */
+  teamMatchFormat: teamMatchFormatSchema.nullable(),
+  /** The rubbers of every NORMAL tie, in order of play; null until configured. */
+  tieRubbers: z.array(tieRubberDefinitionSchema).nullable(),
+  relayCheckpoints: relayConfigurationSchema.shape.checkpoints.nullable().optional(),
 });
 export type CategoryDetail = z.infer<typeof categoryDetailSchema>;
 
@@ -75,6 +101,15 @@ export const createCategoryRequestSchema = z
       .max(12)
       .regex(/^[A-Z0-9_]+$/, 'Kode kategori hanya boleh huruf besar, angka, atau garis bawah'),
     discipline: disciplineSchema,
+    /** Omitted means INDIVIDUAL. TEAM registers squads (Phase 12.3) and plays NORMAL ties (Phase 12.5); RELAY is not operational yet. */
+    competitionMode: competitionModeSchema.default('INDIVIDUAL'),
+    /** Required for TEAM (the squad size every registered team must match exactly); must be omitted otherwise. */
+    rosterSize: positiveIntSchema.optional(),
+    /** TEAM only; omitted means NORMAL. */
+    teamMatchFormat: teamMatchFormatSchema.optional(),
+    /** NORMAL only; may also be set later, before the draw. */
+    tieRubbers: tieRubbersSchema.optional(),
+    relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
     /** Omitted means the organiser picks the format later, in the configuration. */
     format: tournamentFormatSchema.optional(),
     minTeams: positiveIntSchema.min(2).default(2),
@@ -83,10 +118,28 @@ export const createCategoryRequestSchema = z
     /** Omitted means the tournament default configuration is copied. */
     configuration: tournamentConfigurationSchema.optional(),
   })
+  .refine((body) => body.relayCheckpoints === undefined || (body.competitionMode === 'TEAM' && body.teamMatchFormat === 'RELAY'), { message: 'Checkpoint hanya untuk estafet', path: ['relayCheckpoints'] })
+  .refine((body) => body.teamMatchFormat !== 'RELAY' || (body.rosterSize !== undefined && body.rosterSize >= 2), { message: 'Estafet membutuhkan minimal dua pemain per skuad', path: ['rosterSize'] })
   .refine((body) => body.maxTeams === undefined || body.maxTeams >= body.minTeams, {
     message: 'Maksimal tim tidak boleh kurang dari minimal tim',
     path: ['maxTeams'],
-  });
+  })
+  .refine((body) => body.competitionMode !== 'TEAM' || body.rosterSize !== undefined, {
+    message: 'Kategori beregu harus menentukan ukuran skuad',
+    path: ['rosterSize'],
+  })
+  .refine((body) => body.competitionMode === 'TEAM' || body.rosterSize === undefined, {
+    message: 'Ukuran skuad hanya untuk kategori beregu',
+    path: ['rosterSize'],
+  })
+  .refine((body) => body.competitionMode === 'TEAM' || body.teamMatchFormat === undefined, {
+    message: 'Format pertandingan beregu hanya untuk kategori beregu',
+    path: ['teamMatchFormat'],
+  })
+  .refine(
+    (body) => body.tieRubbers === undefined || (body.competitionMode === 'TEAM' && (body.teamMatchFormat ?? 'NORMAL') === 'NORMAL'),
+    { message: 'Susunan partai hanya untuk kategori beregu format normal', path: ['tieRubbers'] },
+  );
 export type CreateCategoryRequest = z.infer<typeof createCategoryRequestSchema>;
 
 export const updateCategoryRequestSchema = z
@@ -95,6 +148,9 @@ export const updateCategoryRequestSchema = z
     minTeams: positiveIntSchema.min(2).optional(),
     maxTeams: positiveIntSchema.nullable().optional(),
     displayOrder: countSchema.optional(),
+    /** Only on a TEAM NORMAL category, and only before the draw. */
+    tieRubbers: tieRubbersSchema.optional(),
+    relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Isi minimal satu data',

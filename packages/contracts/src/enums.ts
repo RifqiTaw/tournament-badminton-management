@@ -3,6 +3,9 @@ import type {
   AssignmentMethod as DomainAssignmentMethod,
   BracketSection as DomainBracketSection,
   CategoryStatus as DomainCategoryStatus,
+  CompetitionMode as DomainCompetitionMode,
+  MatchKind as DomainMatchKind,
+  TeamMatchFormat as DomainTeamMatchFormat,
   Discipline as DomainDiscipline,
   GroupStatus as DomainGroupStatus,
   MatchResultType as DomainMatchResultType,
@@ -50,6 +53,15 @@ export type CategoryStatus = z.infer<typeof categoryStatusSchema>;
 
 export const disciplineSchema = z.enum(['SINGLES', 'DOUBLES']);
 export type Discipline = z.infer<typeof disciplineSchema>;
+
+export const competitionModeSchema = z.enum(['INDIVIDUAL', 'TEAM']);
+export type CompetitionMode = z.infer<typeof competitionModeSchema>;
+
+export const teamMatchFormatSchema = z.enum(['NORMAL', 'RELAY']);
+export type TeamMatchFormat = z.infer<typeof teamMatchFormatSchema>;
+
+export const matchKindSchema = z.enum(['SINGLE', 'TIE', 'RUBBER']);
+export type MatchKind = z.infer<typeof matchKindSchema>;
 
 export const tournamentFormatSchema = z.enum(['GROUP_KNOCKOUT', 'SINGLE_ELIMINATION']);
 export type TournamentFormat = z.infer<typeof tournamentFormatSchema>;
@@ -150,6 +162,9 @@ export type TieBreakMethod = z.infer<typeof tieBreakMethodSchema>;
 type _AssertTournamentStatus = Expect<Equals<TournamentStatus, DomainTournamentStatus>>;
 type _AssertCategoryStatus = Expect<Equals<CategoryStatus, DomainCategoryStatus>>;
 type _AssertDiscipline = Expect<Equals<Discipline, DomainDiscipline>>;
+type _AssertCompetitionMode = Expect<Equals<CompetitionMode, DomainCompetitionMode>>;
+type _AssertTeamMatchFormat = Expect<Equals<TeamMatchFormat, DomainTeamMatchFormat>>;
+type _AssertMatchKind = Expect<Equals<MatchKind, DomainMatchKind>>;
 type _AssertTournamentFormat = Expect<Equals<TournamentFormat, DomainTournamentFormat>>;
 type _AssertStageType = Expect<Equals<StageType, DomainStageType>>;
 type _AssertStageStatus = Expect<Equals<StageStatus, DomainStageStatus>>;
@@ -172,6 +187,9 @@ export type ContractEnumAssertions = [
   _AssertTournamentStatus,
   _AssertCategoryStatus,
   _AssertDiscipline,
+  _AssertCompetitionMode,
+  _AssertTeamMatchFormat,
+  _AssertMatchKind,
   _AssertTournamentFormat,
   _AssertStageType,
   _AssertStageStatus,

@@ -3,6 +3,28 @@ import { z } from 'zod';
 const portSchema = z.coerce.number().int().min(1).max(65535);
 
 /** `KEY=` in an env file means "not set", not an empty value. */
+/**
+ * `TRUST_PROXY`: how `request.ip` is derived. Unset or `false` (the default) uses the TCP
+ * peer and ignores every forwarded header, which is the only safe answer when clients can
+ * reach the API directly. Otherwise it is a hop count (the number of trusted proxies
+ * between the client and this process) or a comma-separated list of proxy addresses/CIDRs;
+ * Express then reads the client from `X-Forwarded-For` counting from the right, so entries a
+ * caller prepends are ignored. `true` is refused: it would trust any caller's header.
+ */
+const trustProxy = z.string().default('').transform((value, context): false | number | string[] => {
+  const text = value.trim().toLowerCase();
+  if (text === '' || text === 'false' || text === '0') return false;
+  if (/^\d+$/.test(text)) {
+    const hops = Number(text);
+    if (hops <= 10) return hops;
+  } else if (text !== 'true') {
+    const entries = value.split(',').map((entry) => entry.trim()).filter((entry) => entry !== '');
+    if (entries.length > 0 && entries.every((entry) => /^[0-9a-fA-F:./]+$|^(loopback|linklocal|uniquelocal)$/.test(entry))) return entries;
+  }
+  context.addIssue({ code: 'custom', message: 'TRUST_PROXY must be a hop count (1-10) or a comma-separated list of proxy addresses/CIDRs; "true" is refused because it trusts any caller' });
+  return z.NEVER;
+});
+
 const emptyAsUnset = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (value === '' ? undefined : value), schema);
 
 const environmentSchema = z
@@ -18,6 +40,7 @@ const environmentSchema = z
     COMMUNITY_INVITATION_TTL_SECONDS: z.coerce.number().int().min(3600).default(604_800),
     CORS_ORIGIN: z.string().default('http://localhost:3001'),
     SOCKET_PATH: z.string().startsWith('/').default('/socket.io'),
+    TRUST_PROXY: trustProxy,
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

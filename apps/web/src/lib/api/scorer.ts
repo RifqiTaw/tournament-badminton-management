@@ -13,6 +13,7 @@ async function mutation(api: ApiClient, path: string, body: object): Promise<Sco
 }
 
 export const scorerApi = {
+  relay: (api: ApiClient, id: string, body: import('@tournament/contracts').RelayCommandRequest) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/relay`, body),
   assigned: (api: ApiClient, status?: string) => api.collection(
     `/scorer/matches/assigned${status ? `?status=${encodeURIComponent(status)}` : ''}`,
     scorerMatchSummarySchema,

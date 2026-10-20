@@ -11,6 +11,8 @@ import {
   createInvitationRequestSchema,
   createPlayerRequestSchema,
   createRegistrationRequestSchema,
+  createTeamRosterRequestSchema,
+  replaceTeamRosterRequestSchema,
   playerDirectoryDetailSchema,
   registrationPlayerSnapshotSchema,
   searchPlayerDirectoryQuerySchema,
@@ -20,6 +22,7 @@ import {
   createTournamentRequestSchema,
   executeDrawRequestSchema,
   generateBracketRequestSchema,
+  knockoutConfigurationSchema,
   matchDetailSchema,
   matchSetParamsSchema,
   matchSetSchema,
@@ -40,7 +43,20 @@ import {
   updateMemberRoleRequestSchema,
   updateTeamRequestSchema,
   updateTournamentRequestSchema,
+  matchSummarySchema,
+  setRubberLineupRequestSchema,
+  tieRubbersSchema,
 } from '../src/index.js';
+
+/** The TEAM fields every match projection carries, as they read on an ordinary match. */
+const SINGLE_MATCH = {
+  kind: 'SINGLE',
+  parentMatchId: null,
+  rubberNumber: null,
+  rubberDiscipline: null,
+  homeRubbersWon: 0,
+  awayRubbersWon: 0,
+} as const;
 
 /**
  * Resource contract tests.
@@ -211,6 +227,87 @@ describe('configuration contract', () => {
       ).toBe(false);
     });
   });
+
+  describe('knockout round scoring overrides (Phase 12.1)', () => {
+    it('defaults to an empty override list when omitted', () => {
+      const { roundOverrides, ...rest } = DEFAULT_EXAMPLE_CONFIGURATION.knockout;
+      void roundOverrides;
+      const result = knockoutConfigurationSchema.safeParse(rest);
+      expect(result.success).toBe(true);
+      if (result.success) expect(result.data.roundOverrides).toEqual([]);
+    });
+
+    it('accepts a partial override naming only one field', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [{ roundNumber: 1, pointsToWin: 30 }],
+        }).success,
+      ).toBe(true);
+    });
+
+    it('accepts different overrides for different rounds', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [
+            { roundNumber: 1, pointsToWin: 30 },
+            { roundNumber: 2, pointsToWin: 42, winBy: 2, maxPoints: null },
+          ],
+        }).success,
+      ).toBe(true);
+    });
+
+    it('rejects an even bestOf override', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [{ roundNumber: 1, bestOf: 4 }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects a non-positive round number', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [{ roundNumber: 0, pointsToWin: 30 }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects two overrides for the same round', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [
+            { roundNumber: 2, pointsToWin: 30 },
+            { roundNumber: 2, pointsToWin: 42 },
+          ],
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects a maxPoints override below 1', () => {
+      expect(
+        knockoutConfigurationSchema.safeParse({
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [{ roundNumber: 1, maxPoints: 0 }],
+        }).success,
+      ).toBe(false);
+    });
+
+    it('a full configuration with round overrides still parses end to end', () => {
+      const result = tournamentConfigurationSchema.safeParse({
+        ...DEFAULT_EXAMPLE_CONFIGURATION,
+        knockout: {
+          ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+          roundOverrides: [{ roundNumber: 1, pointsToWin: 30 }],
+        },
+      });
+      expect(result.success).toBe(true);
+    });
+  });
 });
 
 describe('tournament contract', () => {
@@ -338,6 +435,59 @@ describe('category contract', () => {
       }).success,
     ).toBe(false);
   });
+
+  it('defaults competitionMode to INDIVIDUAL when omitted (Phase 12.2)', () => {
+    const result = createCategoryRequestSchema.safeParse(valid);
+    expect(result.success && result.data.competitionMode).toBe('INDIVIDUAL');
+  });
+
+  it('accepts an explicit TEAM competitionMode with a roster size (Phase 12.2/12.3)', () => {
+    const result = createCategoryRequestSchema.safeParse({ ...valid, competitionMode: 'TEAM', rosterSize: 4 });
+    expect(result.success && result.data.competitionMode).toBe('TEAM');
+    expect(result.success && result.data.rosterSize).toBe(4);
+  });
+
+  it('rejects an unknown competitionMode (Phase 12.2)', () => {
+    expect(
+      createCategoryRequestSchema.safeParse({ ...valid, competitionMode: 'CLUB' }).success,
+    ).toBe(false);
+  });
+
+  it('rejects a TEAM category with no roster size (Phase 12.3)', () => {
+    expect(
+      createCategoryRequestSchema.safeParse({ ...valid, competitionMode: 'TEAM' }).success,
+    ).toBe(false);
+  });
+
+  it('rejects an INDIVIDUAL category with a roster size (Phase 12.3)', () => {
+    expect(
+      createCategoryRequestSchema.safeParse({ ...valid, rosterSize: 4 }).success,
+    ).toBe(false);
+  });
+
+  describe('TEAM NORMAL rubbers (Phase 12.5)', () => {
+    const team = { ...valid, competitionMode: 'TEAM', rosterSize: 4 };
+    const three = [{ discipline: 'SINGLES' }, { discipline: 'DOUBLES' }, { discipline: 'SINGLES' }];
+
+    it('accepts a TEAM category with an odd rubber list, defaulting to NORMAL', () => {
+      const result = createCategoryRequestSchema.safeParse({ ...team, tieRubbers: three });
+      expect(result.success && result.data.tieRubbers).toHaveLength(3);
+    });
+
+    it('rejects an even rubber list', () => {
+      expect(tieRubbersSchema.safeParse(three.slice(0, 2)).success).toBe(false);
+      expect(tieRubbersSchema.safeParse([]).success).toBe(false);
+    });
+
+    it('rejects rubbers on a RELAY or INDIVIDUAL category', () => {
+      expect(createCategoryRequestSchema.safeParse({ ...team, teamMatchFormat: 'RELAY', tieRubbers: three }).success).toBe(false);
+      expect(createCategoryRequestSchema.safeParse({ ...valid, tieRubbers: three }).success).toBe(false);
+    });
+
+    it('rejects a team match format on an INDIVIDUAL category', () => {
+      expect(createCategoryRequestSchema.safeParse({ ...valid, teamMatchFormat: 'NORMAL' }).success).toBe(false);
+    });
+  });
 });
 
 describe('player contract', () => {
@@ -459,6 +609,7 @@ describe('team contract', () => {
         { position: 1, player: { ...memberPlayer, id: 'p1', fullName: 'Budi' } },
         { position: 2, player: { ...memberPlayer, id: 'p2', fullName: 'Andi' } },
       ],
+      roster: null,
     });
     expect(result.success).toBe(true);
   });
@@ -474,8 +625,28 @@ describe('team contract', () => {
         seed: null,
         clubName: null,
         members: [member, member, member],
+        roster: null,
       }).success,
     ).toBe(false);
+  });
+
+  it('accepts a TEAM squad with members empty and a roster instead (Phase 12.3)', () => {
+    const result = teamSchema.safeParse({
+      id: 't1',
+      categoryId: 'c1',
+      displayName: 'Garuda A',
+      status: 'ACTIVE',
+      seed: null,
+      clubName: 'Garuda',
+      members: [],
+      roster: [
+        { position: 1, player: { ...memberPlayer, id: 'p1', fullName: 'Budi' } },
+        { position: 2, player: { ...memberPlayer, id: 'p2', fullName: 'Andi' } },
+        { position: 3, player: { ...memberPlayer, id: 'p3', fullName: 'Citra' } },
+        { position: 4, player: { ...memberPlayer, id: 'p4', fullName: 'Dewi' } },
+      ],
+    });
+    expect(result.success).toBe(true);
   });
 
   it('rejects a member position outside 1 or 2', () => {
@@ -488,12 +659,47 @@ describe('team contract', () => {
         seed: null,
         clubName: null,
         members: [{ position: 3, player: memberPlayer }],
+        roster: null,
       }).success,
     ).toBe(false);
   });
 
   it('rejects an empty update', () => {
     expect(updateTeamRequestSchema.safeParse({}).success).toBe(false);
+  });
+
+  describe('team roster requests (Phase 12.3)', () => {
+    it('accepts a squad registration', () => {
+      expect(
+        createTeamRosterRequestSchema.safeParse({
+          displayName: 'Garuda A',
+          playerIds: ['p1', 'p2', 'p3', 'p4'],
+        }).success,
+      ).toBe(true);
+    });
+
+    it('rejects a squad with a duplicate player', () => {
+      expect(
+        createTeamRosterRequestSchema.safeParse({
+          displayName: 'Garuda A',
+          playerIds: ['p1', 'p2', 'p1', 'p4'],
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects a squad registration with no players', () => {
+      expect(
+        createTeamRosterRequestSchema.safeParse({ displayName: 'Garuda A', playerIds: [] }).success,
+      ).toBe(false);
+    });
+
+    it('accepts a roster replacement', () => {
+      expect(replaceTeamRosterRequestSchema.safeParse({ playerIds: ['p1', 'p2', 'p3', 'p4'] }).success).toBe(true);
+    });
+
+    it('rejects a roster replacement with a duplicate player', () => {
+      expect(replaceTeamRosterRequestSchema.safeParse({ playerIds: ['p1', 'p1'] }).success).toBe(false);
+    });
   });
 
   describe('bulk seed assignment', () => {
@@ -775,6 +981,9 @@ describe('match and scoring contract', () => {
       homeSetsWon: 2,
       awaySetsWon: 0,
       revision: 5,
+      ...SINGLE_MATCH,
+      homeLineup: null,
+      awayLineup: null,
       sets: [
         { setNumber: 1, homeScore: 21, awayScore: 15, status: 'COMPLETED', winner: 'HOME' },
         { setNumber: 2, homeScore: 21, awayScore: 17, status: 'COMPLETED', winner: 'HOME' },
@@ -791,24 +1000,45 @@ describe('match and scoring contract', () => {
     expect(result.success).toBe(true);
   });
 
+  it('projects a tie with rubbers won kept apart from games won (Phase 12.5)', () => {
+    const tie = {
+      id: 'tie-1', categoryId: 'c1', stageId: 's1', groupId: 'g1', bracketSlotId: null,
+      roundNumber: 1, roundLabel: 'Putaran 1', homeTeamId: 't1', awayTeamId: 't2', courtId: null,
+      scheduledAt: null, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 't1',
+      homeSetsWon: 0, awaySetsWon: 0, revision: 3,
+      kind: 'TIE', parentMatchId: null, rubberNumber: null, rubberDiscipline: null, homeRubbersWon: 2, awayRubbersWon: 1,
+    };
+    expect(matchSummarySchema.safeParse(tie).success).toBe(true);
+    expect(matchSummarySchema.safeParse({ ...tie, kind: 'RUBBER', parentMatchId: 'tie-0', rubberNumber: 2, rubberDiscipline: 'DOUBLES' }).success).toBe(true);
+    expect(matchSummarySchema.safeParse({ ...tie, kind: 'PAIR' }).success).toBe(false);
+  });
+
+  it('bounds a rubber lineup to one or two players a side (Phase 12.5)', () => {
+    expect(setRubberLineupRequestSchema.safeParse({ homePlayerIds: ['p1'], awayPlayerIds: ['p2'] }).success).toBe(true);
+    expect(setRubberLineupRequestSchema.safeParse({ homePlayerIds: [], awayPlayerIds: ['p2'] }).success).toBe(false);
+    expect(setRubberLineupRequestSchema.safeParse({ homePlayerIds: ['a', 'b', 'c'], awayPlayerIds: ['p2'] }).success).toBe(false);
+  });
+
   it('requires display context on scorer match projections', () => {
     const summary = {
       id: 'm1', categoryId: 'c1', stageId: 's1', groupId: null, bracketSlotId: null,
       roundNumber: 1, roundLabel: 'Final', homeTeamId: 't1', awayTeamId: 't2', courtId: 'court-1',
       scheduledAt: null, status: 'SCHEDULED', resultType: null, winnerTeamId: null,
-      homeSetsWon: 0, awaySetsWon: 0, revision: 0,
+      homeSetsWon: 0, awaySetsWon: 0, revision: 0, ...SINGLE_MATCH,
       context: {
         tournament: { id: 'event-1', name: 'City Open', slug: 'city-open' },
         category: { id: 'c1', name: 'Open Singles', code: 'OS' },
         court: { id: 'court-1', name: 'Court 1' },
         homeTeam: { id: 't1', displayName: 'Alpha' },
         awayTeam: { id: 't2', displayName: 'Bravo' },
+        tie: null,
+        lineup: null,
       },
     };
     expect(scorerMatchSummarySchema.safeParse(summary).success).toBe(true);
     expect(scorerMatchSummarySchema.safeParse({ ...summary, context: undefined }).success).toBe(false);
     expect(scorerMatchSchema.safeParse({
-      ...summary, sets: [], walkoverAgainstTeamId: null, retiredTeamId: null,
+      ...summary, sets: [], walkoverAgainstTeamId: null, retiredTeamId: null, homeLineup: null, awayLineup: null,
       startedAt: null, completedAt: null, scoringRules: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
     }).success).toBe(true);
   });

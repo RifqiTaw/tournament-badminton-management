@@ -1,0 +1,74 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ScorerMatch } from '@tournament/contracts';
+import { RelayPanel } from '@/components/relay-panel';
+import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
+import { scorerApi } from '@/lib/api/scorer';
+import { ApiClientError } from '@/lib/api/client';
+import { scoreOf, showsScore } from '@/lib/team-tie';
+import { renderAsScorer, scheduledMatch } from './scorer-support';
+
+vi.mock('@/hooks/use-realtime-invalidation', () => ({ useRealtimeInvalidation: vi.fn() }));
+const ready: ScorerMatch = { ...scheduledMatch, relay: {
+  state: { configuration: { checkpoints: [2, 4] }, status: 'READY', segments: [], resultType: null, winner: null, forfeitingSide: null },
+  homeScore: 0, awayScore: 0, activeSegment: 1, checkpoint: 2, canScore: false, canStartSegment: true, canCorrect: false,
+  rosters: { home: [{ id: 'h1', name: 'Home One' }, { id: 'h2', name: 'Home Two' }, { id: 'h3', name: 'Home Three' }], away: [{ id: 'a1', name: 'Away One' }, { id: 'a2', name: 'Away Two' }] },
+} };
+const live: ScorerMatch = { ...ready, status: 'IN_PROGRESS', revision: 1, relay: { ...ready.relay!, homeScore: 1, canScore: true, canStartSegment: false, canCorrect: true, state: { ...ready.relay!.state, status: 'IN_PROGRESS', segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'], homeScore: 1, awayScore: 0 }] } } };
+afterEach(() => vi.restoreAllMocks());
+describe('relay UI', () => {
+  it('gates points on roster lineups and submits the selected doubles', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    render(<RelayPanel match={ready} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.queryByRole('button', { name: '+1 Alpha' })).not.toBeInTheDocument();
+    for (const [label, value] of [['Alpha pemain 1', 'h1'], ['Alpha pemain 2', 'h2'], ['Bravo pemain 1', 'a1'], ['Bravo pemain 2', 'a2']]) fireEvent.change(screen.getByLabelText(label!), { target: { value } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'] }, undefined));
+  });
+  it('shows cumulative points and gates the next checkpoint using server capabilities', () => {
+    const next = { ...live, relay: { ...live.relay!, homeScore: 2, activeSegment: 2, checkpoint: 4, canScore: false, canStartSegment: true } };
+    render(<RelayPanel match={next} home="Alpha" away="Bravo" onCommand={vi.fn()} />);
+    expect(screen.getByTestId('relay-home-score')).toHaveTextContent('2');
+    expect(screen.getByText(/Segmen 2 · Target 4/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '+1 Alpha' })).not.toBeInTheDocument();
+    expect(scoreOf(next)).toEqual({ home: 2, away: 0 }); expect(showsScore(next)).toBe(true);
+  });
+  it('prevents duplicate points while a request is pending', async () => {
+    let resolve!: () => void;
+    const send = vi.fn(() => new Promise<void>((done) => { resolve = done; }));
+    render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
+    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' })); fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
+    expect(send).toHaveBeenCalledTimes(1); resolve();
+    await waitFor(() => expect(screen.getByRole('button', { name: '+1 Alpha' })).toBeEnabled());
+  });
+  it('sends latest-segment correction with a required reason', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
+    fireEvent.click(screen.getByText('Koreksi segmen terakhir'));
+    fireEvent.change(screen.getByLabelText('Skor kumulatif kandang'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Alasan koreksi'), { target: { value: 'Salah sentuh' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan koreksi estafet' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 0 }, 'Salah sentuh'));
+  });
+  it('public view has named lineups and terminal winners without scoring controls', () => {
+    const completed = { ...live, status: 'COMPLETED' as const, winnerTeamId: live.homeTeamId, relay: { ...live.relay!, activeSegment: null, canScore: false, canStartSegment: false, canCorrect: false, state: { ...live.relay!.state, status: 'COMPLETED' as const } } };
+    render(<RelayPanel match={completed} home="Alpha" away="Bravo" />);
+    expect(screen.getByText('Pemenang: Alpha')).toBeInTheDocument(); expect(screen.getByText('Alpha: Home One / Home Two')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+  it('scorer uses the relay endpoint and sends the owning revision', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(live); const send = vi.spyOn(scorerApi, 'relay').mockResolvedValue(live);
+    renderAsScorer(<ScorerMatchView matchId={live.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: '+1 Alpha' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), live.id, { expectedRevision: 1, command: { type: 'POINT', side: 'HOME' } }));
+    expect(screen.queryByRole('button', { name: 'Mulai pertandingan' })).not.toBeInTheDocument();
+  });
+  it('refetches authoritative state on a stale revision', async () => {
+    const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(live);
+    vi.spyOn(scorerApi, 'relay').mockRejectedValue(new ApiClientError(409, { code: 'STALE_REVISION', message: 'Conflict', details: {} }, 'request'));
+    renderAsScorer(<ScorerMatchView matchId={live.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: '+1 Alpha' }));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Skor terbaru sudah dimuat/)).toBeInTheDocument();
+  });
+});

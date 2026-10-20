@@ -1,4 +1,5 @@
 import {
+  relayCommandRequestSchema,
   assignedMatchesQuerySchema,
   completeMatchRequestSchema,
   completeSetRequestSchema,
@@ -56,6 +57,9 @@ export function scorerRoutes(matches: MatchService) {
   });
   router.post('/matches/:id/retire', validate('params', idParams), validate('body', reportRetirementRequestSchema), async (request, response) => {
     success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!));
+  });
+  router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), async (request, response) => {
+    success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, false, request.requestId));
   });
   return router;
 }

@@ -2,6 +2,7 @@ import type {
   AdminCategoryDetail,
   CategoryStatus,
   CommunityRole,
+  CompetitionMode,
   CourtStatus,
   Discipline,
   InvitationStatus,
@@ -42,6 +43,11 @@ export const categoryStatusLabel: Record<CategoryStatus, string> = {
 export const disciplineLabel: Record<Discipline, string> = {
   SINGLES: 'Tunggal',
   DOUBLES: 'Ganda',
+};
+
+export const competitionModeLabel: Record<CompetitionMode, string> = {
+  INDIVIDUAL: 'Perorangan',
+  TEAM: 'Beregu',
 };
 
 export const stageStatusLabel: Record<StageStatus, string> = {

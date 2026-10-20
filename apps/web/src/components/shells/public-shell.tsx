@@ -50,7 +50,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <FooterLinks
             title="Panitia"
             links={[
-              { href: "/login", label: "Masuk sebagai panitia" },
+              { href: "/login", label: "Masuk" },
               { href: "/register", label: "Daftar akun" },
             ]}
           />

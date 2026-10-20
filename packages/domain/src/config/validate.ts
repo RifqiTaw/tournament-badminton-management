@@ -4,7 +4,7 @@ import { err, ok } from '../support/result.js';
 import type { Result } from '../support/result.js';
 import { allDistinct, nextPowerOfTwo } from '../support/collections.js';
 import { TournamentFormat } from '../types/enums.js';
-import { WalkoverPolicy } from './scoring-rules.js';
+import { resolveRoundScoring, WalkoverPolicy } from './scoring-rules.js';
 import type { ScoringRules } from './scoring-rules.js';
 import {
   BracketSizePolicy,
@@ -151,6 +151,8 @@ export function validateStructure(
     );
   }
 
+  issues.push(...validateRoundOverrides(config));
+
   if (standings.tieBreakers.length === 0) {
     issues.push(issue('standings.tieBreakers', 'Pilih minimal satu penentu peringkat'));
   }
@@ -205,6 +207,43 @@ function validateScoring(scoring: ScoringRules): ValidationIssue[] {
   if (scoring.decidingSetRules !== null) {
     issues.push(...validateSetRuleShape('scoring.decidingSetRules', scoring.decidingSetRules));
   }
+
+  return issues;
+}
+
+/**
+ * Validates every round override by resolving its effective rules against the
+ * category default and checking that result with the same `validateSetRuleShape`
+ * every category-level `scoring` document is held to — an override cannot produce an
+ * effective configuration the engine would otherwise reject (requirement 6).
+ */
+function validateRoundOverrides(config: TournamentConfiguration): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const seenRounds = new Set<number>();
+
+  config.knockout.roundOverrides.forEach((override, index) => {
+    const prefix = `knockout.roundOverrides[${index}]`;
+
+    if (!Number.isInteger(override.roundNumber) || override.roundNumber < 1) {
+      issues.push(issue(`${prefix}.roundNumber`, 'Nomor babak harus bilangan bulat minimal 1'));
+    } else if (seenRounds.has(override.roundNumber)) {
+      issues.push(
+        issue(`${prefix}.roundNumber`, `Babak ${override.roundNumber} punya lebih dari satu aturan skor`),
+      );
+    } else {
+      seenRounds.add(override.roundNumber);
+    }
+
+    const resolved = resolveRoundScoring(config.scoring, [override], override.roundNumber);
+    if (override.bestOf !== undefined) {
+      if (!Number.isInteger(resolved.bestOf) || resolved.bestOf < 1) {
+        issues.push(issue(`${prefix}.bestOf`, 'Jumlah gim (best of) harus bilangan bulat minimal 1'));
+      } else if (resolved.bestOf % 2 === 0) {
+        issues.push(issue(`${prefix}.bestOf`, `Jumlah gim (best of) harus ganjil, bukan ${resolved.bestOf}`));
+      }
+    }
+    issues.push(...validateSetRuleShape(prefix, resolved));
+  });
 
   return issues;
 }

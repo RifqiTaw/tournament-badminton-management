@@ -53,6 +53,7 @@ export const DEFAULT_EXAMPLE_CONFIGURATION: TournamentConfiguration = {
     byePolicy: ByePolicy.TOP_SEEDS,
     seedingStrategy: SeedingStrategy.CROSS_GROUP,
     thirdPlaceMatch: false,
+    roundOverrides: [],
   },
   scoring: {
     bestOf: 3,

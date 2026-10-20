@@ -66,6 +66,7 @@ const SCENARIO_B_CONFIGURATION: TournamentConfiguration = {
     byePolicy: ByePolicy.TOP_SEEDS,
     seedingStrategy: SeedingStrategy.STANDARD_SEEDED,
     thirdPlaceMatch: false,
+    roundOverrides: [],
   },
   scoring: {
     bestOf: 5,

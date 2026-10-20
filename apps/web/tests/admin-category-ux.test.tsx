@@ -28,7 +28,7 @@ vi.mock('@/hooks/use-realtime-invalidation', () => ({
 
 const api = new ApiClient({ baseUrl: '/api/v1' });
 const member = { id: 'player-1', fullName: 'A', displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null };
-const alpha: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player: member }], withdrawnAt: null, withdrawalReason: null, registrationId: null };
+const alpha: AdminTeam = { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player: member }], roster: null, withdrawnAt: null, withdrawalReason: null, registrationId: null };
 const bravo: AdminTeam = { ...alpha, id: 'team-b', displayName: 'Bravo', seed: 2 };
 
 function renderWithToasts(ui: React.ReactElement) {

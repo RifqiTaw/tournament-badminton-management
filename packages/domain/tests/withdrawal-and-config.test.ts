@@ -290,6 +290,94 @@ describe('configuration validation', () => {
     });
   });
 
+  describe('knockout round scoring overrides (Phase 12.1)', () => {
+    it('accepts an empty override list (no override means existing behaviour)', () => {
+      expect(validateStructure(DEFAULT_EXAMPLE_CONFIGURATION).ok).toBe(true);
+    });
+
+    it('accepts one partial override (only pointsToWin changed)', () => {
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [{ roundNumber: 1, pointsToWin: 30 }],
+          },
+        }),
+      );
+      expect(result.ok).toBe(true);
+    });
+
+    it('accepts different rules across multiple rounds', () => {
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [
+              { roundNumber: 1, pointsToWin: 30 },
+              { roundNumber: 2, pointsToWin: 30 },
+              { roundNumber: 3, pointsToWin: 42, maxPoints: null },
+            ],
+          },
+        }),
+      );
+      expect(result.ok).toBe(true);
+    });
+
+    it('rejects a cap below the overridden target even when the default cap is fine', () => {
+      // Default maxPoints (30) would be below an overridden pointsToWin of 42 — the
+      // *effective*, resolved configuration must be validated, not the raw override.
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [{ roundNumber: 3, pointsToWin: 42 }],
+          },
+        }),
+      );
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe('INVALID_CONFIGURATION');
+    });
+
+    it('rejects an even overridden bestOf', () => {
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [{ roundNumber: 3, bestOf: 4 }],
+          },
+        }),
+      );
+      expect(result.ok).toBe(false);
+    });
+
+    it('rejects a non-positive round number', () => {
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [{ roundNumber: 0, pointsToWin: 30 }],
+          },
+        }),
+      );
+      expect(result.ok).toBe(false);
+    });
+
+    it('rejects two overrides for the same round', () => {
+      const result = validateStructure(
+        config({
+          knockout: {
+            ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+            roundOverrides: [
+              { roundNumber: 2, pointsToWin: 30 },
+              { roundNumber: 2, pointsToWin: 42 },
+            ],
+          },
+        }),
+      );
+      expect(result.ok).toBe(false);
+    });
+  });
+
   describe('contextual checks against a team count', () => {
     it('produces the plan for the default example', () => {
       const plan = unwrap(validateAgainstTeamCount(DEFAULT_EXAMPLE_CONFIGURATION, 16));

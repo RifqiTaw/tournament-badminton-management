@@ -108,6 +108,7 @@ function categorySummary(row: typeof tournamentCategories.$inferSelect) {
     name: row.name,
     code: row.code,
     discipline: row.discipline,
+    competitionMode: row.competitionMode,
     format: row.format,
     status: row.status,
     displayOrder: row.displayOrder,
@@ -207,8 +208,12 @@ export function createTournamentService(context: ApplicationContext) {
       ...categorySummary(row),
       minTeams: row.minTeams,
       maxTeams: row.maxTeams,
+      rosterSize: row.rosterSize,
+      teamMatchFormat: row.teamMatchFormat,
+      relayCheckpoints: row.relayCheckpoints,
+      tieRubbers: row.tieRubbers as Array<{ discipline: 'SINGLES' | 'DOUBLES' }> | null,
       confirmedTeams: confirmed[0]?.value ?? 0,
-      formatSummary: formatSummary(configuration),
+      formatSummary: { ...formatSummary(configuration), ...(row.teamMatchFormat === 'RELAY' ? { scoring: 'Estafet: ' + (row.relayCheckpoints?.join(' / ') ?? 'checkpoint belum diatur') } : {}) },
     };
     return admin
       ? {
@@ -412,6 +417,11 @@ export function createTournamentService(context: ApplicationContext) {
           name: input.name,
           code: input.code,
           discipline: input.discipline,
+          competitionMode: input.competitionMode,
+          rosterSize: input.rosterSize ?? null,
+          teamMatchFormat: input.competitionMode === 'TEAM' ? input.teamMatchFormat ?? 'NORMAL' : null,
+          tieRubbers: input.tieRubbers ?? null,
+          relayCheckpoints: input.relayCheckpoints ?? null,
           format: configuration.format,
           formatChosen,
           minTeams: input.minTeams,
@@ -436,7 +446,11 @@ export function createTournamentService(context: ApplicationContext) {
     async updateCategory(id: string, input: UpdateCategoryRequest, actor: Principal, requestId?: string) {
       const before = await loadCategory(id);
       if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
+      if (input.relayCheckpoints !== undefined && before.teamMatchFormat !== 'RELAY') fail('VALIDATION_FAILED', 'Checkpoint hanya untuk estafet');
+      if (input.tieRubbers !== undefined && before.teamMatchFormat !== 'NORMAL') fail('VALIDATION_FAILED', 'Susunan partai hanya untuk kategori beregu format normal');
       const rows = await context.db.transaction(async (transaction) => {
+        const [locked] = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, id)).for('update');
+        if (!locked || !['DRAFT', 'REGISTRATION'].includes(locked.status)) fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci');
         const changed = await transaction.update(tournamentCategories).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id)).returning();
         const after = changed[0];
         if (after === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');

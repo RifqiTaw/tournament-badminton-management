@@ -1,9 +1,12 @@
+import { relayProjection } from './relay.js';
+import type { RelayCommandRequest } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
   CorrectMatchRequest,
   ListMatchesQuery,
   ScheduleMatchRequest,
+  SetRubberLineupRequest,
 } from '@tournament/contracts';
 import {
   bracketRounds,
@@ -14,18 +17,26 @@ import {
   matchFromPersistence,
   matches,
   matchSets,
+  relayStates,
+  readRelayState,
+  persistRelayState,
+  players,
   scorerAssignments,
   standingsSnapshots,
+  teamRosterMembers,
   teams,
   tournamentCategories,
   tournaments,
   type Transaction,
+  type Database,
 } from '@tournament/database';
 import {
   applyMatchCommand,
   correctMatch,
   countWonSets,
   fixedClock,
+  validateLineup,
+  transitionRelay,
   type Match,
   type MatchCommand,
 } from '@tournament/domain';
@@ -35,9 +46,23 @@ import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
+import { readSnapshot } from './player-directory-service.js';
+import {
+  OPEN_MATCH_STATUSES,
+  assertRubberCanStart,
+  cancelRubbers,
+  isTerminalStatus,
+  lineupOf,
+  rosterOf,
+  settleTie,
+  syncRubberSides,
+} from './team-tie.js';
 import { hasCommunityAdminAccess, resolveCommunityId } from './tenant-access.js';
 
-function summary(row: typeof matches.$inferSelect) {
+/** A tie is played through its rubbers; only these act on the tie itself. */
+const TIE_COMMANDS: ReadonlySet<MatchCommand['type']> = new Set(['reportWalkover', 'cancelMatch']);
+
+export function matchSummary(row: typeof matches.$inferSelect) {
   return {
     id: row.id,
     categoryId: row.categoryId,
@@ -56,10 +81,25 @@ function summary(row: typeof matches.$inferSelect) {
     homeSetsWon: row.homeSetsWon,
     awaySetsWon: row.awaySetsWon,
     revision: row.revision,
+    kind: row.kind,
+    parentMatchId: row.parentMatchId,
+    rubberNumber: row.rubberNumber,
+    rubberDiscipline: row.rubberDiscipline,
+    homeRubbersWon: row.homeRubbersWon,
+    awayRubbersWon: row.awayRubbersWon,
   };
 }
 
-const OPEN_STATUSES = ['SCHEDULED', 'READY', 'IN_PROGRESS'] as const;
+/** Header, revision and relay endpoints must come from the same locked aggregate read. */
+export async function matchSummaryWithRelay(db: Database, row: typeof matches.$inferSelect) {
+  return db.transaction(async (transaction) => {
+    const [latest] = await transaction.select().from(matches).where(eq(matches.id, row.id)).for('share');
+    if (!latest) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+    return { ...matchSummary(latest), relay: await relayProjection(transaction, latest) };
+  });
+}
+
+const OPEN_STATUSES = OPEN_MATCH_STATUSES;
 
 /** "10.30" in the tournament's own timezone, for clash messages. */
 function clockTime(iso: string, timezone: string): string {
@@ -94,6 +134,8 @@ export function createMatchService(context: ApplicationContext) {
     const window = tournament.duration * 60_000;
     const start = new Date(booking.scheduledAt).getTime();
     const near = and(
+      // Rubbers are booked through their tie, never on their own.
+      ne(matches.kind, 'RUBBER'),
       inArray(matches.status, [...OPEN_STATUSES]),
       sql`${matches.scheduledAt} > ${new Date(start - window).toISOString()}`,
       sql`${matches.scheduledAt} < ${new Date(start + window).toISOString()}`,
@@ -117,9 +159,18 @@ export function createMatchService(context: ApplicationContext) {
   }
 
   async function detail(row: typeof matches.$inferSelect, admin = false) {
+    const projection = await context.db.transaction(async (transaction) => {
+      const [latest] = await transaction.select().from(matches).where(eq(matches.id, row.id)).for('share');
+      if (!latest) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+      return { row: latest, relay: await relayProjection(transaction, latest) };
+    });
+    row = projection.row;
     const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
     const base = {
-      ...summary(row),
+      ...matchSummary(row),
+      relay: projection.relay,
+      homeLineup: lineupOf(row.homeLineup),
+      awayLineup: lineupOf(row.awayLineup),
       sets: sets.map((set) => ({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner, startedAt: toIsoStringOrNull(set.startedAt), completedAt: toIsoStringOrNull(set.completedAt) })),
       walkoverAgainstTeamId: row.walkoverAgainstTeamId,
       retiredTeamId: row.retiredTeamId,
@@ -147,6 +198,37 @@ export function createMatchService(context: ApplicationContext) {
       court: courtRows[0] ?? null,
       homeTeam: homeRows[0] ?? null,
       awayTeam: awayRows[0] ?? null,
+      ...(await rubberContext(row)),
+    };
+  }
+
+  /**
+   * What a scorer needs about a TEAM NORMAL rubber that the rubber row alone cannot say:
+   * how its tie stands, and who is on court (names from the squad's frozen roster
+   * snapshot, since scorers cannot read rosters). Both null for any other match.
+   */
+  async function rubberContext(row: typeof matches.$inferSelect) {
+    const empty = { tie: null, lineup: null };
+    if (row.kind !== 'RUBBER' || row.parentMatchId === null) return empty;
+    const parent = (await context.db.select().from(matches).where(eq(matches.id, row.parentMatchId)).limit(1))[0];
+    if (parent === undefined) return empty;
+    const home = lineupOf(row.homeLineup);
+    const away = lineupOf(row.awayLineup);
+    let lineup: { home: string[]; away: string[] } | null = null;
+    if (home !== null && away !== null && row.homeTeamId !== null && row.awayTeamId !== null) {
+      const roster = await context.db.select({ playerId: teamRosterMembers.playerId, snapshot: teamRosterMembers.snapshot, fullName: players.fullName })
+        .from(teamRosterMembers).innerJoin(players, eq(players.id, teamRosterMembers.playerId))
+        .where(and(inArray(teamRosterMembers.teamId, [row.homeTeamId, row.awayTeamId]), inArray(teamRosterMembers.playerId, [...home, ...away])));
+      const names = new Map(roster.map((entry) => {
+        const snapshot = readSnapshot(entry.snapshot);
+        return [entry.playerId, snapshot?.displayName ?? snapshot?.fullName ?? entry.fullName] as const;
+      }));
+      const named = (ids: string[]) => ids.map((id) => names.get(id) ?? 'Pemain');
+      lineup = { home: named(home), away: named(away) };
+    }
+    return {
+      tie: { id: parent.id, roundLabel: parent.roundLabel, status: parent.status, homeRubbersWon: parent.homeRubbersWon, awayRubbersWon: parent.awayRubbersWon },
+      lineup,
     };
   }
 
@@ -240,7 +322,11 @@ export function createMatchService(context: ApplicationContext) {
     const field = target.slot.slotIndex % 2 === 1 ? 'homeTeamId' : 'awayTeamId';
     const occupied = nextMatch[field];
     if (occupied !== null && occupied !== winnerTeamId && !allowReplace) fail('PROPAGATION_BLOCKED', 'Pertandingan berikutnya sudah berisi tim lain');
-    await transaction.update(matches).set({ [field]: winnerTeamId, updatedAt: context.now().toISOString() }).where(eq(matches.id, nextMatch.id));
+    const relayTarget = (await transaction.select().from(relayStates).where(eq(relayStates.matchId, nextMatch.id))).length > 0;
+    if (relayTarget && !['SCHEDULED', 'READY'].includes(nextMatch.status)) fail('DOWNSTREAM_MATCHES_PLAYED', 'Pertandingan tujuan sudah dimulai');
+    await transaction.update(matches).set({ [field]: winnerTeamId, updatedAt: context.now().toISOString(), ...(relayTarget ? { revision: sql`${matches.revision} + 1` } : {}) }).where(eq(matches.id, nextMatch.id));
+    if (nextMatch.kind === 'TIE') await syncRubberSides(transaction, nextMatch.id, { [field]: winnerTeamId }, context.now().toISOString());
+    return nextMatch.id;
   }
 
   async function clearKnockoutPropagation(transaction: Transaction, row: typeof matches.$inferSelect) {
@@ -257,7 +343,8 @@ export function createMatchService(context: ApplicationContext) {
     const first = peers.find((slot) => slot.slotIndex === firstIndex);
     if (first === undefined) return;
     const field = target.slot.slotIndex % 2 === 1 ? 'homeTeamId' : 'awayTeamId';
-    await transaction.update(matches).set({ [field]: null, updatedAt: context.now().toISOString() }).where(and(eq(matches.bracketId, row.bracketId), eq(matches.bracketSlotId, first.id)));
+    const cleared = await transaction.update(matches).set({ [field]: null, updatedAt: context.now().toISOString() }).where(and(eq(matches.bracketId, row.bracketId), eq(matches.bracketSlotId, first.id))).returning({ id: matches.id, kind: matches.kind });
+    for (const tie of cleared.filter((match) => match.kind === 'TIE')) await syncRubberSides(transaction, tie.id, { [field]: null }, context.now().toISOString());
   }
 
   async function clearSnapshots(transaction: Transaction, categoryId: string) {
@@ -275,19 +362,33 @@ export function createMatchService(context: ApplicationContext) {
   ) {
     const current = await loadMatch(id);
     const isCommunityAdmin = await assertScorerAccess(principal, current);
+    await assertNotRelay(current.id);
+    if (current.kind === 'TIE' && !TIE_COMMANDS.has(matchCommand.type)) {
+      fail('INVALID_MATCH_TRANSITION', 'Pertandingan beregu dimainkan per partai: catat skor di partainya. Di sini hanya walkover atau pembatalan.');
+    }
+    // Every other match touched in this transaction — the parent tie, cancelled rubbers.
+    const related = new Set<string>();
     const updated = await context.db.transaction(async (transaction) => {
+      const now = context.now().toISOString();
+      // Tie before rubber, on every path, so concurrent writes can never deadlock.
+      const parent = current.parentMatchId === null ? undefined : await lockMatchById(transaction, current.parentMatchId);
       const row = await lockMatchById(transaction, id);
       if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
-      if (expectedRevision !== undefined && row.revision !== expectedRevision) fail('STALE_REVISION', 'Pertandingan sudah diubah dari tempat lain. Muat ulang lalu coba lagi.', { expectedRevision, actualRevision: row.revision, currentMatch: summary(row) });
+      if (expectedRevision !== undefined && row.revision !== expectedRevision) fail('STALE_REVISION', 'Pertandingan sudah diubah dari tempat lain. Muat ulang lalu coba lagi.', { expectedRevision, actualRevision: row.revision, currentMatch: matchSummary(row) });
+      if (parent !== undefined && isTerminalStatus(parent.status) && matchCommand.type === 'reopenMatch') {
+        fail('INVALID_MATCH_TRANSITION', 'Partai ini tidak bisa dibuka kembali karena pertandingan beregunya sudah selesai');
+      }
       const setRows = await transaction.select().from(matchSets).where(eq(matchSets.matchId, id)).orderBy(asc(matchSets.setNumber));
       if (setNumber !== undefined) {
         const active = setRows.find((set) => set.status === 'IN_PROGRESS');
         if (active?.setNumber !== setNumber) fail('INVALID_SCORE', 'Gim ini bukan gim yang sedang berjalan', { setNumber });
       }
       if (matchCommand.type === 'startMatch') {
+        if (row.kind === 'RUBBER') await assertRubberCanStart(transaction, row);
         if (row.courtId !== null) {
           await assertCourtUsable(transaction, row.courtId);
-          const courtConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, row.courtId), eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id))).limit(1);
+          // A live tie is not on court; the rubber being played on it is.
+          const courtConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, row.courtId), eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), ne(matches.kind, 'TIE'))).limit(1);
           if (courtConflict.length > 0) fail('COURT_OCCUPIED', 'Lapangan ini sedang dipakai pertandingan yang berlangsung');
         }
         const teamIds = [row.homeTeamId, row.awayTeamId].filter((teamId): teamId is string => teamId !== null);
@@ -295,18 +396,37 @@ export function createMatchService(context: ApplicationContext) {
           for (const teamId of [...teamIds].sort()) {
             await lockAdvisoryKey(transaction, `live-team:${teamId}`);
           }
-          const teamConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), or(inArray(matches.homeTeamId, teamIds), inArray(matches.awayTeamId, teamIds)))).limit(1);
+          // Rubbers of one tie share their squads; they may run side by side, and are
+          // kept apart per player by assertRubberCanStart instead.
+          const ownTie = row.parentMatchId === null ? [] : [ne(matches.id, row.parentMatchId), or(isNull(matches.parentMatchId), ne(matches.parentMatchId, row.parentMatchId))];
+          const teamConflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), ...ownTie, or(inArray(matches.homeTeamId, teamIds), inArray(matches.awayTeamId, teamIds)))).limit(1);
           if (teamConflict.length > 0) fail('TEAM_ALREADY_PLAYING', 'Salah satu tim sedang bermain di pertandingan lain');
         }
       }
       const key = await structuralKey(transaction, row.bracketSlotId);
       const domain = matchFromPersistence(row, setRows, key);
-      const next = unwrapDomain(applyMatchCommand(domain, matchCommand, { clock: fixedClock(context.now().toISOString()) }));
+      const next = unwrapDomain(applyMatchCommand(domain, matchCommand, { clock: fixedClock(now) }));
       if (matchCommand.type === 'reopenMatch' && row.status === 'COMPLETED') await clearKnockoutPropagation(transaction, row);
       await persistDomainMatch(transaction, row, next);
+      // A rubber has no bracket slot, so this never advances anything for a rubber;
+      // only its tie, below, can.
       if (next.status === 'COMPLETED' && row.status !== 'COMPLETED') {
         await propagateKnockout(transaction, row, next.winnerTeamId);
         await clearSnapshots(transaction, row.categoryId);
+      }
+      if (row.kind === 'TIE' && isTerminalStatus(next.status)) {
+        // A walkover or cancellation ends the tie outright: no rubber of it is played on.
+        for (const rubberId of await cancelRubbers(transaction, id, [...OPEN_STATUSES], now)) related.add(rubberId);
+        await settleTie(transaction, id, now);
+      }
+      if (row.kind === 'RUBBER' && row.parentMatchId !== null) {
+        const settled = await settleTie(transaction, row.parentMatchId, now);
+        if (settled.changed) related.add(row.parentMatchId);
+        if (settled.completed) {
+          await propagateKnockout(transaction, settled.before, settled.winnerTeamId);
+          await clearSnapshots(transaction, row.categoryId);
+        }
+        for (const rubberId of settled.cancelledRubberIds) related.add(rubberId);
       }
       if (audit !== undefined) {
         await writeAudit(context, transaction, principal, { action: audit.action, entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: domain, afterState: next, reason: audit.reason, requestId: audit.requestId });
@@ -316,11 +436,61 @@ export function createMatchService(context: ApplicationContext) {
       if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pertandingan');
       return after;
     });
+    // Published only after commit: HTTP stays authoritative, events only invalidate.
     await context.realtime.matchChanged(id);
+    for (const relatedId of related) await context.realtime.matchChanged(relatedId);
     return scorerView ? scorerDetail(updated) : detail(updated, isCommunityAdmin);
   }
 
+  async function assertNotRelay(id: string) {
+    const rows = await context.db.select().from(relayStates).where(eq(relayStates.matchId, id));
+    if (rows.length) fail('INVALID_MATCH_TRANSITION', 'Gunakan kontrol estafet, bukan pencatatan gim');
+  }
+
   return {
+    async relayCommand(id: string, input: RelayCommandRequest, principal: Principal, admin = false, requestId?: string) {
+      const current = await loadMatch(id);
+      await assertScorerAccess(principal, current);
+      if (!admin && input.command.type === 'CANCEL') fail('FORBIDDEN', 'Pembatalan hanya untuk admin');
+      let downstreamId: string | undefined;
+      const updated = await context.db.transaction(async (transaction) => {
+        const row = await lockMatchById(transaction, id);
+        if (!row) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        // Recheck assignment after locking: reassignment cannot race a scorer command.
+        await assertScorerAccess(principal, row);
+        if (row.revision !== input.expectedRevision) fail('STALE_REVISION', 'Skor berubah. Muat ulang lalu coba lagi.', { expectedRevision: input.expectedRevision, actualRevision: row.revision });
+        if (isTerminalStatus(row.status)) fail('INVALID_MATCH_TRANSITION', 'Hasil estafet sudah terkunci; koreksi tidak boleh mengubah hasil yang diteruskan');
+        const state = await readRelayState(transaction, row);
+        if (!state) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini bukan estafet');
+        if (!row.homeTeamId || !row.awayTeamId) fail('INVALID_MATCH_TRANSITION', 'Kedua tim belum ditentukan');
+        if (input.command.type === 'START_SEGMENT') {
+          const teamIds = [row.homeTeamId, row.awayTeamId].sort();
+          for (const teamId of teamIds) await lockAdvisoryKey(transaction, 'live-team:' + teamId);
+          const conflict = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), or(inArray(matches.homeTeamId, teamIds), inArray(matches.awayTeamId, teamIds)))).limit(1);
+          if (conflict.length) fail('TEAM_ALREADY_PLAYING', 'Salah satu tim sedang bermain');
+          if (row.courtId) {
+            await lockAdvisoryKey(transaction, 'live-court:' + row.courtId);
+            await assertCourtUsable(transaction, row.courtId);
+            const occupied = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.courtId, row.courtId), eq(matches.status, 'IN_PROGRESS'), ne(matches.id, id), ne(matches.kind, 'TIE'))).limit(1);
+            if (occupied.length) fail('COURT_OCCUPIED', 'Lapangan sedang dipakai');
+          }
+        }
+        const next = unwrapDomain(transitionRelay(state, input.command, { home: await rosterOf(transaction, row.homeTeamId), away: await rosterOf(transaction, row.awayTeamId) }));
+        await persistRelayState(transaction, row, next, context.now().toISOString());
+        if (next.status === 'COMPLETED') {
+          const winnerId = next.winner === 'HOME' ? row.homeTeamId : row.awayTeamId;
+          downstreamId = await propagateKnockout(transaction, row, winnerId);
+        }
+        await clearSnapshots(transaction, row.categoryId);
+        await writeAudit(context, transaction, principal, { action: 'RELAY_' + input.command.type, entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: state, afterState: next, ...(input.reason ? { reason: input.reason } : {}), ...(requestId ? { requestId } : {}) });
+        return (await transaction.select().from(matches).where(eq(matches.id, id)))[0]!;
+      });
+      await context.realtime.matchChanged(id);
+      if (downstreamId) await context.realtime.matchChanged(downstreamId);
+      await context.realtime.categoryChanged(updated.categoryId);
+      return admin ? detail(updated, true) : scorerDetail(updated);
+    },
+
     async list(query: ListMatchesQuery) {
       const filters = [
         ...(query.tournamentId === undefined ? [] : [eq(matches.tournamentId, query.tournamentId)]),
@@ -331,9 +501,11 @@ export function createMatchService(context: ApplicationContext) {
         ...(query.status === undefined ? [] : [eq(matches.status, query.status)]),
         ...(query.round === undefined ? [] : [eq(matches.roundNumber, query.round)]),
         ...(query.date === undefined ? [] : [sql`${matches.scheduledAt}::date = ${query.date}`]),
+        // Fixtures only (singles matches and ties) unless one tie's rubbers are asked for.
+        query.parentMatchId === undefined ? ne(matches.kind, 'RUBBER') : eq(matches.parentMatchId, query.parentMatchId),
       ];
-      const rows = await context.db.select().from(matches).where(filters.length === 0 ? undefined : and(...filters)).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber));
-      return rows.map(summary);
+      const rows = await context.db.select().from(matches).where(and(...filters)).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber), asc(matches.rubberNumber));
+      return Promise.all(rows.map((row) => matchSummaryWithRelay(context.db, row)));
     },
 
     async get(id: string, admin = false) {
@@ -354,8 +526,9 @@ export function createMatchService(context: ApplicationContext) {
         ...(assignment.courtId === null ? [] : [eq(matches.courtId, assignment.courtId)]),
         ...(assignment.categoryId === null ? [] : [eq(matches.categoryId, assignment.categoryId)]),
       ]);
-      const rows = await context.db.select().from(matches).where(and(or(...direct, ...scope), ...(status === undefined ? [] : [eq(matches.status, status)]))).orderBy(asc(matches.scheduledAt));
-      return Promise.all(rows.map(async (row) => ({ ...summary(row), context: await scorerContext(row) })));
+      // A scorer scores rubbers, never the tie that aggregates them.
+      const rows = await context.db.select().from(matches).where(and(or(...direct, ...scope), ne(matches.kind, 'TIE'), ...(status === undefined ? [] : [eq(matches.status, status)]))).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber), asc(matches.rubberNumber));
+      return Promise.all(rows.map(async (row) => ({ ...await matchSummaryWithRelay(context.db, row), context: await scorerContext(row) })));
     },
 
     async getForScorer(id: string, principal: Principal) {
@@ -394,6 +567,7 @@ export function createMatchService(context: ApplicationContext) {
 
     async schedule(id: string, input: ScheduleMatchRequest) {
       const before = await loadMatch(id);
+      if (before.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Partai mengikuti jadwal dan lapangan pertandingan beregunya; atur jadwal di pertandingan beregu');
       // Checked against the match as it will be after this change, so moving only the
       // time still respects the court it keeps (and vice versa).
       const courtId = input.courtId === undefined ? before.courtId : input.courtId;
@@ -408,17 +582,61 @@ export function createMatchService(context: ApplicationContext) {
           teamIds: [before.homeTeamId, before.awayTeamId].filter((teamId): teamId is string => teamId !== null),
         });
       }
-      const rows = await context.db.update(matches).set({ ...input, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+      const { rows, rubberIds } = await context.db.transaction(async (transaction) => {
+        const updatedRows = await transaction.update(matches).set({ ...input, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+        // A tie's rubbers are played on its court; their time is the tie's.
+        const timing = { ...(input.courtId === undefined ? {} : { courtId: input.courtId }), ...(input.scheduledAt === undefined ? {} : { scheduledAt: input.scheduledAt }) };
+        const cascaded = before.kind === 'TIE' && Object.keys(timing).length > 0 ? await cascadeToRubbers(transaction, id, timing) : [];
+        return { rows: updatedRows, rubberIds: cascaded };
+      });
       await context.realtime.matchChanged(id);
+      for (const rubberId of rubberIds) await context.realtime.matchChanged(rubberId);
       return detail(rows[0] ?? before, true);
     },
 
     async assignScorer(id: string, input: AssignScorerRequest) {
-      const rows = await context.db.update(matches).set({ assignedScorerId: input.userId, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
-      const row = rows[0];
-      if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+      const { row, rubberIds } = await context.db.transaction(async (transaction) => {
+        const rows = await transaction.update(matches).set({ assignedScorerId: input.userId, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+        const updatedRow = rows[0];
+        if (updatedRow === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        // The scorer assigned to a tie scores its rubbers.
+        const cascaded = updatedRow.kind === 'TIE' ? await cascadeToRubbers(transaction, id, { assignedScorerId: input.userId }) : [];
+        return { row: updatedRow, rubberIds: cascaded };
+      });
       await context.realtime.matchChanged(id);
+      for (const rubberId of rubberIds) await context.realtime.matchChanged(rubberId);
       return detail(row, true);
+    },
+
+    /**
+     * Sets a TEAM NORMAL rubber's players before it starts. Each side is validated
+     * against its own squad's registered roster and the rubber's discipline; playing
+     * the same player in several rubbers is allowed, playing them at once is not
+     * (checked when a rubber starts).
+     */
+    async setLineup(id: string, input: SetRubberLineupRequest, actor: Principal, requestId?: string) {
+      const current = await loadMatch(id);
+      if (current.kind !== 'RUBBER' || current.parentMatchId === null || current.rubberDiscipline === null) fail('INVALID_LINEUP', 'Susunan pemain hanya untuk partai dari pertandingan beregu');
+      const discipline = current.rubberDiscipline;
+      const parentId = current.parentMatchId;
+      const updated = await context.db.transaction(async (transaction) => {
+        const parent = await lockMatchById(transaction, parentId);
+        const row = await lockMatchById(transaction, id);
+        if (parent === undefined || row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (isTerminalStatus(parent.status)) fail('INVALID_MATCH_TRANSITION', 'Pertandingan beregunya sudah selesai');
+        if (row.status !== 'SCHEDULED' && row.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Susunan pemain hanya bisa diubah sebelum partai dimulai');
+        if (row.homeTeamId === null || row.awayTeamId === null) fail('INVALID_LINEUP', 'Kedua tim untuk partai ini belum ditentukan');
+        const [homeRoster, awayRoster] = await Promise.all([rosterOf(transaction, row.homeTeamId), rosterOf(transaction, row.awayTeamId)]);
+        const homeLineup = unwrapDomain(validateLineup({ discipline, rosterPlayerIds: homeRoster, playerIds: input.homePlayerIds }));
+        const awayLineup = unwrapDomain(validateLineup({ discipline, rosterPlayerIds: awayRoster, playerIds: input.awayPlayerIds }));
+        const rows = await transaction.update(matches).set({ homeLineup, awayLineup, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+        const after = rows[0];
+        if (after === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan susunan pemain');
+        await writeAudit(context, transaction, actor, { action: 'SET_LINEUP', entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: { homeLineup: row.homeLineup, awayLineup: row.awayLineup }, afterState: { homeLineup, awayLineup }, requestId });
+        return after;
+      });
+      await context.realtime.matchChanged(id);
+      return detail(updated, true);
     },
 
     cancel(id: string, reason: string, principal: Principal, requestId?: string) {
@@ -429,7 +647,16 @@ export function createMatchService(context: ApplicationContext) {
     },
 
     async correct(id: string, input: CorrectMatchRequest, actor: Principal, requestId?: string) {
+      const current = await loadMatch(id);
+      await assertNotRelay(id);
+      if (current.kind === 'TIE') fail('INVALID_MATCH_TRANSITION', 'Hasil pertandingan beregu ditentukan partainya; koreksi skor di partai');
+      const related = new Set<string>();
       const updated = await context.db.transaction(async (transaction) => {
+        const now = context.now().toISOString();
+        const parent = current.parentMatchId === null ? undefined : await lockMatchById(transaction, current.parentMatchId);
+        // Correcting a rubber after its tie is decided could silently flip a result that
+        // has already advanced the bracket, so a decided tie freezes its rubbers.
+        if (parent !== undefined && isTerminalStatus(parent.status)) fail('INVALID_MATCH_TRANSITION', 'Partai ini tidak bisa dikoreksi karena pertandingan beregunya sudah selesai');
         const row = await lockMatchById(transaction, id);
         if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
         const setRows = await transaction.select().from(matchSets).where(eq(matchSets.matchId, id)).orderBy(asc(matchSets.setNumber));
@@ -457,6 +684,12 @@ export function createMatchService(context: ApplicationContext) {
           await clearKnockoutPropagation(transaction, row);
           await propagateKnockout(transaction, row, corrected.match.winnerTeamId, true);
         }
+        if (row.kind === 'RUBBER' && row.parentMatchId !== null) {
+          const settled = await settleTie(transaction, row.parentMatchId, now);
+          if (settled.changed) related.add(row.parentMatchId);
+          if (settled.completed) await propagateKnockout(transaction, settled.before, settled.winnerTeamId);
+          for (const rubberId of settled.cancelledRubberIds) related.add(rubberId);
+        }
         await writeAudit(context, transaction, actor, { action: 'CORRECT', entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: domain, afterState: corrected.match, reason: input.reason, requestId });
         const changed = await transaction.select().from(matches).where(eq(matches.id, id));
         const after = changed[0];
@@ -464,18 +697,21 @@ export function createMatchService(context: ApplicationContext) {
         return after;
       });
       await context.realtime.matchChanged(id);
+      for (const relatedId of related) await context.realtime.matchChanged(relatedId);
       return detail(updated, true);
     },
 
     async autoSchedule(categoryId: string, input: AutoScheduleRequest) {
       const category = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, categoryId) });
       if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
-      const rows = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.status, 'SCHEDULED'))).orderBy(asc(matches.matchNumber));
+      // Fixtures only: a tie's rubbers take its court with it.
+      const rows = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.status, 'SCHEDULED'), ne(matches.kind, 'RUBBER'))).orderBy(asc(matches.matchNumber));
       const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, category.tournamentId), inArray(courts.id, input.courtIds), isNull(courts.deletedAt)));
       if (courtRows.length !== new Set(input.courtIds).size) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
       for (const courtId of new Set(input.courtIds)) await assertCourtUsable(context.db, courtId);
       const interval = (input.matchDurationMinutes + input.bufferMinutes) * 60 * 1000;
-      await context.db.transaction(async (transaction) => {
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        const cascaded: string[] = [];
         for (const [index, row] of rows.entries()) {
           const courtId = input.courtIds[index % input.courtIds.length];
           if (courtId === undefined) continue;
@@ -484,13 +720,24 @@ export function createMatchService(context: ApplicationContext) {
           // This category's own matches are being re-laid out, so only other categories' bookings count.
           await assertNoScheduleClash(transaction, { matchId: null, tournamentId: category.tournamentId, courtId, scheduledAt, teamIds: [], ignoreCategoryId: categoryId });
           await transaction.update(matches).set({ courtId, scheduledAt, revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, row.id));
+          if (row.kind === 'TIE') cascaded.push(...await cascadeToRubbers(transaction, row.id, { courtId, scheduledAt }));
         }
+        return cascaded;
       });
-      await Promise.all(rows.map((row) => context.realtime.matchChanged(row.id)));
-      const updated = await context.db.select().from(matches).where(eq(matches.categoryId, categoryId)).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber));
-      return updated.map(summary);
+      await Promise.all([...rows.map((row) => row.id), ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      const updated = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), ne(matches.kind, 'RUBBER'))).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber));
+      return Promise.all(updated.map((row) => matchSummaryWithRelay(context.db, row)));
     },
   };
+
+  /** Applies a tie's court, time or scorer to its rubbers that are not finished yet. */
+  async function cascadeToRubbers(transaction: Transaction, tieId: string, values: { courtId?: string | null; scheduledAt?: string | null; assignedScorerId?: string | null }) {
+    const rows = await transaction.update(matches)
+      .set({ ...values, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` })
+      .where(and(eq(matches.parentMatchId, tieId), inArray(matches.status, [...OPEN_STATUSES])))
+      .returning({ id: matches.id });
+    return rows.map((row) => row.id);
+  }
 }
 
 export type MatchService = ReturnType<typeof createMatchService>;

@@ -17,14 +17,20 @@ export const configuration: TournamentConfiguration = {
   format: 'GROUP_KNOCKOUT',
   groupStage: { enabled: true, groupCount: 2, teamsPerGroup: 2, matchesPerOpponent: 1, groupSizePolicy: 'STRICT', orderingMethod: 'CIRCLE' },
   qualification: { topNPerGroup: 1, includeBestThirds: false, bestThirdCount: 0, bestThirdComparison: ['MATCH_POINTS'], normaliseAcrossUnequalGroups: false },
-  knockout: { enabled: true, bracketSizePolicy: 'NEXT_POWER_OF_TWO', byePolicy: 'TOP_SEEDS', seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false },
+  knockout: { enabled: true, bracketSizePolicy: 'NEXT_POWER_OF_TWO', byePolicy: 'TOP_SEEDS', seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: false, roundOverrides: [] },
   scoring: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' },
   standings: { pointsPerWin: 2, pointsPerLoss: 0, tieBreakers: ['HEAD_TO_HEAD', 'MATCH_POINTS'], countWalkoverPoints: true, countRetirementPoints: true, unresolvedTiePolicy: 'MANUAL_DECISION' },
   draw: { method: 'RANDOM_SEEDED', useSeeds: true, seedCount: 2, separateSameClub: true },
 };
 
+/** The TEAM NORMAL fields every match projection carries, as they read on an ordinary match. */
+export const SINGLE_MATCH = {
+  kind: 'SINGLE', parentMatchId: null, rubberNumber: null, rubberDiscipline: null, homeRubbersWon: 0, awayRubbersWon: 0,
+} as const;
+
 export const category: AdminCategoryDetail = {
   id: 'category-1', tournamentId: 'tournament-1', name: 'Open Singles', code: 'OPEN_MS', discipline: 'SINGLES',
+  competitionMode: 'INDIVIDUAL', rosterSize: null, teamMatchFormat: null, tieRubbers: null,
   format: 'GROUP_KNOCKOUT', status: 'DRAFT', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
   formatSummary: { scoring: 'Best of 3 to 21', groupStage: '2 groups of 2', knockout: 'Bracket of 2' },
   formatChosen: true, configuration, configurationLockedSections: [],
