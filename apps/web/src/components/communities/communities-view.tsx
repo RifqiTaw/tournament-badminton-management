@@ -77,7 +77,7 @@ export function CommunitiesView() {
   const stats = [
     { label: "Komunitas", value: communities.length, icon: Building2 },
     { label: "Anda kelola", value: managedCount, icon: ShieldCheck },
-    { label: "Tugas pencatat", value: assignedCount, icon: ClipboardList },
+    { label: "Tugas Wasit", value: assignedCount, icon: ClipboardList },
   ];
 
   return (
@@ -149,14 +149,14 @@ export function CommunitiesView() {
                 Anda ditugaskan di {assignedCount} pertandingan
               </p>
               <p className="text-sm text-slate-700">
-                Buka halaman pencatat skor untuk mulai atau melanjutkan
-                pencatatan hasil.
+                Buka halaman skor untuk mulai atau melanjutkan
+                pencatatan.
               </p>
             </div>
           </div>
           <Button asChild className="rounded-full bg-slate-950 hover:bg-slate-800">
             <Link href="/scorer">
-              Ke halaman pencatat skor
+              Ke halaman skor
               <ArrowRight className="size-4" />
             </Link>
           </Button>

@@ -58,3 +58,42 @@ export function resolveSetRules(setNumber: number, rules: ScoringRules): SetRule
     maxPoints: rules.maxPoints,
   };
 }
+
+/**
+ * A knockout round's scoring override (Phase 12.1, tournament-rules.md §2).
+ *
+ * Keyed by `roundNumber` — the structural, config-independent ordinal a bracket round
+ * already carries (`knockout/bracket-structure.ts`) — never by a display label such as
+ * "Semifinal", which is derived and not a stable identifier. Only the four tunable set
+ * properties are overridable per round; `decidingSetRules`, `walkoverPolicy` and
+ * `retirementPolicy` always come from the category default.
+ */
+export interface RoundScoringOverride {
+  readonly roundNumber: number;
+  readonly bestOf?: number | undefined;
+  readonly pointsToWin?: number | undefined;
+  readonly winBy?: number | undefined;
+  readonly maxPoints?: number | null | undefined;
+}
+
+/**
+ * The effective `ScoringRules` for one knockout round: the category default with the
+ * matching override's fields (if any) applied on top. No matching override means the
+ * category default, unchanged — this is what makes "no override" behave exactly like
+ * today (ADR-004: still frozen once onto the match at creation, never re-read later).
+ */
+export function resolveRoundScoring(
+  rules: ScoringRules,
+  overrides: readonly RoundScoringOverride[],
+  roundNumber: number,
+): ScoringRules {
+  const override = overrides.find((entry) => entry.roundNumber === roundNumber);
+  if (override === undefined) return rules;
+  return {
+    ...rules,
+    ...(override.bestOf === undefined ? {} : { bestOf: override.bestOf }),
+    ...(override.pointsToWin === undefined ? {} : { pointsToWin: override.pointsToWin }),
+    ...(override.winBy === undefined ? {} : { winBy: override.winBy }),
+    ...(override.maxPoints === undefined ? {} : { maxPoints: override.maxPoints }),
+  };
+}

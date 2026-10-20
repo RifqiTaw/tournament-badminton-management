@@ -172,12 +172,12 @@ function EventList({
 
   if (state.error)
     return <ErrorState description={describeError(state.error)} />;
-  if (!state.events) return <LoadingState label="Memuat event dari TMS…" />;
+  if (!state.events) return <LoadingState label="Memuat event" />;
   if (state.events.length === 0)
     return (
       <EmptyState
         title="Tidak ada event untuk disinkronkan"
-        description="TMS tidak punya event aktif yang belum disinkronkan, dan komunitas ini belum pernah mengimpor event."
+        description="Tidak punya event aktif yang belum disinkronkan, dan komunitas ini belum pernah mengimpor event."
       />
     );
 
@@ -198,7 +198,7 @@ function EventList({
             {event.link ? (
               <Badge variant="secondary">Sudah diimpor</Badge>
             ) : (
-              <Badge>Baru di TMS</Badge>
+              <Badge>Baru</Badge>
             )}
           </div>
           {event.tms && (
@@ -289,8 +289,8 @@ function PlanStep({
     const plan = await mutation.run(
       () => adminApi.tms.sync(api, event.externalId, communityId),
       preview.plan?.tournamentAction === "CREATE"
-        ? "Event berhasil diimpor dari TMS."
-        : "Turnamen berhasil diperbarui dari TMS.",
+        ? "Event berhasil diimpor."
+        : "Turnamen berhasil diperbarui",
     );
     if (plan) {
       setResult(plan);
@@ -393,7 +393,7 @@ function PlanSummary({ plan }: { plan: TmsSyncPlan }) {
       )}
       {plan.categories.length === 0 ? (
         <p className="text-sm text-slate-500">
-          TMS belum punya pendaftaran terkonfirmasi untuk event ini.
+          belum punya pendaftaran terkonfirmasi untuk event ini.
         </p>
       ) : (
         <Table>
@@ -442,10 +442,10 @@ function PlanSummary({ plan }: { plan: TmsSyncPlan }) {
         </Notice>
       )}
       {plan.skipped.length > 0 && (
-        <Notice title="Pendaftaran yang dilewati (perbaiki di TMS, lalu sinkronkan lagi)">
+        <Notice title="Pendaftaran yang dilewati (perbaiki, lalu sinkronkan lagi)">
           {plan.skipped.map((entry) => (
             <li key={`${entry.registrationId}-${entry.reason}`}>
-              Pendaftaran TMS #{entry.registrationId}: {entry.reason}
+              Pendaftaran #{entry.registrationId}: {entry.reason}
             </li>
           ))}
         </Notice>

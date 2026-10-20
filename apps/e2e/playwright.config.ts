@@ -13,6 +13,8 @@ export default defineConfig({
   globalSetup: './global-setup.ts',
   use: {
     baseURL: WEB_ORIGIN,
+    // A label that no longer exists should fail in seconds, not wait out the whole test timeout.
+    actionTimeout: 15_000,
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

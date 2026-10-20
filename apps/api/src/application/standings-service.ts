@@ -8,6 +8,8 @@ import {
   matchFromPersistence,
   matches,
   matchSets,
+  relaySegments,
+  relayStates,
   standingsSnapshots,
   stages,
   teams,
@@ -19,6 +21,7 @@ import {
   createSeededRng,
   deriveSeed,
   resolveQualifiers,
+  tieAsStandingsMatch,
   type StandingsTable,
   type Team,
   type TournamentConfiguration,
@@ -28,6 +31,7 @@ import { and, asc, desc, eq, inArray, max } from 'drizzle-orm';
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail } from './errors.js';
+import { matchSummaryWithRelay } from './match-service.js';
 import { writeAudit } from './persistence.js';
 
 function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
@@ -61,8 +65,19 @@ export function createStandingsService(context: ApplicationContext) {
   async function tableFor(group: typeof groups.$inferSelect, configuration: TournamentConfiguration, drawSeed: number): Promise<StandingsTable> {
     const memberships = await context.db.select().from(groupMemberships).where(eq(groupMemberships.groupId, group.id)).orderBy(asc(groupMemberships.position));
     const teamRows = memberships.length === 0 ? [] : await context.db.select().from(teams).where(inArray(teams.id, memberships.map((membership) => membership.teamId)));
+    // Group fixtures only: rubbers carry no group, so a TEAM table holds its ties alone.
     const matchRows = await context.db.select().from(matches).where(eq(matches.groupId, group.id)).orderBy(asc(matches.roundNumber), asc(matches.matchNumber));
-    const setRows = matchRows.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, matchRows.map((match) => match.id))).orderBy(asc(matchSets.setNumber));
+    const tieIds = matchRows.filter((match) => match.kind === 'TIE').map((match) => match.id);
+    const rubberRows = tieIds.length === 0 ? [] : await context.db.select().from(matches).where(inArray(matches.parentMatchId, tieIds));
+    const scoredIds = [...matchRows, ...rubberRows].map((match) => match.id);
+    const setRows = scoredIds.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, scoredIds)).orderBy(asc(matchSets.setNumber));
+    const snapshots = scoredIds.length ? await context.db.select().from(relayStates).where(inArray(relayStates.matchId, scoredIds)) : [];
+    const segments = snapshots.length ? await context.db.select().from(relaySegments).where(inArray(relaySegments.matchId, snapshots.map((row) => row.matchId))).orderBy(asc(relaySegments.segmentNumber)) : [];
+    const relayPoints = (id: string) => {
+      const last = segments.filter((segment) => segment.matchId === id).at(-1);
+      return { homeScore: last?.homeScore ?? 0, awayScore: last?.awayScore ?? 0 };
+    };
+    const domainOf = (match: typeof matches.$inferSelect) => matchFromPersistence(match, setRows.filter((set) => set.matchId === match.id));
     const decisionRows = await context.db.select().from(tieBreakDecisions).where(and(eq(tieBreakDecisions.groupId, group.id), eq(tieBreakDecisions.isActive, true)));
     const domainTeams: Team[] = teamRows.map((team) => ({
       id: team.id,
@@ -74,7 +89,11 @@ export function createStandingsService(context: ApplicationContext) {
     return computeStandings({
       groupId: group.id,
       teams: domainTeams,
-      matches: matchRows.map((match) => matchFromPersistence(match, setRows.filter((set) => set.matchId === match.id))),
+      // A tie's win comes from the tie; its games and points are its rubbers' real games,
+      // never its rubber wins (see `tieAsStandingsMatch`).
+      matches: matchRows.map((match) => match.kind === 'TIE'
+        ? tieAsStandingsMatch(domainOf(match), rubberRows.filter((rubber) => rubber.parentMatchId === match.id).map(domainOf))
+        : snapshots.some((snapshot) => snapshot.matchId === match.id) ? { ...domainOf(match), relayScore: relayPoints(match.id) } : domainOf(match)),
       standingsRules: configuration.standings,
       decisions: decisionRows.map((decision) => ({ tieGroupId: decision.tieGroupId, orderedTeamIds: decision.orderedTeamIds, method: decision.method, reason: decision.reason })),
       topNPerGroup: configuration.qualification.topNPerGroup,
@@ -230,25 +249,8 @@ export function createStandingsService(context: ApplicationContext) {
       return {
         categoryId,
         bracket,
-        matches: matchRows.map((match) => ({
-          id: match.id,
-          categoryId: match.categoryId,
-          stageId: match.stageId,
-          groupId: match.groupId,
-          bracketSlotId: match.bracketSlotId,
-          roundNumber: match.roundNumber,
-          roundLabel: match.roundLabel,
-          homeTeamId: match.homeTeamId,
-          awayTeamId: match.awayTeamId,
-          courtId: match.courtId,
-          scheduledAt: toIsoStringOrNull(match.scheduledAt),
-          status: match.status,
-          resultType: match.resultType,
-          winnerTeamId: match.winnerTeamId,
-          homeSetsWon: match.homeSetsWon,
-          awaySetsWon: match.awaySetsWon,
-          revision: match.revision,
-        })),
+        // Bracket fixtures only: rubbers carry no bracket, so only ties occupy slots.
+        matches: await Promise.all(matchRows.map((row) => matchSummaryWithRelay(context.db, row))),
         championTeamId: finalSlot?.teamId ?? null,
         structuralKeyByUuid: slotKeyById,
       };

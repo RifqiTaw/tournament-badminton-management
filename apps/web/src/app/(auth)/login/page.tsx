@@ -8,9 +8,9 @@ export const metadata = { title: "Masuk" };
 export default function LoginPage() {
   return (
     <AuthLayout
-      eyebrow="Selamat datang kembali"
+      eyebrow="Selamat datang"
       title="Masuk ke akun Anda"
-      description="Gunakan akun admin atau pencatat skor dari penyelenggara turnamen."
+      description="Gunakan akun admin dari penyelenggara turnamen."
     >
       <Suspense
         fallback={

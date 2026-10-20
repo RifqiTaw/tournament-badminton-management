@@ -1,3 +1,4 @@
+import { relayContribution } from '../relay/contribution.js';
 import type { StandingsRules } from '../config/tournament-configuration.js';
 import { computeMatchContribution } from '../scoring/contribution.js';
 import type { TeamContribution } from '../scoring/contribution.js';
@@ -73,7 +74,7 @@ export function accumulate(
     // Both sides must be in scope, otherwise this match is outside the table being built.
     if (home === undefined || away === undefined) continue;
 
-    const contribution = computeMatchContribution(match, rules);
+    const contribution = match.relayScore === undefined ? computeMatchContribution(match, rules) : relayContribution(match);
     totals.set(homeTeamId, add(home, contribution.home, rules));
     totals.set(awayTeamId, add(away, contribution.away, rules));
   }

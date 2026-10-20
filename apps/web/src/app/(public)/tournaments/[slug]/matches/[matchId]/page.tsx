@@ -1,21 +1,67 @@
-import { notFound } from 'next/navigation';
+import { notFound } from "next/navigation";
 
-import { MatchDetailView } from '@/components/public/public-views';
-import { RealtimeRefreshBoundary } from '@/components/realtime/realtime-refresh-boundary';
-import { ApiClientError } from '@/lib/api/client';
-import { publicApi } from '@/lib/api/public';
-import { createServerApiClient } from '@/lib/api/server';
+import { MatchDetailView } from "@/components/public/public-views";
+import { RealtimeRefreshBoundary } from "@/components/realtime/realtime-refresh-boundary";
+import { ApiClientError } from "@/lib/api/client";
+import { publicApi } from "@/lib/api/public";
+import { createServerApiClient } from "@/lib/api/server";
 
-export const dynamic = 'force-dynamic';
+export const dynamic = "force-dynamic";
 
-export default async function MatchPage({ params }: { params: Promise<{ slug: string; matchId: string }> }) {
+// A tie page refetches five-plus resources, every public page's requests share one
+// per-minute budget, and category events arrive with every point: coalesce them.
+const TEAM_REFRESH_GAP_MS = 4000;
+
+export default async function MatchPage({
+  params,
+}: {
+  params: Promise<{ slug: string; matchId: string }>;
+}) {
   const { slug, matchId } = await params;
   const api = createServerApiClient();
   try {
-    const [tournament, match] = await Promise.all([publicApi.tournament(api, slug), publicApi.match(api, matchId)]);
-    const [category, teams] = await Promise.all([publicApi.category(api, match.categoryId), publicApi.teams(api, match.categoryId)]);
+    const [tournament, match] = await Promise.all([
+      publicApi.tournament(api, slug),
+      publicApi.match(api, matchId),
+    ]);
+    const [category, teams] = await Promise.all([
+      publicApi.category(api, match.categoryId),
+      publicApi.teams(api, match.categoryId),
+    ]);
     if (category.tournamentId !== tournament.id) notFound();
-    return <RealtimeRefreshBoundary subscription={{ scope: 'MATCH', id: matchId }} revision={match.revision}><MatchDetailView match={match} category={category} tournament={tournament} teams={teams.data} /></RealtimeRefreshBoundary>;
+    // TEAM NORMAL: a tie shows its rubbers, a rubber shows its tie.
+    const [rubbers, tie] = await Promise.all([
+      match.kind === "TIE"
+        ? publicApi.rubbers(api, match.categoryId, match.id)
+        : Promise.resolve([]),
+      match.kind === "RUBBER" && match.parentMatchId !== null
+        ? publicApi.match(api, match.parentMatchId)
+        : Promise.resolve(null),
+    ]);
+    // A tie's own revision moves only when its result does, while its rubbers change
+    // underneath it all match long, and a rubber's page shows its tie's score — so both
+    // watch the whole category and refetch on any event. Other matches follow their own
+    // revision.
+    const teamMatch = match.kind !== "SINGLE" || !!match.relay;
+    return (
+      <RealtimeRefreshBoundary
+        subscription={
+          teamMatch
+            ? { scope: "CATEGORY", id: match.categoryId }
+            : { scope: "MATCH", id: matchId }
+        }
+        {...(teamMatch ? { throttleMs: TEAM_REFRESH_GAP_MS } : { revision: match.revision })}
+      >
+        <MatchDetailView
+          match={match}
+          category={category}
+          tournament={tournament}
+          teams={teams.data}
+          rubbers={rubbers}
+          tie={tie}
+        />
+      </RealtimeRefreshBoundary>
+    );
   } catch (error) {
     if (error instanceof ApiClientError && error.status === 404) notFound();
     throw error;

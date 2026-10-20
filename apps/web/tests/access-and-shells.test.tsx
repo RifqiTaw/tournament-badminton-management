@@ -47,7 +47,10 @@ describe('route access and responsive shells', () => {
     render(<PublicShell><p>Published tournaments</p></PublicShell>);
     expect(screen.getByText('Published tournaments')).toBeInTheDocument();
     // Sign-in is open to everyone; organiser authority comes from community membership.
-    expect(screen.getByRole('link', { name: 'Masuk' })).toHaveAttribute('href', '/login');
+    // Both the header and the footer offer it, and both lead to the same place.
+    const signIn = screen.getAllByRole('link', { name: 'Masuk' });
+    expect(signIn.length).toBeGreaterThan(0);
+    for (const link of signIn) expect(link).toHaveAttribute('href', '/login');
   });
 
   it('renders the responsive admin and scorer navigation foundations', () => {

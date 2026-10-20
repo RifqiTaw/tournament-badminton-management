@@ -35,6 +35,8 @@ export interface AppOptions {
 
 export function createApp(context: ApplicationContext, options: AppOptions = {}) {
   const app = express();
+  // Off unless configured: rate limits then key on the TCP peer and no header is believed.
+  app.set('trust proxy', context.config.TRUST_PROXY);
   app.disable('x-powered-by');
   app.use(helmet());
   app.use(cors({ origin: context.config.CORS_ORIGIN.split(',').map((origin) => origin.trim()), credentials: true }));

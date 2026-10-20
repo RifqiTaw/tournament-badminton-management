@@ -20,3 +20,5 @@ export * from './qualification/index.js';
 export * from './knockout/index.js';
 export * from './state-machines/index.js';
 export * from './withdrawal/index.js';
+export * from './team-tie/index.js';
+export * from './relay/index.js';

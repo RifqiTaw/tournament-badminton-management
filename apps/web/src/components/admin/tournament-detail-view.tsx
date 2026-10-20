@@ -157,8 +157,7 @@ export function TournamentDetailView({
       {tournament.tms && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
           <p>
-            Pendaftaran berasal dari event TMS #{tournament.tms.eventId} ·
-            terakhir diperbarui{" "}
+            Terakhir diperbarui{" "}
             {new Date(tournament.tms.lastSyncedAt).toLocaleString("id-ID")}.
             Perbarui untuk menarik pendaftar baru, pergantian pasangan, dan
             pengunduran diri.
@@ -171,7 +170,7 @@ export function TournamentDetailView({
             trigger={
               <Button size="sm" variant="outline">
                 <RefreshCw className="size-4" />
-                Perbarui dari TMS
+                Perbarui
               </Button>
             }
           />

@@ -39,6 +39,9 @@ export const categoryStatusEnum = pgEnum('category_status', [
   'COMPLETED',
 ]);
 export const disciplineEnum = pgEnum('discipline', ['SINGLES', 'DOUBLES']);
+export const competitionModeEnum = pgEnum('competition_mode', ['INDIVIDUAL', 'TEAM']);
+export const teamMatchFormatEnum = pgEnum('team_match_format', ['NORMAL', 'RELAY']);
+export const matchKindEnum = pgEnum('match_kind', ['SINGLE', 'TIE', 'RUBBER']);
 export const tournamentFormatEnum = pgEnum('tournament_format', [
   'GROUP_KNOCKOUT',
   'SINGLE_ELIMINATION',
@@ -252,14 +255,37 @@ export const tournamentCategories = pgTable(
     displayOrder: integer('display_order').notNull().default(0),
     /** False until an organiser picks the format; categories imported from TMS start unchosen. */
     formatChosen: boolean('format_chosen').notNull().default(true),
+    /**
+     * TMS has no concept of this, so every TMS-synced category stays INDIVIDUAL. Draw,
+     * bracket, and scoring stay refused for TEAM until Phase 12.4 (application layer).
+     */
+    competitionMode: competitionModeEnum('competition_mode').notNull().default('INDIVIDUAL'),
+    /**
+     * Squad size for TEAM categories (Phase 12.3) — configurable per category, never
+     * hardcoded. Always set when `competitionMode` is TEAM; always null otherwise.
+     */
+    rosterSize: integer('roster_size'),
+    /** Always set on a TEAM category (backfilled to NORMAL by 0014); null otherwise. */
+    teamMatchFormat: teamMatchFormatEnum('team_match_format'),
+    /**
+     * NORMAL ties' rubbers in order of play, `[{ discipline }]`, odd in length. Null
+     * until the organiser configures it; the draw is refused until then.
+     */
+    tieRubbers: jsonb('tie_rubbers'),
+    relayCheckpoints: integer('relay_checkpoints').array(),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check('chk_categories_team_match_format', sql`(${table.competitionMode} = 'TEAM') = (${table.teamMatchFormat} is not null)`),
+    check('chk_categories_tie_rubbers', sql`${table.tieRubbers} is null or (${table.teamMatchFormat} = 'NORMAL' and jsonb_typeof(${table.tieRubbers}) = 'array' and jsonb_array_length(${table.tieRubbers}) % 2 = 1)`),
+    check('chk_categories_relay_checkpoints', sql`${table.relayCheckpoints} is null or (${table.teamMatchFormat} is not null and ${table.teamMatchFormat} = 'RELAY' and relay_checkpoints_valid(${table.relayCheckpoints}))`),
     unique('uniq_categories_tournament_code').on(table.tournamentId, table.code),
     unique('uniq_categories_id_tournament').on(table.id, table.tournamentId),
     check('chk_categories_min_teams', sql`${table.minTeams} >= 2`),
     check('chk_categories_max_teams', sql`${table.maxTeams} is null or ${table.maxTeams} >= ${table.minTeams}`),
+    check('chk_categories_roster_size', sql`${table.rosterSize} is null or ${table.rosterSize} >= 1`),
+    check('chk_categories_roster_size_required', sql`${table.competitionMode} <> 'TEAM' or ${table.rosterSize} is not null`),
     index('idx_categories_tournament').on(table.tournamentId),
   ],
 );
@@ -537,6 +563,40 @@ export const teamMembers = pgTable(
   ],
 );
 
+/**
+ * A TEAM category's squad (Phase 12.3) — parallel to, and never mixed with,
+ * `team_members`: that table is the fixed 1-or-2-player INDIVIDUAL singles/doubles
+ * model and is left untouched. `position` here is only a stable per-roster slot
+ * (1..rosterSize), not a lineup order — lineups are a later phase.
+ */
+export const teamRosterMembers = pgTable(
+  'team_roster_members',
+  {
+    id: uuid('id').primaryKey(),
+    teamId: uuid('team_id').notNull(),
+    categoryId: uuid('category_id').notNull(),
+    playerId: uuid('player_id').notNull().references(() => players.id, { onDelete: 'restrict' }),
+    position: smallint('position').notNull(),
+    // Frozen copy of the shared identity captured when the squad was registered, so
+    // historical results keep the event-time name/grade/club (mirrors `team_members`).
+    snapshot: jsonb('snapshot'),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'fk_team_roster_members_team_category',
+      columns: [table.teamId, table.categoryId],
+      foreignColumns: [teams.id, teams.categoryId],
+    }).onDelete('cascade'),
+    unique('uniq_team_roster_members_position').on(table.teamId, table.position),
+    unique('uniq_team_roster_members_player').on(table.teamId, table.playerId),
+    unique('uniq_team_roster_members_category_player').on(table.categoryId, table.playerId),
+    check('chk_team_roster_members_position', sql`${table.position} >= 1`),
+    check('chk_team_roster_members_snapshot', sql`${table.snapshot} is null or jsonb_typeof(${table.snapshot}) = 'object'`),
+    index('idx_team_roster_members_player').on(table.playerId),
+  ],
+);
+
 export const stages = pgTable(
   'stages',
   {
@@ -759,6 +819,19 @@ export const matches = pgTable(
     scoringRulesSnapshot: jsonb('scoring_rules_snapshot').notNull(),
     assignedScorerId: uuid('assigned_scorer_id').references(() => users.id, { onDelete: 'set null' }),
     revision: integer('revision').notNull().default(0),
+    // TEAM NORMAL (migration 0014). A TIE is the fixture that occupies the group slot
+    // or bracket slot and advances; its RUBBERs are the matches actually scored, and
+    // carry no group or bracket linkage of their own, so every group/bracket query
+    // already sees ties only.
+    kind: matchKindEnum('kind').notNull().default('SINGLE'),
+    parentMatchId: uuid('parent_match_id').references((): AnyPgColumn => matches.id, { onDelete: 'cascade' }),
+    rubberNumber: smallint('rubber_number'),
+    rubberDiscipline: disciplineEnum('rubber_discipline'),
+    homeLineup: jsonb('home_lineup'),
+    awayLineup: jsonb('away_lineup'),
+    // Rubbers won, kept apart from `homeSetsWon` (games) so nothing reads one as the other.
+    homeRubbersWon: smallint('home_rubbers_won').notNull().default(0),
+    awayRubbersWon: smallint('away_rubbers_won').notNull().default(0),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -799,12 +872,18 @@ export const matches = pgTable(
     check('chk_matches_completed_winner', sql`${table.status} <> 'COMPLETED' or ${table.resultType} = 'NO_RESULT' or ${table.winnerTeamId} is not null`),
     check('chk_matches_walkover_team', sql`${table.resultType} <> 'WALKOVER' or ${table.walkoverAgainstTeamId} is not null`),
     check('chk_matches_retired_team', sql`${table.resultType} not in ('RETIREMENT', 'DISQUALIFICATION') or ${table.retiredTeamId} is not null`),
-    check('chk_matches_structure', sql`(${table.groupId} is not null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.groupId} is null and ${table.bracketId} is not null and ${table.bracketSlotId} is not null)`),
+    check('chk_matches_structure', sql`(${table.kind} = 'RUBBER' and ${table.parentMatchId} is not null and ${table.rubberNumber} is not null and ${table.rubberDiscipline} is not null and ${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.kind} <> 'RUBBER' and ${table.parentMatchId} is null and ${table.rubberNumber} is null and ${table.rubberDiscipline} is null and ((${table.groupId} is not null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.groupId} is null and ${table.bracketId} is not null and ${table.bracketSlotId} is not null)))`),
+    check('chk_matches_lineups', sql`(${table.homeLineup} is null or jsonb_typeof(${table.homeLineup}) = 'array') and (${table.awayLineup} is null or jsonb_typeof(${table.awayLineup}) = 'array') and (${table.kind} = 'RUBBER' or (${table.homeLineup} is null and ${table.awayLineup} is null))`),
+    check('chk_matches_rubbers_won', sql`${table.homeRubbersWon} >= 0 and ${table.awayRubbersWon} >= 0 and (${table.kind} = 'TIE' or (${table.homeRubbersWon} = 0 and ${table.awayRubbersWon} = 0))`),
+    uniqueIndex('uniq_matches_parent_rubber').on(table.parentMatchId, table.rubberNumber).where(sql`${table.parentMatchId} is not null`),
+    index('idx_matches_parent').on(table.parentMatchId),
     check('chk_matches_completed_time', sql`${table.completedAt} is null or ${table.startedAt} is null or ${table.completedAt} >= ${table.startedAt}`),
     check('chk_matches_revision', sql`${table.revision} >= 0`),
     check('chk_matches_round_number', sql`${table.roundNumber} >= 1`),
     check('chk_matches_match_number', sql`${table.matchNumber} >= 1`),
-    uniqueIndex('uniq_court_in_progress').on(table.courtId).where(sql`${table.status} = 'IN_PROGRESS' and ${table.courtId} is not null`),
+    // A live tie shares its court with the rubber being played on it; only matches
+    // actually on court occupy it.
+    uniqueIndex('uniq_court_in_progress').on(table.courtId).where(sql`${table.status} = 'IN_PROGRESS' and ${table.courtId} is not null and ${table.kind} <> 'TIE'`),
     index('idx_matches_category_status').on(table.categoryId, table.status),
     index('idx_matches_stage').on(table.stageId),
     index('idx_matches_group').on(table.groupId),
@@ -817,6 +896,28 @@ export const matches = pgTable(
     index('idx_matches_live').on(table.categoryId).where(sql`${table.status} = 'IN_PROGRESS'`),
   ],
 );
+
+/** One SINGLE fixture in a TEAM/RELAY category. Writes lock matches first and
+ * increment matches.revision once; checkpoints are frozen at match creation. */
+export const relayStates = pgTable('relay_states', {
+  matchId: uuid('match_id').primaryKey().references(() => matches.id, { onDelete: 'cascade' }),
+  checkpoints: integer('checkpoints').array().notNull(),
+}, (table) => [check('chk_relay_checkpoints', sql`relay_checkpoints_valid(${table.checkpoints})`)]);
+
+export const relaySegments = pgTable('relay_segments', {
+  id: uuid('id').primaryKey(),
+  matchId: uuid('match_id').notNull().references(() => relayStates.matchId, { onDelete: 'cascade' }),
+  segmentNumber: integer('segment_number').notNull(),
+  homeLineup: uuid('home_lineup').array().notNull(),
+  awayLineup: uuid('away_lineup').array().notNull(),
+  homeScore: integer('home_score').notNull(),
+  awayScore: integer('away_score').notNull(),
+}, (table) => [
+  unique('uniq_relay_segment_number').on(table.matchId, table.segmentNumber),
+  check('chk_relay_segment_number', sql`${table.segmentNumber} > 0`),
+  check('chk_relay_segment_scores', sql`${table.homeScore} >= 0 and ${table.awayScore} >= 0`),
+  check('chk_relay_segment_lineups', sql`cardinality(${table.homeLineup}) = 2 and cardinality(${table.awayLineup}) = 2 and array_position(${table.homeLineup}, null) is null and array_position(${table.awayLineup}, null) is null and ${table.homeLineup}[1] <> ${table.homeLineup}[2] and ${table.awayLineup}[1] <> ${table.awayLineup}[2] and not (${table.homeLineup} && ${table.awayLineup})`),
+]);
 
 export const matchSets = pgTable(
   'match_sets',

@@ -1,0 +1,2 @@
+CREATE TYPE "public"."competition_mode" AS ENUM('INDIVIDUAL', 'TEAM');--> statement-breakpoint
+ALTER TABLE "tournament_categories" ADD COLUMN "competition_mode" "competition_mode" DEFAULT 'INDIVIDUAL' NOT NULL;

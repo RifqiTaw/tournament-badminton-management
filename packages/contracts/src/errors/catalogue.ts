@@ -124,6 +124,12 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'The command is not legal from the entity current state',
     retryable: false,
   },
+  INVALID_LINEUP: {
+    status: 422,
+    category: ErrorCategory.VALIDATION,
+    summary: 'The rubber lineup does not fit its discipline or the squad roster',
+    retryable: false,
+  },
   INVALID_TEAM_STATE: {
     status: 409,
     category: ErrorCategory.STATE_CONFLICT,

@@ -417,6 +417,8 @@ export function createTmsSyncService(
             name: desired.name,
             code: await uniqueCode(db, tournamentId, desired.name),
             discipline: desired.discipline,
+            // TMS has no concept of competition mode; every synced category is INDIVIDUAL.
+            competitionMode: 'INDIVIDUAL',
             minTeams: 2,
             displayOrder: index,
           }, actor, requestId);

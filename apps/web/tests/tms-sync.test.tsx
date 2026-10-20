@@ -43,7 +43,7 @@ describe('TMS sync dialog', () => {
     const dialog = openDialog(<TmsSyncDialog communityId={adminCommunity.id} onSynced={onSynced} trigger={<Button>Sinkronkan dari TMS</Button>} />);
 
     expect(await within(dialog).findByText('WBH Smash Battle 2026')).toBeInTheDocument();
-    expect(within(dialog).getByText('Baru di TMS')).toBeInTheDocument();
+    expect(within(dialog).getByText('Baru', { exact: true })).toBeInTheDocument();
     expect(within(dialog).getByText('Sudah diimpor')).toBeInTheDocument();
     expect(within(dialog).getByText('5 pendaftaran terkonfirmasi')).toBeInTheDocument();
     expect(within(dialog).getByRole('link', { name: 'Buka turnamen' })).toHaveAttribute('href', '/admin/tournaments/tournament-9');
@@ -54,7 +54,7 @@ describe('TMS sync dialog', () => {
     expect(within(dialog).getByText('Kategori baru')).toBeInTheDocument();
     // New categories arrive without a format; the organiser is told to pick one.
     expect(within(dialog).getByText(/1 kategori baru belum punya format pertandingan/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Pendaftaran TMS #4: Ganda butuh 2 pemain/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Pendaftaran #4: Ganda butuh 2 pemain/)).toBeInTheDocument();
     expect(sync).not.toHaveBeenCalled();
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Impor event' }));

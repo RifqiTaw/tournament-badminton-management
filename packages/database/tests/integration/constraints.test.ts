@@ -123,6 +123,42 @@ describe('database guarantees', () => {
     );
   });
 
+  it('keeps TEAM NORMAL rubbers structurally inside their tie (Phase 12.5)', async () => {
+    const base = await insertBaseRecords();
+    const common = {
+      tournamentId: base.tournamentId,
+      categoryId: base.categoryId,
+      stageId: base.stageId,
+      roundNumber: 1,
+      roundLabel: 'Putaran 1',
+      homeTeamId: base.homeTeamId,
+      awayTeamId: base.awayTeamId,
+      scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
+    };
+    const tieId = randomUUID();
+    await connection.db.insert(matches).values({ id: tieId, ...common, groupId: base.groupId, matchNumber: 1, kind: 'TIE', courtId: base.courtId, status: 'IN_PROGRESS' });
+    const rubber = { ...common, kind: 'RUBBER' as const, parentMatchId: tieId, matchNumber: 2, rubberNumber: 1, rubberDiscipline: 'SINGLES' as const };
+    const rubberId = randomUUID();
+    // A live rubber may share its court with its own live tie: only the rubber is on court.
+    await connection.db.insert(matches).values({ id: rubberId, ...rubber, courtId: base.courtId, status: 'IN_PROGRESS' });
+
+    // A rubber never occupies a group fixture or bracket slot of its own …
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...rubber, rubberNumber: 2, groupId: base.groupId }), '23514');
+    // … always belongs to a tie, …
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...rubber, rubberNumber: 2, parentMatchId: null }), '23514');
+    // … holds a unique place in that tie, …
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...rubber }), '23505');
+    // … and no ordinary match may pose as a child of another.
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...common, groupId: base.groupId, matchNumber: 3, parentMatchId: tieId }), '23514');
+    // Rubbers won are a tie-only figure, and lineups a rubber-only one.
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...common, groupId: base.groupId, matchNumber: 4, homeRubbersWon: 1 }), '23514');
+    await expectDatabaseError(connection.db.insert(matches).values({ id: randomUUID(), ...common, groupId: base.groupId, matchNumber: 5, kind: 'TIE', homeLineup: ['p1'] }), '23514');
+
+    // Removing the tie removes its rubbers with it.
+    await connection.db.delete(matches).where(eq(matches.id, tieId));
+    expect(await connection.db.select().from(matches).where(eq(matches.id, rubberId))).toHaveLength(0);
+  });
+
   it('treats nullable scorer scopes as equal for uniqueness', async () => {
     const base = await insertBaseRecords();
     await connection.db.insert(scorerAssignments).values({

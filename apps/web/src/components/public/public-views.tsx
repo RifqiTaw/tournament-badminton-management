@@ -1,3 +1,4 @@
+import { RelayPanel } from "@/components/relay-panel";
 import type {
   BracketView,
   CategoryDetail,
@@ -45,6 +46,7 @@ import {
   stageStatusLabel,
   tournamentStatusLabel,
 } from "@/lib/labels";
+import { inPlayOrder, isTie, lineupNames, rubberStatus, rubberTitle, scoreOf, showsScore } from "@/lib/team-tie";
 
 /** Every status a public badge can show (tournament, category, stage, group, match), in Indonesian. */
 const STATUS_LABEL: Record<string, string> = {
@@ -110,7 +112,7 @@ export function TournamentsHero({
         <div className="pointer-events-none absolute -top-32 -left-24 size-80 rounded-full bg-brand-500/20 blur-3xl" />
         <div className="relative grid items-center gap-10 p-6 sm:p-10 lg:grid-cols-[1.1fr_0.9fr]">
           <div>
-            <span className=  "inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-brand-200 backdrop-blur">
+            <span className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-xs font-semibold text-brand-200 backdrop-blur">
               <span className="size-1.5 animate-pulse rounded-full bg-accent-400" />
               Pusat informasi turnamen
             </span>
@@ -173,7 +175,10 @@ export function TournamentsHero({
 /** The hero's illustration: a tilted court with players, a shuttle and a live score card. */
 function HeroCourt() {
   return (
-    <div className="relative mx-auto w-full max-w-md lg:max-w-none" aria-hidden="true">
+    <div
+      className="relative mx-auto w-full max-w-md lg:max-w-none"
+      aria-hidden="true"
+    >
       <div className="rounded-3xl border border-white/10 bg-white/5 p-4 backdrop-blur-sm sm:p-6">
         <div className="relative rounded-2xl bg-gradient-to-br from-brand-600 to-brand-800 p-3 shadow-inner [transform:perspective(900px)_rotateX(18deg)]">
           <CourtLines className="w-full text-white/80" />
@@ -616,12 +621,12 @@ export function TeamCards({ teams }: { teams: Team[] }) {
                   ) : null}
                 </div>
                 <p className="mt-1 text-sm text-slate-500">
-                  {team.members
+                  {[...(team.roster ?? team.members)]
                     .map(
                       (member) =>
                         member.player.displayName ?? member.player.fullName,
                     )
-                    .join(" / ")}
+                    .join(team.roster ? ", " : " / ")}
                   {team.clubName ? ` · ${team.clubName}` : ""}
                 </p>
               </div>
@@ -736,7 +741,9 @@ export function StandingsView({
                     <th className="p-2 text-center" title="Kalah">
                       K
                     </th>
-                    <th className="hidden p-2 text-center sm:table-cell">Gim</th>
+                    <th className="hidden p-2 text-center sm:table-cell">
+                      Gim
+                    </th>
                     <th className="p-2 text-center">Poin</th>
                   </tr>
                 </thead>
@@ -814,13 +821,22 @@ export function PublicMatches({
 }) {
   const names = teamNames(teams);
   const courtNames = new Map(courts.map((court) => [court.id, court.name]));
-  const visible = matches.filter(
-    (match) =>
-      mode === "all" ||
-      (mode === "completed"
-        ? match.status === "COMPLETED"
-        : match.status !== "COMPLETED" && match.status !== "CANCELLED"),
-  );
+  const visible = matches
+    .filter(
+      (match) =>
+        mode === "all" ||
+        (mode === "completed"
+          ? match.status === "COMPLETED"
+          : match.status !== "COMPLETED" && match.status !== "CANCELLED"),
+    )
+    .map((match, index) => ({ match, index }))
+    .sort(
+      (a, b) =>
+        Number(b.match.status === "IN_PROGRESS") -
+          Number(a.match.status === "IN_PROGRESS") ||
+        a.index - b.index,
+    )
+    .map(({ match }) => match);
   if (visible.length === 0)
     return (
       <EmptyState
@@ -866,9 +882,8 @@ export function PublicMatches({
                   ? (names.get(match.homeTeamId) ?? "Belum ditentukan")
                   : "Belum ditentukan"}
               </strong>
-              {match.status === "COMPLETED" &&
-              match.resultType !== "WALKOVER" ? (
-                <p className="text-xl font-black">{match.homeSetsWon}</p>
+              {showsScore(match) ? (
+                <p className="text-xl font-black">{scoreOf(match).home}</p>
               ) : null}
             </div>
             <span className="text-slate-400">vs</span>
@@ -878,12 +893,17 @@ export function PublicMatches({
                   ? (names.get(match.awayTeamId) ?? "Belum ditentukan")
                   : "Belum ditentukan"}
               </strong>
-              {match.status === "COMPLETED" &&
-              match.resultType !== "WALKOVER" ? (
-                <p className="text-xl font-black">{match.awaySetsWon}</p>
+              {showsScore(match) ? (
+                <p className="text-xl font-black">{scoreOf(match).away}</p>
               ) : null}
             </div>
           </div>
+          {isTie(match) ? (
+            <p className="mt-2 text-center text-xs text-slate-500">
+              Pertandingan beregu · skor partai
+              {match.status === "IN_PROGRESS" ? " (berjalan)" : ""}
+            </p>
+          ) : null}
           {match.status === "COMPLETED" ? (
             <p className="mt-3 text-center text-sm text-slate-600">
               {resultLabel(match, names)}
@@ -992,23 +1012,24 @@ export function BracketView({
                               ) : null}
                               {match ? (
                                 <div className="mt-3 border-t pt-3 text-sm">
+                                  {isTie(match) ? (
+                                    <p className="mb-1 text-xs text-slate-500">
+                                      Beregu · skor partai
+                                    </p>
+                                  ) : null}
                                   <p>
                                     {match.homeTeamId
                                       ? (names.get(match.homeTeamId) ??
                                         "Belum ditentukan")
                                       : "Belum ditentukan"}{" "}
-                                    {match.status === "COMPLETED"
-                                      ? match.homeSetsWon
-                                      : ""}
+                                    {showsScore(match) ? scoreOf(match).home : ""}
                                   </p>
                                   <p>
                                     {match.awayTeamId
                                       ? (names.get(match.awayTeamId) ??
                                         "Belum ditentukan")
                                       : "Belum ditentukan"}{" "}
-                                    {match.status === "COMPLETED"
-                                      ? match.awaySetsWon
-                                      : ""}
+                                    {showsScore(match) ? scoreOf(match).away : ""}
                                   </p>
                                   <Link
                                     href={`/tournaments/${slug}/matches/${match.id}`}
@@ -1048,12 +1069,28 @@ export function MatchDetailView({
   category,
   tournament,
   teams,
+  rubbers = [],
+  tie = null,
 }: {
   match: MatchDetail;
   category: CategoryDetail;
   tournament: TournamentDetail;
   teams: Team[];
+  /** A tie's rubbers, with their games. */
+  rubbers?: MatchDetail[];
+  /** A rubber's tie. */
+  tie?: MatchDetail | null;
 }) {
+  if (match.kind === "TIE")
+    return (
+      <TieDetailView
+        match={match}
+        category={category}
+        tournament={tournament}
+        teams={teams}
+        rubbers={rubbers}
+      />
+    );
   const names = teamNames(teams);
   const home = match.homeTeamId
     ? (names.get(match.homeTeamId) ?? "Belum ditentukan")
@@ -1064,6 +1101,13 @@ export function MatchDetailView({
   const court =
     tournament.courts.find((item) => item.id === match.courtId)?.name ??
     "Lapangan belum ditentukan";
+  if (match.relay) return <div className="space-y-5"><Link href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}>Pertandingan {category.name}</Link><h1 className="text-3xl font-bold">{match.roundLabel}</h1><p>{tournament.name} ? {court}</p><RelayPanel match={match} home={home} away={away} /></div>;
+  const orderedSets = [...match.sets].sort((a, b) => a.setNumber - b.setNumber);
+  const activeSet = orderedSets.find((set) => set.status === "IN_PROGRESS");
+  const featuredSet = match.status === "IN_PROGRESS"
+    ? activeSet ?? orderedSets.at(-1)
+    : undefined;
+  const historySets = orderedSets.filter((set) => set.setNumber !== featuredSet?.setNumber);
   return (
     <div className="space-y-5">
       <div>
@@ -1073,7 +1117,7 @@ export function MatchDetailView({
         >
           ← Pertandingan {category.name}
         </Link>
-        <div className="mt-3 flex justify-between gap-3">
+        <div className="mt-3 flex items-start justify-between gap-3">
           <div>
             <p className="text-sm text-slate-500">
               {tournament.name} · {category.name}
@@ -1089,57 +1133,340 @@ export function MatchDetailView({
           <StatusBadge status={match.status} />
         </div>
       </div>
-      <Card>
-        <CardContent className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-6 text-center">
-          <div>
-            <p className="font-bold">{home}</p>
-            <p className="mt-2 text-4xl font-black">
-              {match.resultType === "WALKOVER" ? "—" : match.homeSetsWon}
-            </p>
+      {match.kind === "RUBBER" && tie ? (
+        <RubberBanner match={match} tie={tie} tournament={tournament} teams={teams} />
+      ) : null}
+      {featuredSet ? (
+        <Card className="overflow-hidden border-brand-200">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-5 py-3 sm:px-8">
+            <h2 className="font-bold text-brand-950">Gim {featuredSet.setNumber}</h2>
+            {activeSet ? (
+              <Badge className="gap-1.5 bg-white text-brand-800 ring-1 ring-brand-200">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-600 motion-safe:animate-pulse" />
+                Berlangsung
+              </Badge>
+            ) : (
+              <span className="text-xs font-medium text-brand-800">Menunggu gim berikutnya</span>
+            )}
           </div>
-          <span className="text-slate-400">vs</span>
-          <div>
-            <p className="font-bold">{away}</p>
-            <p className="mt-2 text-4xl font-black">
-              {match.resultType === "WALKOVER" ? "—" : match.awaySetsWon}
+          <CardContent className="px-4 py-8 sm:px-8 sm:py-10">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-x-3 gap-y-5 text-center sm:gap-x-6">
+              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">{home}</p>
+              <span className="self-center text-xs font-medium uppercase text-slate-400">vs</span>
+              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">{away}</p>
+              <div className="col-span-3 grid grid-cols-subgrid items-center" role="status" aria-label={`Poin gim ${featuredSet.setNumber}`} aria-atomic="true">
+                <p className={`text-7xl font-black leading-none tracking-tight tabular-nums sm:text-8xl ${featuredSet.homeScore > featuredSet.awayScore ? "text-brand-700" : "text-slate-950"}`}>
+                  <span className="sr-only">{home}: </span>{featuredSet.homeScore}
+                </p>
+                <span aria-hidden="true" className="text-3xl font-light text-slate-300">:</span>
+                <p className={`text-7xl font-black leading-none tracking-tight tabular-nums sm:text-8xl ${featuredSet.awayScore > featuredSet.homeScore ? "text-brand-700" : "text-slate-950"}`}>
+                  <span className="sr-only">{away}: </span>{featuredSet.awayScore}
+                </p>
+              </div>
+            </div>
+            <p className="mt-5 text-center text-xs text-slate-500">
+              {activeSet ? "Poin diperbarui otomatis" : "Gim selesai"}
             </p>
+          </CardContent>
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-slate-100 bg-slate-50 px-4 py-3 text-sm">
+            <span className="text-slate-500">Gim dimenangkan</span>
+            <span className="font-bold tabular-nums text-slate-800" aria-label={`${home}: ${match.homeSetsWon} gim, ${away}: ${match.awaySetsWon} gim`}>
+              {match.homeSetsWon} – {match.awaySetsWon}
+            </span>
           </div>
-        </CardContent>
-      </Card>
-      {match.status === "COMPLETED" ? (
+        </Card>
+      ) : (
+        <Card>
+          <p className="px-6 pt-5 text-center text-xs font-semibold uppercase tracking-wide text-slate-500">Gim dimenangkan</p>
+          <CardContent className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-6 text-center">
+            <div>
+              <p className="font-bold">{home}</p>
+              <p className="mt-2 text-4xl font-black">
+                {match.resultType === "WALKOVER" ? "—" : match.homeSetsWon}
+              </p>
+            </div>
+            <span className="text-slate-400">vs</span>
+            <div>
+              <p className="font-bold">{away}</p>
+              <p className="mt-2 text-4xl font-black">
+                {match.resultType === "WALKOVER" ? "—" : match.awaySetsWon}
+              </p>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+      {historySets.length > 0 || match.status === "COMPLETED" ? (
         <Card>
           <CardHeader>
-            <CardTitle>Hasil</CardTitle>
-            <CardDescription>{resultLabel(match, names)}</CardDescription>
+            <CardTitle>
+              {match.status === "COMPLETED" ? "Hasil" : "Riwayat gim"}
+            </CardTitle>
+            <CardDescription>
+              {match.status === "COMPLETED"
+                ? resultLabel(match, names)
+                : match.status === "CANCELLED"
+                  ? "Skor yang tercatat sebelum pertandingan dibatalkan."
+                  : "Skor gim yang sudah dimainkan."}
+            </CardDescription>
           </CardHeader>
           <CardContent>
-            {match.sets.length === 0 ? (
+            {historySets.length === 0 ? (
               <p className="text-sm text-slate-500">
                 Tidak ada skor reli yang dicatat untuk hasil ini.
               </p>
             ) : (
-              <div className="space-y-2">
-                {match.sets.map((set) => (
+              <div className="space-y-2" aria-live="polite" aria-atomic="true">
+                {historySets.map((set) => (
                   <div
                     key={set.setNumber}
-                    className="grid grid-cols-[1fr_auto_auto_auto] gap-3 rounded-lg bg-slate-50 p-3"
+                    className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 rounded-lg bg-slate-50 p-3"
                   >
                     <span>Gim {set.setNumber}</span>
-                    <strong>{set.homeScore}</strong>
+                    <strong className="text-xl tabular-nums" aria-label={`${home}: ${set.homeScore} poin`}>{set.homeScore}</strong>
                     <span>–</span>
-                    <strong>{set.awayScore}</strong>
+                    <strong className="text-xl tabular-nums" aria-label={`${away}: ${set.awayScore} poin`}>{set.awayScore}</strong>
                   </div>
                 ))}
               </div>
             )}
           </CardContent>
         </Card>
-      ) : (
+      ) : !featuredSet ? (
         <EmptyState
-          title="Pertandingan belum selesai"
-          description="Hasil dan skor per gim akan muncul di sini setelah pertandingan selesai."
+          title={match.status === "CANCELLED" ? "Pertandingan dibatalkan" : "Menunggu gim dimulai"}
+          description={match.status === "CANCELLED"
+            ? "Belum ada skor gim yang dicatat."
+            : "Skor akan muncul dan diperbarui otomatis saat wasit memulai gim dan mencatat poin."}
         />
-      )}
+      ) : null}
+    </div>
+  );
+}
+
+function rosterOf(teams: Team[], teamId: string | null) {
+  return teams.find((team) => team.id === teamId)?.roster ?? null;
+}
+
+/** "A / B" for a lineup, or null while the organiser has not set it. */
+function lineupLine(ids: string[] | null, teams: Team[], teamId: string | null) {
+  return lineupNames(ids, rosterOf(teams, teamId))?.join(" / ") ?? null;
+}
+
+function RubberStatusBadge({
+  rubber,
+  tie,
+}: {
+  rubber: Pick<MatchSummary, "status">;
+  tie: Pick<MatchSummary, "status" | "resultType">;
+}) {
+  const status = rubberStatus(rubber, tie);
+  return (
+    <Badge
+      variant={
+        status.tone === "dead"
+          ? "destructive"
+          : status.tone === "pending"
+            ? "secondary"
+            : "default"
+      }
+    >
+      {status.label}
+    </Badge>
+  );
+}
+
+/** Above a rubber's own scoring: which partai, how its tie stands, who is on court. */
+function RubberBanner({
+  match,
+  tie,
+  tournament,
+  teams,
+}: {
+  match: MatchDetail;
+  tie: MatchDetail;
+  tournament: TournamentDetail;
+  teams: Team[];
+}) {
+  const names = teamNames(teams);
+  const home = lineupLine(match.homeLineup, teams, match.homeTeamId);
+  const away = lineupLine(match.awayLineup, teams, match.awayTeamId);
+  const status = rubberStatus(match, tie);
+  return (
+    <Card className="border-brand-200">
+      <CardContent className="space-y-2 p-4 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="font-semibold">{rubberTitle(match)}</p>
+          <RubberStatusBadge rubber={match} tie={tie} />
+        </div>
+        <Link
+          href={`/tournaments/${tournament.slug}/matches/${tie.id}`}
+          className="block font-semibold text-brand-800 hover:underline"
+        >
+          Pertandingan beregu: {names.get(tie.homeTeamId ?? "") ?? "Kandang"}{" "}
+          {tie.homeRubbersWon}–{tie.awayRubbersWon}{" "}
+          {names.get(tie.awayTeamId ?? "") ?? "Tamu"}
+        </Link>
+        {home && away ? (
+          <p className="text-slate-700">
+            {home} <span className="text-slate-400">vs</span> {away}
+          </p>
+        ) : null}
+        {status.hint ? <p className="text-slate-500">{status.hint}</p> : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * A TEAM NORMAL tie: its score is partai (rubbers) won — a tie has no games of its own,
+ * so no game score is ever shown for it — followed by each rubber and who played it.
+ */
+function TieDetailView({
+  match,
+  category,
+  tournament,
+  teams,
+  rubbers,
+}: {
+  match: MatchDetail;
+  category: CategoryDetail;
+  tournament: TournamentDetail;
+  teams: Team[];
+  rubbers: MatchDetail[];
+}) {
+  const names = teamNames(teams);
+  const home = names.get(match.homeTeamId ?? "") ?? "Belum ditentukan";
+  const away = names.get(match.awayTeamId ?? "") ?? "Belum ditentukan";
+  const court =
+    tournament.courts.find((item) => item.id === match.courtId)?.name ??
+    "Lapangan belum ditentukan";
+  const ordered = inPlayOrder(rubbers);
+  const toWin = Math.floor(ordered.length / 2) + 1;
+  const walkover = match.resultType === "WALKOVER";
+  return (
+    <div className="space-y-5">
+      <div>
+        <Link
+          href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
+          className="text-sm font-semibold text-brand-800 hover:underline"
+        >
+          ← Pertandingan {category.name}
+        </Link>
+        <div className="mt-3 flex items-start justify-between gap-3">
+          <div>
+            <p className="text-sm text-slate-500">
+              {tournament.name} · {category.name} · Pertandingan beregu
+            </p>
+            <h1 className="text-3xl font-black">{match.roundLabel}</h1>
+            <p className="mt-1 text-slate-600">
+              {match.scheduledAt
+                ? new Date(match.scheduledAt).toLocaleString("id-ID")
+                : "Jam belum dijadwalkan"}{" "}
+              · {court}
+            </p>
+          </div>
+          <StatusBadge status={match.status} />
+        </div>
+      </div>
+      <Card>
+        <p className="px-6 pt-5 text-center text-xs font-semibold uppercase tracking-wide text-slate-500">
+          Skor partai
+        </p>
+        <CardContent
+          className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-6 text-center"
+          role="status"
+          aria-label={`Skor partai: ${home} ${match.homeRubbersWon}, ${away} ${match.awayRubbersWon}`}
+        >
+          <div>
+            <p className="font-bold">{home}</p>
+            <p className="mt-2 text-5xl font-black tabular-nums">
+              {walkover ? "—" : match.homeRubbersWon}
+            </p>
+          </div>
+          <span className="text-slate-400">vs</span>
+          <div>
+            <p className="font-bold">{away}</p>
+            <p className="mt-2 text-5xl font-black tabular-nums">
+              {walkover ? "—" : match.awayRubbersWon}
+            </p>
+          </div>
+        </CardContent>
+        <p className="px-6 pb-5 text-center text-sm text-slate-600">
+          {match.status === "COMPLETED"
+            ? resultLabel(match, names)
+            : match.status === "CANCELLED"
+              ? "Pertandingan beregu dibatalkan."
+              : `Tim yang lebih dulu menang ${toWin} partai memenangkan pertandingan.`}
+        </p>
+      </Card>
+      <Card>
+        <CardHeader>
+          <CardTitle>Partai</CardTitle>
+          <CardDescription>
+            {ordered.length === 0
+              ? "Daftar partai belum tersedia."
+              : "Hasil tiap partai dan pemain yang turun."}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3" aria-live="polite">
+          {ordered.map((rubber) => {
+            const status = rubberStatus(rubber, match);
+            const homeLine = lineupLine(rubber.homeLineup, teams, rubber.homeTeamId);
+            const awayLine = lineupLine(rubber.awayLineup, teams, rubber.awayTeamId);
+            const liveSet = rubber.sets.find((set) => set.status === "IN_PROGRESS");
+            const played = rubber.status === "COMPLETED" || rubber.status === "IN_PROGRESS";
+            return (
+              <div
+                key={rubber.id}
+                className={`rounded-xl border p-4 ${status.tone === "dead" ? "border-rose-100 bg-rose-50/40" : status.tone === "live" ? "border-brand-300 bg-brand-50/40" : "border-slate-200"}`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="font-semibold">{rubberTitle(rubber)}</p>
+                  <RubberStatusBadge rubber={rubber} tie={match} />
+                </div>
+                <p className="mt-2 text-sm text-slate-700">
+                  {homeLine && awayLine ? (
+                    <>
+                      {homeLine} <span className="text-slate-400">vs</span> {awayLine}
+                    </>
+                  ) : (
+                    "Susunan pemain belum diumumkan."
+                  )}
+                </p>
+                {played ? (
+                  <p className="mt-2 text-sm">
+                    <strong className="font-mono text-base tabular-nums">
+                      {rubber.homeSetsWon}–{rubber.awaySetsWon}
+                    </strong>{" "}
+                    <span className="text-slate-500">gim</span>
+                    {liveSet ? (
+                      <span className="text-slate-600">
+                        {" "}
+                        · Gim {liveSet.setNumber}: {liveSet.homeScore}–{liveSet.awayScore}
+                      </span>
+                    ) : null}
+                    {rubber.status === "COMPLETED" && rubber.winnerTeamId ? (
+                      <span className="text-slate-600">
+                        {" "}
+                        · Pemenang: {names.get(rubber.winnerTeamId) ?? "Tim tidak tersedia"}
+                      </span>
+                    ) : null}
+                  </p>
+                ) : null}
+                {status.hint ? (
+                  <p className="mt-2 text-xs text-slate-500">{status.hint}</p>
+                ) : null}
+                <Link
+                  href={`/tournaments/${tournament.slug}/matches/${rubber.id}`}
+                  className="mt-3 inline-block text-sm font-semibold text-brand-800 hover:underline"
+                >
+                  Detail partai
+                </Link>
+              </div>
+            );
+          })}
+        </CardContent>
+      </Card>
     </div>
   );
 }

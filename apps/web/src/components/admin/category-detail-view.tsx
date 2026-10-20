@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { BracketAdminView } from "@/components/admin/bracket-admin-view";
+import { RelayConfigurationCard } from "@/components/admin/relay-configuration-card";
 import { ConfigurationEditor } from "@/components/admin/configuration-editor";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
@@ -32,6 +33,7 @@ import { adminApi } from "@/lib/api/admin";
 import {
   categoryFormatText,
   categoryStatusLabel,
+  competitionModeLabel,
   disciplineLabel,
 } from "@/lib/labels";
 
@@ -129,7 +131,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       <PageHeading
         eyebrow="Ruang kerja kategori"
         title={category.name}
-        description={`${category.code} · ${disciplineLabel[category.discipline]} · ${categoryFormatText(category)}`}
+        description={`${category.code} · ${disciplineLabel[category.discipline]} · ${competitionModeLabel[category.competitionMode]} · ${categoryFormatText(category)}`}
         action={
           <div className="flex flex-wrap gap-2">
             {!category.formatChosen && (
@@ -139,6 +141,14 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           </div>
         }
       />
+      {category.competitionMode === "TEAM" && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p>
+            Kategori beregu mendaftar lewat skuad tim di tab Pendaftaran & tim. Undian,
+            bagan, dan pencatatan skor masih ditolak sampai fitur beregu lengkap tersedia.
+          </p>
+        </div>
+      )}
       {!category.formatChosen && tab !== "configuration" && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p>
@@ -284,6 +294,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           </div>
         </TabsContent>
         <TabsContent value="configuration">
+          {category.teamMatchFormat === "RELAY" && <RelayConfigurationCard api={api} category={category} onSaved={() => resource.reload()} />}
           <ConfigurationEditor api={api} category={category} />
         </TabsContent>
         <TabsContent value="registrations">

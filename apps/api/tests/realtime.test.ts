@@ -15,7 +15,7 @@ const config: ApiConfig = {
   NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters', ACCESS_TOKEN_TTL_SECONDS: 900,
   REFRESH_TOKEN_TTL_SECONDS: 3600, COMMUNITY_INVITATION_TTL_SECONDS: 604_800,
-  CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false, MIGRATE_ON_START: false,
+  CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false, TRUST_PROXY: false, MIGRATE_ON_START: false,
 };
 
 const COMMUNITY_ID = 'community-1';

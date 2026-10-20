@@ -10,17 +10,17 @@ const tournament: TournamentDetail = {
   courts: [{ id: 'court-1', name: 'Court 1', displayOrder: 0, status: 'AVAILABLE' }],
 };
 const category: CategoryDetail = {
-  id: 'category-1', tournamentId: tournament.id, name: 'Open Singles', code: 'OS', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', status: 'GROUP_STAGE', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
+  id: 'category-1', tournamentId: tournament.id, name: 'Open Singles', code: 'OS', discipline: 'SINGLES', competitionMode: 'INDIVIDUAL', rosterSize: null, teamMatchFormat: null, tieRubbers: null, format: 'GROUP_KNOCKOUT', status: 'GROUP_STAGE', displayOrder: 0, minTeams: 2, maxTeams: 16, confirmedTeams: 2,
   formatSummary: { scoring: 'Best of 3, gim sampai 21 poin', groupStage: '1 grup, 1 teratas lolos', knockout: 'bagan dibulatkan ke 2/4/8/16' },
 };
 const player = (id: string, fullName: string) => ({ id, fullName, displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null });
 const teams: Team[] = [
-  { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: 'North Club', members: [{ position: 1, player: player('player-a', 'Alice') }] },
-  { id: 'team-b', categoryId: category.id, displayName: 'Bravo', status: 'ACTIVE', seed: 2, clubName: 'South Club', members: [{ position: 1, player: player('player-b', 'Bob') }] },
+  { id: 'team-a', categoryId: category.id, displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: 'North Club', members: [{ position: 1, player: player('player-a', 'Alice') }], roster: null },
+  { id: 'team-b', categoryId: category.id, displayName: 'Bravo', status: 'ACTIVE', seed: 2, clubName: 'South Club', members: [{ position: 1, player: player('player-b', 'Bob') }], roster: null },
 ];
-const scheduled: MatchSummary = { id: 'match-upcoming', categoryId: category.id, stageId: 'stage-1', groupId: 'group-1', bracketSlotId: null, roundNumber: 1, roundLabel: 'Round 1', homeTeamId: 'team-a', awayTeamId: 'team-b', courtId: 'court-1', scheduledAt: '2026-10-01T09:00:00.000Z', status: 'SCHEDULED', resultType: null, winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 0 };
+const scheduled: MatchSummary = { id: 'match-upcoming', categoryId: category.id, stageId: 'stage-1', groupId: 'group-1', bracketSlotId: null, roundNumber: 1, roundLabel: 'Round 1', homeTeamId: 'team-a', awayTeamId: 'team-b', courtId: 'court-1', scheduledAt: '2026-10-01T09:00:00.000Z', status: 'SCHEDULED', resultType: null, winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 0, kind: 'SINGLE', parentMatchId: null, rubberNumber: null, rubberDiscipline: null, homeRubbersWon: 0, awayRubbersWon: 0 };
 const completed: MatchSummary = { ...scheduled, id: 'match-completed', status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, awaySetsWon: 0, revision: 6 };
-const matchDetail: MatchDetail = { ...completed, sets: [{ setNumber: 1, homeScore: 21, awayScore: 12, status: 'COMPLETED', winner: 'HOME' }, { setNumber: 2, homeScore: 21, awayScore: 17, status: 'COMPLETED', winner: 'HOME' }], walkoverAgainstTeamId: null, retiredTeamId: null, startedAt: '2026-10-01T09:00:00.000Z', completedAt: '2026-10-01T09:35:00.000Z', scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' } };
+const matchDetail: MatchDetail = { ...completed, homeLineup: null, awayLineup: null, sets: [{ setNumber: 1, homeScore: 21, awayScore: 12, status: 'COMPLETED', winner: 'HOME' }, { setNumber: 2, homeScore: 21, awayScore: 17, status: 'COMPLETED', winner: 'HOME' }], walkoverAgainstTeamId: null, retiredTeamId: null, startedAt: '2026-10-01T09:00:00.000Z', completedAt: '2026-10-01T09:35:00.000Z', scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' } };
 
 describe('public tournament experience', () => {
   it('renders tournament discovery and its empty state', () => {

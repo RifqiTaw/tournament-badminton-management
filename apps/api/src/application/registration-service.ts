@@ -2,9 +2,11 @@ import type {
   AssignSeedsRequest,
   ConfirmRegistrationRequest,
   CreateRegistrationRequest,
+  CreateTeamRosterRequest,
   ListRegistrationsQuery,
   RegistrationPlayerSnapshot,
   RejectRegistrationRequest,
+  ReplaceTeamRosterRequest,
   TeamMemberPlayer,
   UpdateRegistrationRequest,
   UpdateTeamRequest,
@@ -18,19 +20,22 @@ import {
   matches,
   players,
   registrations,
+  stages,
   standingsSnapshots,
   teamMembers,
+  teamRosterMembers,
   teams,
   tournamentCategories,
 } from '@tournament/database';
 import { MatchStatus, TeamStatus, WithdrawalPolicy, planWithdrawal, type Match, type Team } from '@tournament/domain';
-import { and, asc, count, eq, inArray, isNull, or, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { loadSharedIdentities, readSnapshot, snapshotOf, type SnapshotSource } from './player-directory-service.js';
+import { cancelRubbers, settleTie, syncRubberSides } from './team-tie.js';
 
 type Queryable = Database | Transaction;
 
@@ -142,16 +147,30 @@ export function createRegistrationService(context: ApplicationContext) {
   async function teamDtos(categoryId: string, admin: boolean) {
     const teamRows = await context.db.select().from(teams).where(eq(teams.categoryId, categoryId)).orderBy(asc(teams.seed), asc(teams.displayName));
     if (teamRows.length === 0) return [];
-    const memberships = await context.db.select().from(teamMembers).where(inArray(teamMembers.teamId, teamRows.map((team) => team.id))).orderBy(asc(teamMembers.position));
+    const teamIds = teamRows.map((team) => team.id);
+    const [memberships, rosterRows] = await Promise.all([
+      context.db.select().from(teamMembers).where(inArray(teamMembers.teamId, teamIds)).orderBy(asc(teamMembers.position)),
+      context.db.select().from(teamRosterMembers).where(inArray(teamRosterMembers.teamId, teamIds)).orderBy(asc(teamRosterMembers.position)),
+    ]);
     // Frozen event-time identity: historical results must not follow later changes to
     // the master player (renames, grade changes, club moves).
-    const snapshots = await resolveSnapshots(context.db, memberships.map((member) => ({ playerId: member.playerId, stored: member.snapshot })));
-    const memberPlayers = new Map(memberships.map((member, index) => [member.id, snapshots[index]]));
+    const [memberSnapshots, rosterSnapshots] = await Promise.all([
+      resolveSnapshots(context.db, memberships.map((member) => ({ playerId: member.playerId, stored: member.snapshot }))),
+      resolveSnapshots(context.db, rosterRows.map((member) => ({ playerId: member.playerId, stored: member.snapshot }))),
+    ]);
+    const memberPlayers = new Map(memberships.map((member, index) => [member.id, memberSnapshots[index]]));
+    const rosterPlayers = new Map(rosterRows.map((member, index) => [member.id, rosterSnapshots[index]]));
     const registrationRows = admin
-      ? await context.db.select({ teamId: registrations.teamId, id: registrations.id }).from(registrations).where(inArray(registrations.teamId, teamRows.map((team) => team.id)))
+      ? await context.db.select({ teamId: registrations.teamId, id: registrations.id }).from(registrations).where(inArray(registrations.teamId, teamIds))
       : [];
     const registrationByTeam = new Map(registrationRows.flatMap((row) => row.teamId === null ? [] : [[row.teamId, row.id] as const]));
     return teamRows.map((team) => {
+      const roster = rosterRows
+        .filter((member) => member.teamId === team.id)
+        .flatMap((member) => {
+          const snapshot = rosterPlayers.get(member.id);
+          return snapshot === undefined ? [] : [{ position: member.position, player: teamMemberPlayer(snapshot) }];
+        });
       const base = {
         id: team.id,
         categoryId: team.categoryId,
@@ -165,6 +184,8 @@ export function createRegistrationService(context: ApplicationContext) {
             const snapshot = memberPlayers.get(member.id);
             return snapshot === undefined ? [] : [{ position: member.position as 1 | 2, player: teamMemberPlayer(snapshot) }];
           }),
+        // TEAM squads (Phase 12.3) populate this instead of `members`; null means "not a roster team".
+        roster: roster.length === 0 ? null : roster,
       };
       return admin ? { ...base, withdrawnAt: toIsoStringOrNull(team.withdrawnAt), withdrawalReason: team.withdrawalReason, registrationId: registrationByTeam.get(team.id) ?? null } : base;
     });
@@ -194,6 +215,7 @@ export function createRegistrationService(context: ApplicationContext) {
       const categoryRows = await db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId));
       const category = categoryRows[0];
       if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id: categoryId });
+      if (category.competitionMode === 'TEAM') fail('VALIDATION_FAILED', 'Kategori beregu mendaftar lewat skuad tim, bukan pendaftaran pemain satu per satu');
       const requiredPlayers = category.discipline === 'SINGLES' ? 1 : 2;
       const actualPlayers = input.playerTwoId === undefined ? 1 : 2;
       if (actualPlayers !== requiredPlayers) fail('VALIDATION_FAILED', `Pendaftaran ${category.discipline === 'DOUBLES' ? 'ganda' : 'tunggal'} butuh ${requiredPlayers} pemain`);
@@ -322,6 +344,53 @@ export function createRegistrationService(context: ApplicationContext) {
 
     listTeams: teamDtos,
 
+    /**
+     * Registers a squad to a TEAM category (Phase 12.3). There is no separate
+     * pending/confirm step here, unlike INDIVIDUAL's pair-based registrations: creating
+     * the team *is* the registration, because a squad is named on its own rather than
+     * derived from its players (api-design.md team-roster notes).
+     */
+    async createTeamRoster(categoryId: string, input: CreateTeamRosterRequest, actor: Principal, requestId?: string) {
+      const category = await loadCategory(categoryId);
+      if (category.competitionMode !== 'TEAM') fail('VALIDATION_FAILED', 'Kategori ini bukan kategori beregu');
+      if (category.rosterSize === null) fail('INTERNAL_ERROR', 'Kategori beregu ini belum punya ukuran skuad yang valid');
+      if (input.playerIds.length !== category.rosterSize) fail('VALIDATION_FAILED', `Skuad kategori ini harus tepat ${category.rosterSize} pemain, bukan ${input.playerIds.length}`);
+      const teamId = await context.db.transaction(async (transaction) => {
+        const activeCount = await transaction.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, categoryId), eq(teams.status, 'ACTIVE')));
+        if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Kategori sudah mencapai jumlah tim maksimal');
+        const snapshots = await captureSnapshots(transaction, input.playerIds, 'CONFIRMATION');
+        const id = context.id();
+        await transaction.insert(teams).values({ id, categoryId, displayName: input.displayName, seed: input.seed ?? null, clubName: input.clubName ?? null });
+        await transaction.insert(teamRosterMembers).values(input.playerIds.map((playerId, index) => ({ id: context.id(), teamId: id, categoryId, playerId, position: index + 1, snapshot: snapshots[index] })));
+        await writeAudit(context, transaction, actor, { action: 'CREATE', entityType: 'TEAM', entityId: id, tournamentId: category.tournamentId, categoryId, afterState: { displayName: input.displayName, playerIds: input.playerIds }, requestId });
+        return id;
+      });
+      await context.realtime.categoryChanged(categoryId);
+      return (await teamDtos(categoryId, true)).find((team) => team.id === teamId);
+    },
+
+    /** Replaces a squad's full player list (Phase 12.3). */
+    async replaceTeamRoster(id: string, input: ReplaceTeamRosterRequest, actor: Principal, requestId?: string) {
+      const teamRow = await loadTeam(id);
+      const category = await loadCategory(teamRow.categoryId);
+      if (category.competitionMode !== 'TEAM') fail('VALIDATION_FAILED', 'Kategori ini bukan kategori beregu');
+      if (category.rosterSize === null) fail('INTERNAL_ERROR', 'Kategori beregu ini belum punya ukuran skuad yang valid');
+      if (input.playerIds.length !== category.rosterSize) fail('VALIDATION_FAILED', `Skuad kategori ini harus tepat ${category.rosterSize} pemain, bukan ${input.playerIds.length}`);
+      // Lineups are drawn from the roster, so it is frozen once any stage is under way —
+      // the same moment the category's configuration locks.
+      const started = await context.db.select({ id: stages.id }).from(stages).where(and(eq(stages.categoryId, category.id), ne(stages.status, 'PENDING'))).limit(1);
+      if (started.length > 0) fail('INVALID_TEAM_STATE', 'Skuad tidak bisa diubah setelah babak dimulai');
+      await context.db.transaction(async (transaction) => {
+        const before = await transaction.select().from(teamRosterMembers).where(eq(teamRosterMembers.teamId, id));
+        const snapshots = await captureSnapshots(transaction, input.playerIds, 'REFRESH');
+        await transaction.delete(teamRosterMembers).where(eq(teamRosterMembers.teamId, id));
+        await transaction.insert(teamRosterMembers).values(input.playerIds.map((playerId, index) => ({ id: context.id(), teamId: id, categoryId: category.id, playerId, position: index + 1, snapshot: snapshots[index] })));
+        await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'TEAM', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: before, afterState: input.playerIds, requestId });
+      });
+      await context.realtime.categoryChanged(teamRow.categoryId);
+      return (await teamDtos(teamRow.categoryId, true)).find((team) => team.id === id);
+    },
+
     async updateTeam(id: string, input: UpdateTeamRequest) {
       const rows = await context.db.update(teams).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(teams.id, id)).returning();
       const row = rows[0];
@@ -345,16 +414,23 @@ export function createRegistrationService(context: ApplicationContext) {
 
     async withdrawTeam(id: string, input: WithdrawTeamRequest, actor: Principal, disqualify = false, requestId?: string) {
       const teamRow = await loadTeam(id);
-      const matchRows = await context.db.select().from(matches).where(or(eq(matches.homeTeamId, id), eq(matches.awayTeamId, id)));
+      // A withdrawing squad forfeits its ties, not each rubber: rubbers follow their tie.
+      const matchRows = await context.db.select().from(matches).where(and(or(eq(matches.homeTeamId, id), eq(matches.awayTeamId, id)), ne(matches.kind, 'RUBBER')));
+      const cancelledRubberIds: string[] = [];
       const team: Team = { id: teamRow.id, displayName: teamRow.displayName, status: teamRow.status, ...(teamRow.seed === null ? {} : { seed: teamRow.seed }), ...(teamRow.clubName === null ? {} : { clubName: teamRow.clubName }) };
       const plan = unwrapDomain(planWithdrawal({ team, matches: matchRows.map((row) => domainMatch(row)), policy: WithdrawalPolicy.KEEP_PLAYED_RESULTS }));
       const category = await loadCategory(teamRow.categoryId);
+      if (category.teamMatchFormat === 'RELAY' && plan.matchesToWalkover.length > 0) fail('INVALID_TEAM_STATE', 'Selesaikan pertandingan estafet melalui walkover atau mundur sebelum menarik skuad');
       await context.db.transaction(async (transaction) => {
         const status = disqualify ? TeamStatus.DISQUALIFIED : TeamStatus.WITHDRAWN;
         await transaction.update(teams).set({ status, withdrawnAt: context.now().toISOString(), withdrawalReason: input.reason, updatedAt: context.now().toISOString() }).where(eq(teams.id, id));
         for (const item of plan.matchesToWalkover) {
           const changed = await transaction.update(matches).set({ status: MatchStatus.COMPLETED, resultType: 'WALKOVER', winnerTeamId: item.winnerTeamId, walkoverAgainstTeamId: item.walkoverAgainstTeamId, completedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, item.matchId)).returning();
           const match = changed[0];
+          if (match?.kind === 'TIE') {
+            cancelledRubberIds.push(...await cancelRubbers(transaction, match.id, ['SCHEDULED', 'READY', 'IN_PROGRESS'], context.now().toISOString()));
+            await settleTie(transaction, match.id, context.now().toISOString());
+          }
           if (match?.bracketId !== null && match?.bracketSlotId !== null && match !== undefined) {
             const sources = await transaction.select().from(bracketSlots).where(eq(bracketSlots.id, match.bracketSlotId));
             const targetId = sources[0]?.feedsIntoSlotId;
@@ -368,7 +444,8 @@ export function createRegistrationService(context: ApplicationContext) {
                 const first = peers.find((slot) => slot.slotIndex === firstIndex);
                 if (first !== undefined) {
                   const field = target.slot.slotIndex % 2 === 1 ? 'homeTeamId' : 'awayTeamId';
-                  await transaction.update(matches).set({ [field]: item.winnerTeamId }).where(and(eq(matches.bracketId, match.bracketId), eq(matches.bracketSlotId, first.id)));
+                  const filled = await transaction.update(matches).set({ [field]: item.winnerTeamId }).where(and(eq(matches.bracketId, match.bracketId), eq(matches.bracketSlotId, first.id))).returning({ id: matches.id, kind: matches.kind });
+                  for (const tie of filled.filter((next) => next.kind === 'TIE')) await syncRubberSides(transaction, tie.id, { [field]: item.winnerTeamId }, context.now().toISOString());
                 }
               }
             }
@@ -377,7 +454,7 @@ export function createRegistrationService(context: ApplicationContext) {
         await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, teamRow.categoryId));
         await writeAudit(context, transaction, actor, { action: disqualify ? 'DISQUALIFY' : 'WITHDRAW', entityType: 'TEAM', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: teamRow, afterState: { status, plan }, reason: input.reason, requestId });
       });
-      await Promise.all(plan.matchesToWalkover.map((match) => context.realtime.matchChanged(match.matchId)));
+      await Promise.all([...plan.matchesToWalkover.map((match) => match.matchId), ...cancelledRubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
       await context.realtime.categoryChanged(teamRow.categoryId);
       return {
         teamId: id,

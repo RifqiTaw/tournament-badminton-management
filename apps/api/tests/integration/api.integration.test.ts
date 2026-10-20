@@ -15,6 +15,7 @@ import {
   groups,
   matches,
   matchSets,
+  relaySegments,
   playerAffiliations,
   players,
   playerStewardships,
@@ -29,7 +30,7 @@ import {
   tournaments,
   users,
 } from '@tournament/database';
-import { bracketViewSchema, matchDetailSchema } from '@tournament/contracts';
+import { bracketViewSchema, matchDetailSchema, type MatchDetail, type RelayCommandRequest } from '@tournament/contracts';
 import { DEFAULT_EXAMPLE_CONFIGURATION } from '@tournament/domain';
 import argon2 from 'argon2';
 import { eq, sql } from 'drizzle-orm';
@@ -54,6 +55,7 @@ const config: ApiConfig = {
   CORS_ORIGIN: 'http://localhost:3000',
   SOCKET_PATH: '/socket.io',
   COOKIE_SECURE: false,
+  TRUST_PROXY: false,
   MIGRATE_ON_START: false,
 };
 let app = createApp(createApplicationContext(config, connection.db, connection));
@@ -135,6 +137,32 @@ beforeEach(async () => {
   app = createApp(createApplicationContext(config, connection.db, connection));
 });
 afterAll(() => connection.client.end());
+
+describe('client address for rate limiting', () => {
+  const attempt = (target: ReturnType<typeof createApp>, forwarded?: string) => {
+    const call = request(target).post('/api/v1/auth/login');
+    return (forwarded === undefined ? call : call.set('X-Forwarded-For', forwarded)).send({ email: 'nobody@example.test', password: 'wrong password entirely' });
+  };
+
+  it('ignores X-Forwarded-For unless a proxy is trusted, so a caller cannot dodge or spend another clients limit', async () => {
+    const direct = createApp(createApplicationContext(config, connection.db, connection));
+    const statuses: number[] = [];
+    // Six different claimed addresses: if any were believed, none of them would reach the limit of five.
+    for (const claimed of ['1.1.1.1', '2.2.2.2', '3.3.3.3', '4.4.4.4', '5.5.5.5', '6.6.6.6']) statuses.push((await attempt(direct, claimed)).status);
+    expect(statuses.slice(0, 5)).toEqual([401, 401, 401, 401, 401]);
+    expect(statuses[5]).toBe(429);
+  });
+
+  it('keys each client separately behind a trusted proxy, counting the header from the right', async () => {
+    const behindProxy = createApp(createApplicationContext({ ...config, TRUST_PROXY: 1 }, connection.db, connection));
+    for (let index = 0; index < 5; index += 1) expect((await attempt(behindProxy, '10.0.0.1')).status).toBe(401);
+    expect((await attempt(behindProxy, '10.0.0.1')).status).toBe(429);
+    // Another client is unaffected …
+    expect((await attempt(behindProxy, '10.0.0.2')).status).toBe(401);
+    // … and prepending a fake address to the blocked client's header does not escape its limit.
+    expect((await attempt(behindProxy, '9.9.9.9, 10.0.0.1')).status).toBe(429);
+  });
+});
 
 describe('authentication and authorization', () => {
   it('rotates refresh sessions and denies a foreign community member access to admin routes', async () => {
@@ -540,6 +568,686 @@ describe('end-to-end competition flow', () => {
       .send({ sets: [{ setNumber: 1, homeScore: 10, awayScore: 21 }, { setNumber: 2, homeScore: 12, awayScore: 21 }], resultType: 'NORMAL', winnerTeamId: awayTeamId, reason: 'Score sheet verified' });
     expect(corrected.status).toBe(200);
     expect(corrected.body.data.winnerTeamId).toBe(awayTeamId);
+  });
+});
+
+describe('knockout round scoring overrides (Phase 12.1)', () => {
+  /** Groups disabled, four seeded teams, straight into a two-round knockout bracket. */
+  function knockoutOnlyConfiguration(roundOverrides: Array<{ roundNumber: number; pointsToWin?: number; winBy?: number; maxPoints?: number | null; bestOf?: number }>) {
+    return {
+      ...DEFAULT_EXAMPLE_CONFIGURATION,
+      format: 'SINGLE_ELIMINATION' as const,
+      groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, enabled: false },
+      knockout: {
+        ...DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+        seedingStrategy: 'STANDARD_SEEDED' as const,
+        roundOverrides,
+      },
+    };
+  }
+
+  async function buildTwoRoundBracket(headers: Record<string, string>, tournamentId: string, configuration: ReturnType<typeof knockoutOnlyConfiguration>) {
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION', minTeams: 4, configuration });
+    expect(categoryResponse.status, JSON.stringify(categoryResponse.body)).toBe(201);
+    const categoryId = categoryResponse.body.data.id as string;
+    await connection.db.insert(teams).values(['Alpha', 'Bravo', 'Charlie', 'Delta'].map((displayName, index) => ({ id: randomUUID(), categoryId, displayName, seed: index + 1 })));
+    await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/publish`).set({ ...headers, 'Idempotency-Key': `publish-${categoryId}` }).send({}).expect(200);
+    const stageRows = (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': `plan-${categoryId}` }).send({})).body.data as Array<{ id: string; type: string }>;
+    const knockoutStageId = stageRows.find((stage) => stage.type === 'KNOCKOUT')!.id;
+    await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/activate`).set({ ...headers, 'Idempotency-Key': `activate-${categoryId}` }).send({}).expect(200);
+    const generated = await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/bracket/generate`).set({ ...headers, 'Idempotency-Key': `bracket-${categoryId}` }).send({});
+    expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+    const allMatches = generated.body.data.matches as Array<{ id: string; roundNumber: number; homeTeamId: string | null; awayTeamId: string | null }>;
+    const round1 = allMatches.filter((match) => match.roundNumber === 1);
+    const final = allMatches.find((match) => match.roundNumber === 2)!;
+    expect(round1).toHaveLength(2);
+    expect(final).toBeDefined();
+    return { categoryId, round1, final };
+  }
+
+  async function scoringRulesOf(headers: Record<string, string>, matchId: string) {
+    const response = await request(app).get(`/api/v1/admin/matches/${matchId}`).set(headers);
+    expect(response.status).toBe(200);
+    return response.body.data.scoringRules as { pointsToWin: number; winBy: number; maxPoints: number | null; bestOf: number };
+  }
+
+  it('resolves category default → round override → match snapshot, with a partial override leaving unnamed fields at the default', async () => {
+    const admin = await seedMember('ADMIN', 'round-override-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Round Override Open', slug: `round-override-${randomUUID()}`, drawSeed: 11, communityId: admin.communityId })).body.data.id as string;
+
+    // Only round 1 is overridden (pointsToWin only) — round 2 (the final) must fall
+    // back to the category default untouched, and round 1's winBy/maxPoints/bestOf
+    // must also fall back since the override only names pointsToWin.
+    const configuration = knockoutOnlyConfiguration([{ roundNumber: 1, pointsToWin: 30 }]);
+    const { round1, final } = await buildTwoRoundBracket(headers, tournamentId, configuration);
+
+    for (const match of round1) {
+      const rules = await scoringRulesOf(headers, match.id);
+      expect(rules.pointsToWin).toBe(30);
+      expect(rules.winBy).toBe(DEFAULT_EXAMPLE_CONFIGURATION.scoring.winBy);
+      expect(rules.maxPoints).toBe(DEFAULT_EXAMPLE_CONFIGURATION.scoring.maxPoints);
+      expect(rules.bestOf).toBe(DEFAULT_EXAMPLE_CONFIGURATION.scoring.bestOf);
+    }
+    const finalRulesBefore = await scoringRulesOf(headers, final.id);
+    expect(finalRulesBefore.pointsToWin).toBe(DEFAULT_EXAMPLE_CONFIGURATION.scoring.pointsToWin);
+
+    // Completing round 1 (which propagates winners into the final) must not touch
+    // either match's already-frozen snapshot.
+    for (const match of round1) {
+      await request(app).post(`/api/v1/scorer/matches/${match.id}/walkover`).set(headers).send({ walkoverAgainstTeamId: match.awayTeamId, expectedRevision: 0 }).expect(200);
+      const rulesAfter = await scoringRulesOf(headers, match.id);
+      expect(rulesAfter.pointsToWin).toBe(30);
+    }
+    const finalRulesAfter = await scoringRulesOf(headers, final.id);
+    expect(finalRulesAfter).toEqual(finalRulesBefore);
+    const finalAfterPropagation = await request(app).get(`/api/v1/admin/matches/${final.id}`).set(headers);
+    expect(finalAfterPropagation.body.data.homeTeamId).not.toBeNull();
+    expect(finalAfterPropagation.body.data.awayTeamId).not.toBeNull();
+  });
+
+  it('applies different resolved rules to different rounds, and preserves them through a bracket recompute', async () => {
+    const admin = await seedMember('ADMIN', 'round-override-recompute-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Recompute Open', slug: `round-override-recompute-${randomUUID()}`, drawSeed: 12, communityId: admin.communityId })).body.data.id as string;
+
+    const configuration = knockoutOnlyConfiguration([
+      { roundNumber: 1, pointsToWin: 30 },
+      { roundNumber: 2, pointsToWin: 42, maxPoints: null },
+    ]);
+    const { categoryId, round1, final } = await buildTwoRoundBracket(headers, tournamentId, configuration);
+
+    for (const match of round1) expect((await scoringRulesOf(headers, match.id)).pointsToWin).toBe(30);
+    const finalRulesBefore = await scoringRulesOf(headers, final.id);
+    expect(finalRulesBefore.pointsToWin).toBe(42);
+    expect(finalRulesBefore.maxPoints).toBeNull();
+
+    for (const match of round1) {
+      await request(app).post(`/api/v1/scorer/matches/${match.id}/walkover`).set(headers).send({ walkoverAgainstTeamId: match.awayTeamId, expectedRevision: 0 }).expect(200);
+    }
+
+    const bracketRow = (await connection.db.select().from(brackets).where(eq(brackets.categoryId, categoryId)))[0]!;
+    const recomputed = await request(app).post(`/api/v1/admin/brackets/${bracketRow.id}/recompute`).set({ ...headers, 'Idempotency-Key': 'recompute-round-overrides' }).send({});
+    expect(recomputed.status, JSON.stringify(recomputed.body)).toBe(200);
+
+    for (const match of round1) expect((await scoringRulesOf(headers, match.id)).pointsToWin).toBe(30);
+    const finalRulesAfterRecompute = await scoringRulesOf(headers, final.id);
+    expect(finalRulesAfterRecompute).toEqual(finalRulesBefore);
+  });
+
+  it('rejects a round override whose effective rules are incoherent (cap below the overridden target)', async () => {
+    const admin = await seedMember('ADMIN', 'round-override-invalid-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Invalid Override Open', slug: `round-override-invalid-${randomUUID()}`, drawSeed: 13, communityId: admin.communityId })).body.data.id as string;
+
+    // pointsToWin 42 with the category's default cap of 30 still in force is incoherent
+    // — the *effective*, resolved rules must be validated, not the raw override alone.
+    const configuration = knockoutOnlyConfiguration([{ roundNumber: 1, pointsToWin: 42 }]);
+    const response = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION', minTeams: 4, configuration });
+    expect(response.status).toBe(422);
+    expect(response.body.error.code).toBe('INVALID_CONFIGURATION');
+  });
+
+  it('does not let a different community read or change another community’s round overrides', async () => {
+    const owner = await seedMember('ADMIN', 'round-override-owner@example.test');
+    const outsider = await seedMember('ADMIN', 'round-override-outsider@example.test');
+    const ownerToken = (await login(owner.email, owner.password)).token;
+    const outsiderToken = (await login(outsider.email, outsider.password)).token;
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(bearer(ownerToken)).send({ name: 'Private Overrides Open', slug: `round-override-private-${randomUUID()}`, drawSeed: 14, communityId: owner.communityId })).body.data.id as string;
+    const configuration = knockoutOnlyConfiguration([{ roundNumber: 1, pointsToWin: 30 }]);
+    const categoryId = (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(bearer(ownerToken)).send({ name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION', minTeams: 4, configuration })).body.data.id as string;
+
+    const readForeign = await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(bearer(outsiderToken));
+    expect(readForeign.status).toBe(403);
+    expect(readForeign.body.error.code).toBe('FORBIDDEN');
+
+    const writeForeign = await request(app)
+      .put(`/api/v1/admin/categories/${categoryId}/configuration`)
+      .set(bearer(outsiderToken))
+      .send({ configuration: knockoutOnlyConfiguration([{ roundNumber: 1, pointsToWin: 99 }]) });
+    expect(writeForeign.status).toBe(403);
+    expect(writeForeign.body.error.code).toBe('FORBIDDEN');
+
+    // The owner's own community can still read its real configuration, untouched by the attempt.
+    const ownRead = await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(bearer(ownerToken));
+    expect(ownRead.status).toBe(200);
+    expect(ownRead.body.data.knockout.roundOverrides).toEqual([{ roundNumber: 1, pointsToWin: 30 }]);
+  });
+});
+
+describe('category competition mode (Phase 12.2)', () => {
+  async function openTournament(headers: Record<string, string>, communityId: string, name: string) {
+    const response = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name, slug: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${randomUUID()}`, communityId });
+    return response.body.data.id as string;
+  }
+
+  it('defaults a new category to INDIVIDUAL and leaves singles/doubles registration working exactly as before', async () => {
+    const admin = await seedMember('ADMIN', 'mode-default-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = await openTournament(headers, admin.communityId, 'Mode Default Open');
+
+    // No competitionMode in the request body at all — existing callers (and TMS sync) are unaffected.
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Singles', code: 'S', discipline: 'SINGLES', minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(categoryResponse.status, JSON.stringify(categoryResponse.body)).toBe(201);
+    expect(categoryResponse.body.data.competitionMode).toBe('INDIVIDUAL');
+    const categoryId = categoryResponse.body.data.id as string;
+    expect((await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)))[0]?.competitionMode).toBe('INDIVIDUAL');
+
+    const player = await request(app).post('/api/v1/admin/players').set(headers).send({ fullName: 'Player One', communityId: admin.communityId });
+    const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(headers).send({ playerOneId: player.body.data.id });
+    expect(registration.status, JSON.stringify(registration.body)).toBe(201);
+  });
+
+  it('accepts an explicit TEAM category at creation but refuses registration with a clear Indonesian message', async () => {
+    const admin = await seedMember('ADMIN', 'mode-team-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = await openTournament(headers, admin.communityId, 'Mode Team Open');
+
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Beregu', code: 'BR', discipline: 'DOUBLES', competitionMode: 'TEAM', rosterSize: 4, minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(categoryResponse.status, JSON.stringify(categoryResponse.body)).toBe(201);
+    expect(categoryResponse.body.data.competitionMode).toBe('TEAM');
+    const categoryId = categoryResponse.body.data.id as string;
+
+    const player = await request(app).post('/api/v1/admin/players').set(headers).send({ fullName: 'Pemain Satu', communityId: admin.communityId });
+    const registration = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(headers).send({ playerOneId: player.body.data.id });
+    expect(registration.status, JSON.stringify(registration.body)).toBe(400);
+    expect(registration.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('skuad tim') });
+  });
+
+  it('requires relay checkpoints before a group draw', async () => {
+    const admin = await seedMember('ADMIN', 'mode-team-draw-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = await openTournament(headers, admin.communityId, 'Mode Team Draw Open');
+
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Beregu', code: 'BR', discipline: 'DOUBLES', competitionMode: 'TEAM', teamMatchFormat: 'RELAY', rosterSize: 4, minTeams: 2, configuration: twoTeamConfiguration() });
+    const categoryId = categoryResponse.body.data.id as string;
+    // Teams planted directly: registration itself is already refused for TEAM categories.
+    await connection.db.insert(teams).values(['Alpha', 'Bravo'].map((displayName) => ({ id: randomUUID(), categoryId, displayName })));
+    const stageRows = (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': `plan-${categoryId}` }).send({})).body.data as Array<{ id: string; type: string }>;
+    const groupStageId = stageRows.find((stage) => stage.type === 'GROUP')!.id;
+    const activated = await request(app).post(`/api/v1/admin/stages/${groupStageId}/activate`).set({ ...headers, 'Idempotency-Key': `activate-${categoryId}` }).send({});
+    expect(activated.status, JSON.stringify(activated.body)).toBe(422);
+    expect(activated.body.error.code).toBe('INVALID_CONFIGURATION');
+  });
+
+  it('requires relay checkpoints before knockout activation and generation', async () => {
+    const admin = await seedMember('ADMIN', 'mode-team-bracket-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = await openTournament(headers, admin.communityId, 'Mode Team Bracket Open');
+
+    const knockoutOnly = { ...DEFAULT_EXAMPLE_CONFIGURATION, format: 'SINGLE_ELIMINATION' as const, groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, enabled: false } };
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Beregu', code: 'BR', discipline: 'DOUBLES', competitionMode: 'TEAM', teamMatchFormat: 'RELAY', rosterSize: 4, format: 'SINGLE_ELIMINATION', minTeams: 2, configuration: knockoutOnly });
+    const categoryId = categoryResponse.body.data.id as string;
+    await connection.db.insert(teams).values(['Alpha', 'Bravo'].map((displayName, index) => ({ id: randomUUID(), categoryId, displayName, seed: index + 1 })));
+    const stageRows = (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': `plan-${categoryId}` }).send({})).body.data as Array<{ id: string; type: string }>;
+    const knockoutStageId = stageRows.find((stage) => stage.type === 'KNOCKOUT')!.id;
+    // Both operations reject an unconfigured relay before changing stage state.
+    await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/activate`).set({ ...headers, 'Idempotency-Key': `activate-${categoryId}` }).send({}).expect(422);
+    const generated = await request(app).post(`/api/v1/admin/stages/${knockoutStageId}/bracket/generate`).set({ ...headers, 'Idempotency-Key': `bracket-${categoryId}` }).send({});
+    expect(generated.status, JSON.stringify(generated.body)).toBe(422);
+    expect(generated.body.error.code).toBe('INVALID_CONFIGURATION');
+  });
+});
+
+describe('team roster registration (Phase 12.3)', () => {
+  async function teamCategory(headers: Record<string, string>, communityId: string, name: string, rosterSize = 4, maxTeams?: number) {
+    const tournamentResponse = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name, slug: `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${randomUUID()}`, communityId });
+    const tournamentId = tournamentResponse.body.data.id as string;
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({
+      name: 'Beregu', code: `BR${randomUUID().slice(0, 4).toUpperCase()}`, discipline: 'DOUBLES', competitionMode: 'TEAM', rosterSize,
+      minTeams: 2, ...(maxTeams === undefined ? {} : { maxTeams }), configuration: twoTeamConfiguration(),
+    });
+    return { tournamentId, categoryId: categoryResponse.body.data.id as string };
+  }
+
+  async function createPlayers(headers: Record<string, string>, communityId: string, names: string[]) {
+    const ids: string[] = [];
+    for (const fullName of names) {
+      const response = await request(app).post('/api/v1/admin/players').set(headers).send({ fullName, communityId });
+      ids.push(response.body.data.id as string);
+    }
+    return ids;
+  }
+
+  it('registers a squad, lists it with its roster, and rejects a wrong-sized squad', async () => {
+    const admin = await seedMember('ADMIN', 'roster-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const { categoryId } = await teamCategory(headers, admin.communityId, 'Roster Open', 4);
+    const playerIds = await createPlayers(headers, admin.communityId, ['Budi', 'Andi', 'Citra', 'Dewi']);
+
+    const tooFew = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Garuda A', playerIds: playerIds.slice(0, 3) });
+    expect(tooFew.status, JSON.stringify(tooFew.body)).toBe(400);
+    expect(tooFew.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('tepat 4 pemain') });
+
+    const created = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Garuda A', clubName: 'PB Garuda', playerIds });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    expect(created.body.data).toMatchObject({ displayName: 'Garuda A', clubName: 'PB Garuda', members: [] });
+    expect(created.body.data.roster).toHaveLength(4);
+    expect(created.body.data.roster.map((entry: { position: number; player: { fullName: string } }) => [entry.position, entry.player.fullName])).toEqual([[1, 'Budi'], [2, 'Andi'], [3, 'Citra'], [4, 'Dewi']]);
+    const teamId = created.body.data.id as string;
+
+    const listed = await request(app).get(`/api/v1/admin/categories/${categoryId}/teams`).set(headers);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    const row = listed.body.data.find((team: { id: string }) => team.id === teamId);
+    expect(row.roster).toHaveLength(4);
+    expect(row.members).toEqual([]);
+  });
+
+  it('rejects a squad sharing a player already rostered elsewhere in the same category', async () => {
+    const admin = await seedMember('ADMIN', 'roster-dup-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const { categoryId } = await teamCategory(headers, admin.communityId, 'Roster Dup Open', 2);
+    const [a, b, c] = await createPlayers(headers, admin.communityId, ['Eko', 'Fitri', 'Gita']);
+
+    const first = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad A', playerIds: [a, b] });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+
+    const second = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad B', playerIds: [a, c] });
+    expect(second.status, JSON.stringify(second.body)).toBe(400);
+    expect(second.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('refuses a new squad once the category reaches its maximum team count', async () => {
+    const admin = await seedMember('ADMIN', 'roster-cap-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const { categoryId } = await teamCategory(headers, admin.communityId, 'Roster Cap Open', 2, 2);
+    const [a, b, c, d, e, f] = await createPlayers(headers, admin.communityId, ['Hadi', 'Indra', 'Joko', 'Kiki', 'Lutfi', 'Maya']);
+
+    const first = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad A', playerIds: [a, b] });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const second = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad B', playerIds: [c, d] });
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+
+    const third = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad C', playerIds: [e, f] });
+    expect(third.status, JSON.stringify(third.body)).toBe(409);
+    expect(third.body.error).toMatchObject({ code: 'INVALID_TEAM_STATE', message: expect.stringContaining('maksimal') });
+  });
+
+  it('replaces a squad roster wholesale', async () => {
+    const admin = await seedMember('ADMIN', 'roster-replace-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const { categoryId } = await teamCategory(headers, admin.communityId, 'Roster Replace Open', 2);
+    const [a, b, c] = await createPlayers(headers, admin.communityId, ['Lina', 'Made', 'Nia']);
+
+    const created = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad A', playerIds: [a, b] });
+    const teamId = created.body.data.id as string;
+
+    const replaced = await request(app).put(`/api/v1/admin/teams/${teamId}/roster`).set(headers).send({ playerIds: [a, c] });
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+    expect(replaced.body.data.roster.map((entry: { player: { fullName: string } }) => entry.player.fullName)).toEqual(['Lina', 'Nia']);
+  });
+
+  it('refuses team-roster registration for an INDIVIDUAL category', async () => {
+    const admin = await seedMember('ADMIN', 'roster-individual-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Individual Open', slug: `individual-open-${randomUUID()}`, communityId: admin.communityId })).body.data.id as string;
+    const categoryResponse = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Singles', code: 'S', discipline: 'SINGLES', minTeams: 2, configuration: twoTeamConfiguration() });
+    const categoryId = categoryResponse.body.data.id as string;
+    const [a, b] = await createPlayers(headers, admin.communityId, ['Oscar', 'Putu']);
+
+    const response = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Squad A', playerIds: [a, b] });
+    expect(response.status, JSON.stringify(response.body)).toBe(400);
+    expect(response.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('bukan kategori beregu') });
+  });
+
+  it('keeps one community from registering or replacing a squad in another community\'s category', async () => {
+    const owner = await seedMember('OWNER', 'roster-owner@example.test');
+    const outsider = await seedMember('ADMIN', 'roster-outsider@example.test');
+    const { token: ownerToken } = await login(owner.email, owner.password);
+    const { token: outsiderToken } = await login(outsider.email, outsider.password);
+    const ownerHeaders = bearer(ownerToken);
+    const { categoryId } = await teamCategory(ownerHeaders, owner.communityId, 'Roster Tenant Open', 2);
+    const [a, b, c] = await createPlayers(ownerHeaders, owner.communityId, ['Qori', 'Rudi', 'Sari']);
+
+    const blocked = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(bearer(outsiderToken)).send({ displayName: 'Intruder', playerIds: [a, b] });
+    expect(blocked.status).toBe(403);
+
+    const created = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(ownerHeaders).send({ displayName: 'Squad A', playerIds: [a, b] });
+    const teamId = created.body.data.id as string;
+    const blockedReplace = await request(app).put(`/api/v1/admin/teams/${teamId}/roster`).set(bearer(outsiderToken)).send({ playerIds: [a, c] });
+    expect(blockedReplace.status).toBe(403);
+  });
+});
+
+// Each tie test builds a squad, a stage and a bracket through the API, which runs close to vitest's 5s default.
+describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
+  type MatchRow = {
+    id: string; kind: string; status: string; resultType: string | null; parentMatchId: string | null; groupId: string | null;
+    bracketSlotId: string | null; roundNumber: number; rubberNumber: number | null; rubberDiscipline: string | null;
+    homeTeamId: string | null; awayTeamId: string | null; winnerTeamId: string | null; homeSetsWon: number; awaySetsWon: number;
+    homeRubbersWon: number; awayRubbersWon: number; revision: number; homeLineup?: string[] | null; awayLineup?: string[] | null;
+  };
+  type Squad = { id: string; playerIds: string[] };
+  const THREE_RUBBERS = [{ discipline: 'SINGLES' }, { discipline: 'DOUBLES' }, { discipline: 'SINGLES' }];
+  const knockoutOnly = {
+    ...DEFAULT_EXAMPLE_CONFIGURATION,
+    format: 'SINGLE_ELIMINATION' as const,
+    groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, enabled: false },
+    knockout: { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, seedingStrategy: 'STANDARD_SEEDED' as const },
+  };
+
+  async function organiser(email: string) {
+    const owner = await seedMember('OWNER', email);
+    const { token } = await login(owner.email, owner.password);
+    return { headers: bearer(token), communityId: owner.communityId, userId: owner.id };
+  }
+
+  async function teamNormalCategory(headers: Record<string, string>, communityId: string, options: { squads: number; knockout?: boolean; tieRubbers?: unknown[] | null }) {
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Liga Beregu', slug: `liga-beregu-${randomUUID()}`, drawSeed: 5, communityId })).body.data.id as string;
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({
+      name: 'Beregu Putra', code: 'BRP', discipline: 'DOUBLES', competitionMode: 'TEAM', rosterSize: 4, minTeams: 2,
+      ...(options.knockout === true ? { format: 'SINGLE_ELIMINATION', configuration: knockoutOnly } : { configuration: twoTeamConfiguration() }),
+      ...(options.tieRubbers === null ? {} : { tieRubbers: options.tieRubbers ?? THREE_RUBBERS }),
+    });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    const categoryId = category.body.data.id as string;
+    const squads: Squad[] = [];
+    for (let index = 0; index < options.squads; index += 1) {
+      const playerIds: string[] = [];
+      for (let slot = 0; slot < 4; slot += 1) {
+        playerIds.push((await request(app).post('/api/v1/admin/players').set(headers).send({ fullName: `Skuad ${index} Pemain ${slot}`, communityId })).body.data.id as string);
+      }
+      const team = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: `Skuad ${index}`, playerIds, ...(options.knockout === true ? { seed: index + 1 } : {}) });
+      expect(team.status, JSON.stringify(team.body)).toBe(201);
+      squads.push({ id: team.body.data.id as string, playerIds });
+    }
+    return { tournamentId, categoryId, squads };
+  }
+
+  async function planStages(headers: Record<string, string>, categoryId: string) {
+    return (await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set(headers).send({})).body.data as Array<{ id: string; type: string }>;
+  }
+
+  async function bracketOf(headers: Record<string, string>, tournamentId: string, categoryId: string) {
+    await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/publish`).set(headers).send({}).expect(200);
+    const knockout = (await planStages(headers, categoryId)).find((stage) => stage.type === 'KNOCKOUT')!;
+    await request(app).post(`/api/v1/admin/stages/${knockout.id}/activate`).set(headers).send({}).expect(200);
+    const generated = await request(app).post(`/api/v1/admin/stages/${knockout.id}/bracket/generate`).set(headers).send({});
+    expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+    return generated.body.data.matches as MatchRow[];
+  }
+
+  async function matchOf(headers: Record<string, string>, id: string) {
+    const response = await request(app).get(`/api/v1/admin/matches/${id}`).set(headers);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    return response.body.data as MatchRow;
+  }
+
+  async function rubbersOf(headers: Record<string, string>, tieId: string) {
+    return (await request(app).get('/api/v1/admin/matches').query({ parentMatchId: tieId }).set(headers)).body.data as MatchRow[];
+  }
+
+  function setLineup(headers: Record<string, string>, rubberId: string, homePlayerIds: string[], awayPlayerIds: string[]) {
+    return request(app).put(`/api/v1/admin/matches/${rubberId}/lineup`).set(headers).send({ homePlayerIds, awayPlayerIds });
+  }
+
+  async function scorer(headers: Record<string, string>, method: 'post' | 'patch', path: string, body: Record<string, unknown>, expected = 200) {
+    const response = await request(app)[method](`/api/v1/scorer/matches/${path}`).set(headers).send(body);
+    expect(response.status, JSON.stringify(response.body)).toBe(expected);
+    return response.body.data as MatchRow;
+  }
+
+  /** Plays a rubber to the end of set 2 at 21-10 for `winner`, completing it unless asked not to. */
+  async function playRubber(headers: Record<string, string>, id: string, winner: 'HOME' | 'AWAY', finish = true) {
+    const score = winner === 'HOME' ? { homeScore: 21, awayScore: 10 } : { homeScore: 10, awayScore: 21 };
+    let match = await matchOf(headers, id);
+    if (match.status !== 'IN_PROGRESS') match = await scorer(headers, 'post', `${id}/start`, { expectedRevision: match.revision });
+    match = await scorer(headers, 'patch', `${id}/sets/1`, { ...score, expectedRevision: match.revision });
+    match = await scorer(headers, 'post', `${id}/sets/1/complete`, { expectedRevision: match.revision });
+    match = await scorer(headers, 'post', `${id}/sets`, { expectedRevision: match.revision });
+    match = await scorer(headers, 'patch', `${id}/sets/2`, { ...score, expectedRevision: match.revision });
+    if (finish) match = await scorer(headers, 'post', `${id}/sets/2/complete`, { expectedRevision: match.revision });
+    return match;
+  }
+
+  /** Rubber 1 singles, rubber 2 doubles, rubber 3 singles — four different players a side. */
+  async function lineUpDistinct(headers: Record<string, string>, rubbers: MatchRow[], home: Squad, away: Squad) {
+    const picks = [[0], [1, 2], [3]];
+    for (const [index, rubber] of rubbers.entries()) {
+      const slots = picks[index]!;
+      const response = await setLineup(headers, rubber.id, slots.map((slot) => home.playerIds[slot]!), slots.map((slot) => away.playerIds[slot]!));
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+    }
+  }
+
+  it('expands each group fixture into a tie of rubbers once rubbers are configured, and freezes the roster', async () => {
+    const { headers, communityId } = await organiser('ties-groups@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2, tieRubbers: null });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+
+    const unconfigured = await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({});
+    expect(unconfigured.status).toBe(422);
+    expect(unconfigured.body.error).toMatchObject({ code: 'INVALID_CONFIGURATION', message: expect.stringContaining('susunan partai') });
+    const even = await request(app).patch(`/api/v1/admin/categories/${categoryId}`).set(headers).send({ tieRubbers: THREE_RUBBERS.slice(0, 2) });
+    expect(even.status).toBe(400);
+    const configured = await request(app).patch(`/api/v1/admin/categories/${categoryId}`).set(headers).send({ tieRubbers: THREE_RUBBERS });
+    expect(configured.status, JSON.stringify(configured.body)).toBe(200);
+    expect(configured.body.data).toMatchObject({ teamMatchFormat: 'NORMAL', tieRubbers: THREE_RUBBERS });
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+
+    // Fixture lists show the tie alone; its rubbers are asked for explicitly.
+    const fixtures = (await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[];
+    expect(fixtures).toHaveLength(1);
+    const tie = fixtures[0]!;
+    expect(tie).toMatchObject({ kind: 'TIE', parentMatchId: null, homeRubbersWon: 0, awayRubbersWon: 0, homeSetsWon: 0 });
+    expect(tie.groupId).not.toBeNull();
+    const rubbers = await rubbersOf(headers, tie.id);
+    expect(rubbers.map((rubber) => [rubber.kind, rubber.rubberNumber, rubber.rubberDiscipline, rubber.groupId, rubber.bracketSlotId])).toEqual([
+      ['RUBBER', 1, 'SINGLES', null, null], ['RUBBER', 2, 'DOUBLES', null, null], ['RUBBER', 3, 'SINGLES', null, null],
+    ]);
+    expect(rubbers.every((rubber) => rubber.homeTeamId === tie.homeTeamId && rubber.awayTeamId === tie.awayTeamId && rubber.parentMatchId === tie.id)).toBe(true);
+
+    // The tie is played through its rubbers only.
+    const direct = await request(app).post(`/api/v1/scorer/matches/${tie.id}/start`).set(headers).send({ expectedRevision: tie.revision });
+    expect(direct.status).toBe(409);
+    expect(direct.body.error.code).toBe('INVALID_MATCH_TRANSITION');
+    // Lineups come from the roster, so the roster and the rubber list are frozen now.
+    const roster = await request(app).put(`/api/v1/admin/teams/${squads[0]!.id}/roster`).set(headers).send({ playerIds: squads[0]!.playerIds });
+    expect(roster.status).toBe(409);
+    expect(roster.body.error.code).toBe('INVALID_TEAM_STATE');
+    expect((await request(app).patch(`/api/v1/admin/categories/${categoryId}`).set(headers).send({ tieRubbers: [{ discipline: 'SINGLES' }] })).status).toBe(409);
+  });
+
+  it('validates lineups, keeps a player off two live rubbers, decides on a majority, and scores standings in games', async () => {
+    const { headers, communityId } = await organiser('ties-play@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const [singles, doubles, lastSingles] = await rubbersOf(headers, tie.id);
+
+    // A lineup fits the rubber's discipline and the squad's own roster.
+    const tooFew = await setLineup(headers, doubles!.id, [home.playerIds[0]!], [away.playerIds[0]!, away.playerIds[1]!]);
+    expect(tooFew.status).toBe(422);
+    expect(tooFew.body.error.code).toBe('INVALID_LINEUP');
+    const borrowed = await setLineup(headers, singles!.id, [away.playerIds[0]!], [away.playerIds[1]!]);
+    expect(borrowed.status).toBe(422);
+    expect(borrowed.body.error).toMatchObject({ code: 'INVALID_LINEUP', message: expect.stringContaining('skuad') });
+    const unpicked = await request(app).post(`/api/v1/scorer/matches/${singles!.id}/start`).set(headers).send({ expectedRevision: singles!.revision });
+    expect(unpicked.status).toBe(422);
+    expect(unpicked.body.error.code).toBe('INVALID_LINEUP');
+
+    // The same player may be fielded in two rubbers, but never in two at once.
+    await setLineup(headers, singles!.id, [home.playerIds[0]!], [away.playerIds[0]!]).expect(200);
+    await setLineup(headers, doubles!.id, [home.playerIds[0]!, home.playerIds[1]!], [away.playerIds[1]!, away.playerIds[2]!]).expect(200);
+    await setLineup(headers, lastSingles!.id, [home.playerIds[3]!], [away.playerIds[3]!]).expect(200);
+    const live = await scorer(headers, 'post', `${singles!.id}/start`, { expectedRevision: (await matchOf(headers, singles!.id)).revision });
+    expect(live.status).toBe('IN_PROGRESS');
+    expect((await matchOf(headers, tie.id)).status).toBe('IN_PROGRESS');
+    const clash = await request(app).post(`/api/v1/scorer/matches/${doubles!.id}/start`).set(headers).send({ expectedRevision: (await matchOf(headers, doubles!.id)).revision });
+    expect(clash.status).toBe(409);
+    expect(clash.body.error.code).toBe('TEAM_ALREADY_PLAYING');
+
+    await playRubber(headers, singles!.id, 'HOME');
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'IN_PROGRESS', homeRubbersWon: 1, awayRubbersWon: 0, winnerTeamId: null });
+    await playRubber(headers, doubles!.id, 'HOME');
+
+    // Two of three is a majority: the tie is decided and the dead rubber is not played.
+    const decided = await matchOf(headers, tie.id);
+    expect(decided).toMatchObject({ status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: home.id, homeRubbersWon: 2, awayRubbersWon: 0, homeSetsWon: 0, awaySetsWon: 0 });
+    expect((await matchOf(headers, lastSingles!.id)).status).toBe('CANCELLED');
+
+    // Standings take the win from the tie and games/points from real rubber games.
+    const standings = (await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers)).body.data;
+    const rows = standings.tables[0].rows as Array<{ teamId: string; played: number; wins: number; setsWon: number; setsLost: number; pointsFor: number; pointsAgainst: number }>;
+    expect(rows.find((row) => row.teamId === home.id)).toMatchObject({ played: 1, wins: 1, setsWon: 4, setsLost: 0, pointsFor: 84, pointsAgainst: 40 });
+    expect(rows.find((row) => row.teamId === away.id)).toMatchObject({ played: 1, wins: 0, setsWon: 0, setsLost: 4 });
+
+    // A decided tie freezes its rubbers' results.
+    const reopen = await request(app).post(`/api/v1/admin/matches/${singles!.id}/reopen`).set(headers).send({ reason: 'Salah catat skor partai pertama' });
+    expect(reopen.status).toBe(409);
+    const correct = await request(app).post(`/api/v1/admin/matches/${singles!.id}/correct`).set(headers).send({ reason: 'Salah catat skor partai pertama', resultType: 'NORMAL', sets: [{ setNumber: 1, homeScore: 10, awayScore: 21 }, { setNumber: 2, homeScore: 10, awayScore: 21 }] });
+    expect(correct.status).toBe(409);
+    expect((await request(app).post(`/api/v1/admin/matches/${tie.id}/correct`).set(headers).send({ reason: 'Koreksi langsung di pertandingan beregu', resultType: 'NORMAL', sets: [] })).status).toBe(409);
+  });
+
+  it('advances only the decided tie, exactly once, and fills the next tie and its rubbers', async () => {
+    const { headers, communityId } = await organiser('ties-bracket@example.test');
+    const { tournamentId, categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 4, knockout: true });
+    const bracketMatches = await bracketOf(headers, tournamentId, categoryId);
+    // The bracket holds ties only; rubbers occupy no slot.
+    expect(bracketMatches).toHaveLength(3);
+    expect(bracketMatches.every((match) => match.kind === 'TIE')).toBe(true);
+    const tie = bracketMatches.find((match) => match.roundNumber === 1 && match.homeTeamId === squads[0]!.id)!;
+    const final = bracketMatches.find((match) => match.roundNumber === 2)!;
+    expect(final).toMatchObject({ homeTeamId: null, awayTeamId: null });
+    expect((await rubbersOf(headers, final.id)).every((rubber) => rubber.homeTeamId === null && rubber.awayTeamId === null)).toBe(true);
+
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const rubbers = await rubbersOf(headers, tie.id);
+    await lineUpDistinct(headers, rubbers, home, away);
+    // Rubber 3 is already on court when the tie is decided: it may still be finished.
+    await playRubber(headers, rubbers[2]!.id, 'AWAY', false);
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    expect((await matchOf(headers, final.id)).homeTeamId).toBeNull();
+    await playRubber(headers, rubbers[1]!.id, 'HOME');
+
+    const advanced = await matchOf(headers, final.id);
+    expect(advanced.homeTeamId).toBe(home.id);
+    expect((await rubbersOf(headers, final.id)).every((rubber) => rubber.homeTeamId === home.id)).toBe(true);
+    expect((await matchOf(headers, rubbers[2]!.id)).status).toBe('IN_PROGRESS');
+
+    // Finishing the dead rubber updates the tally but cannot move the bracket again.
+    const finished = await scorer(headers, 'post', `${rubbers[2]!.id}/sets/2/complete`, { expectedRevision: (await matchOf(headers, rubbers[2]!.id)).revision });
+    expect(finished.status).toBe('COMPLETED');
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'COMPLETED', winnerTeamId: home.id, homeRubbersWon: 2, awayRubbersWon: 1 });
+    expect((await matchOf(headers, final.id)).homeTeamId).toBe(home.id);
+    // The public projection holds the same fixtures only, and parses against the contract.
+    const publicBracket = await request(app).get(`/api/v1/public/categories/${categoryId}/bracket`);
+    expect(publicBracket.status, JSON.stringify(publicBracket.body)).toBe(200);
+    expect(bracketViewSchema.safeParse(publicBracket.body.data).success).toBe(true);
+    expect(publicBracket.body.data.matches.every((match: MatchRow) => match.kind === 'TIE')).toBe(true);
+    const bracket = (await request(app).get(`/api/v1/admin/categories/${categoryId}/bracket`).set(headers)).body.data;
+    expect(bracket.matches).toHaveLength(3);
+    expect(bracket.bracket.slots.filter((slot: { teamId: string | null }) => slot.teamId === home.id)).toHaveLength(2);
+  });
+
+  it('completes a tie exactly once when its deciding rubbers finish at the same moment', async () => {
+    const { headers, communityId } = await organiser('ties-race@example.test');
+    const { tournamentId, categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 4, knockout: true });
+    const bracketMatches = await bracketOf(headers, tournamentId, categoryId);
+    const tie = bracketMatches.find((match) => match.roundNumber === 1 && match.homeTeamId === squads[0]!.id)!;
+    const final = bracketMatches.find((match) => match.roundNumber === 2)!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const rubbers = await rubbersOf(headers, tie.id);
+    await lineUpDistinct(headers, rubbers, home, away);
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    const second = await playRubber(headers, rubbers[1]!.id, 'HOME', false);
+    const third = await playRubber(headers, rubbers[2]!.id, 'HOME', false);
+
+    // Either completion alone decides the tie; both race to do it.
+    const results = await Promise.all([
+      request(app).post(`/api/v1/scorer/matches/${second.id}/sets/2/complete`).set(headers).send({ expectedRevision: second.revision }),
+      request(app).post(`/api/v1/scorer/matches/${third.id}/sets/2/complete`).set(headers).send({ expectedRevision: third.revision }),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'COMPLETED', winnerTeamId: home.id, homeRubbersWon: 3, awayRubbersWon: 0 });
+    expect((await matchOf(headers, final.id)).homeTeamId).toBe(home.id);
+    const audit = await connection.db.select().from(matches).where(eq(matches.id, tie.id));
+    expect(audit[0]?.completedAt).not.toBeNull();
+  });
+
+  it('forfeits a withdrawing squad\'s tie and cancels the rubbers it would have played', async () => {
+    const { headers, communityId } = await organiser('ties-withdraw@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const rubbers = await rubbersOf(headers, tie.id);
+    await lineUpDistinct(headers, rubbers, home, away);
+    await playRubber(headers, rubbers[0]!.id, 'AWAY');
+
+    await request(app).post(`/api/v1/admin/teams/${away.id}/withdraw`).set(headers).send({ reason: 'Skuad mengundurkan diri sebelum partai kedua' }).expect(200);
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'COMPLETED', resultType: 'WALKOVER', winnerTeamId: home.id, awayRubbersWon: 1 });
+    expect((await rubbersOf(headers, tie.id)).map((rubber) => rubber.status)).toEqual(['COMPLETED', 'CANCELLED', 'CANCELLED']);
+    // The walkover credits the win only — no synthetic games derived from rubber rules.
+    const rows = (await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers)).body.data.tables[0].rows as Array<{ teamId: string; wins: number; setsWon: number }>;
+    expect(rows.find((row) => row.teamId === home.id)).toMatchObject({ wins: 1, setsWon: 0 });
+  });
+
+  it('gives rubbers their tie\'s schedule and tells scorers where the tie stands and who is on court', async () => {
+    const { headers, communityId, userId } = await organiser('ties-scorer@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const scheduledAt = '2026-11-04T02:00:00.000Z';
+    await request(app).patch(`/api/v1/admin/matches/${tie.id}/schedule`).set(headers).send({ scheduledAt }).expect(200);
+    const rubbers = await rubbersOf(headers, tie.id);
+    expect(rubbers.map((rubber) => (rubber as unknown as { scheduledAt: string }).scheduledAt)).toEqual([scheduledAt, scheduledAt, scheduledAt]);
+    // Rubbers cannot be booked on their own.
+    expect((await request(app).patch(`/api/v1/admin/matches/${rubbers[0]!.id}/schedule`).set(headers).send({ scheduledAt })).status).toBe(409);
+
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    await setLineup(headers, rubbers[0]!.id, [home.playerIds[0]!], [away.playerIds[0]!]).expect(200);
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    const next = (await request(app).get(`/api/v1/scorer/matches/${rubbers[1]!.id}`).set(headers)).body.data;
+    expect(next.context.tie).toMatchObject({ id: tie.id, status: 'IN_PROGRESS', homeRubbersWon: 1, awayRubbersWon: 0 });
+    expect(next.context.lineup).toBeNull();
+    const played = (await request(app).get(`/api/v1/scorer/matches/${rubbers[0]!.id}`).set(headers)).body.data;
+    expect(played.context.lineup).toEqual({
+      home: [`Skuad ${squads.indexOf(home)} Pemain 0`],
+      away: [`Skuad ${squads.indexOf(away)} Pemain 0`],
+    });
+    // Assigning a scorer to the tie assigns them to its rubbers; the tie itself is never theirs to score.
+    await request(app).post(`/api/v1/admin/matches/${tie.id}/assign-scorer`).set(headers).send({ userId }).expect(200);
+    const assigned = (await request(app).get('/api/v1/scorer/matches/assigned').set(headers)).body.data as Array<{ kind: string }>;
+    expect(assigned).toHaveLength(2); // the rubber already played is not reassigned
+    expect(assigned.every((match) => match.kind === 'RUBBER')).toBe(true);
+  });
+
+  it('keeps one community from fielding lineups or scoring rubbers in another community\'s tie', async () => {
+    const { headers, communityId } = await organiser('ties-owner@example.test');
+    const outsider = await organiser('ties-outsider@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const [rubber] = await rubbersOf(headers, tie.id);
+    const lineup = await setLineup(outsider.headers, rubber!.id, [squads[0]!.playerIds[0]!], [squads[1]!.playerIds[0]!]);
+    expect(lineup.status).toBe(403);
+    const start = await request(app).post(`/api/v1/scorer/matches/${rubber!.id}/start`).set(outsider.headers).send({ expectedRevision: rubber!.revision });
+    expect(start.status).toBe(403);
+    expect((await matchOf(headers, rubber!.id)).homeLineup).toBeNull();
   });
 });
 
@@ -1386,6 +2094,8 @@ describe('TMS sync', () => {
     expect(categories.map((category) => [category.code, category.discipline]).sort()).toEqual([['B_GU', 'DOUBLES'], ['C_GU', 'DOUBLES']]);
     // TMS does not know the format, so each imported category waits for the organiser to pick one.
     expect(categories.every((category) => !category.formatChosen)).toBe(true);
+    // TMS has no concept of competition mode either (Phase 12.2): every synced category stays INDIVIDUAL.
+    expect(categories.every((category) => category.competitionMode === 'INDIVIDUAL')).toBe(true);
 
     const gradeB = categories.find((category) => category.code === 'B_GU')!;
     const rows = await registrationsOf(gradeB.id);
@@ -1606,5 +2316,126 @@ describe('court availability', () => {
     const started = await request(app).post(`/api/v1/scorer/matches/${matchIds[0]!}/start`).set(bearer(token)).send({ expectedRevision: 0 });
     expect(started.status).toBe(409);
     expect(started.body.error.code).toBe('COURT_UNAVAILABLE');
+  });
+});
+
+async function relayFixture(knockout = false, checkpoints: number[] | null = [2, 4]) {
+  const owner = await seedMember('OWNER', 'relay-owner@example.test');
+  const auth = bearer((await login(owner.email, owner.password)).token);
+  const send = async (path: string, body: object) => {
+    const response = await request(app).post('/api/v1/admin/' + path).set(auth).send(body);
+    expect(response.status, JSON.stringify(response.body)).toBeLessThan(300);
+    return response.body.data;
+  };
+  const tournament = await send('tournaments', { name: 'Relay Cup', slug: 'relay-cup', communityId: owner.communityId });
+  const category = await send(`tournaments/${tournament.id}/categories`, { name: 'Estafet', code: 'RLY', discipline: 'DOUBLES', competitionMode: 'TEAM', teamMatchFormat: 'RELAY', rosterSize: 3, ...(checkpoints ? { relayCheckpoints: checkpoints } : {}), ...(knockout ? { format: 'SINGLE_ELIMINATION' } : { configuration: { ...twoTeamConfiguration(), qualification: { ...twoTeamConfiguration().qualification, topNPerGroup: 2 } } }) });
+  for (let squad = 0; squad < (knockout ? 4 : 2); squad++) {
+    const playerIds: string[] = [];
+    for (let i = 0; i < 3; i++) playerIds.push((await send('players', { fullName: `Team ${squad} Player ${i}`, communityId: owner.communityId })).id as string);
+    await send(`categories/${category.id}/teams`, { displayName: `Team ${squad}`, seed: squad + 1, playerIds });
+  }
+  await send(`tournaments/${tournament.id}/publish`, {});
+  const planned = await send(`categories/${category.id}/stages`, {}) as Array<{ id: string; type: string }>;
+  return { auth, owner, send, tournamentId: tournament.id as string, categoryId: category.id as string, stageId: planned[0]!.id, planned };
+}
+async function details(auth: Record<string, string>, id: string): Promise<MatchDetail> {
+  const response = await request(app).get(`/api/v1/admin/matches/${id}`).set(auth).expect(200);
+  return matchDetailSchema.parse(response.body.data);
+}
+async function fixtures(f: Awaited<ReturnType<typeof relayFixture>>) {
+  await f.send(`stages/${f.stageId}/activate`, {});
+  if (f.planned[0]!.type === 'KNOCKOUT') await f.send(`stages/${f.stageId}/bracket/generate`, {});
+  const response = await request(app).get(`/api/v1/admin/matches?categoryId=${f.categoryId}`).set(f.auth).expect(200);
+  return response.body.data as MatchDetail[];
+}
+function command(auth: Record<string, string>, match: MatchDetail, command: RelayCommandRequest['command'], extra = {}) {
+  return request(app).post(`/api/v1/scorer/matches/${match.id}/relay`).set(auth).send({ command, expectedRevision: match.revision, ...(command.type === 'CORRECT_SCORE' ? { reason: 'Score correction' } : {}), ...extra });
+}
+async function play(auth: Record<string, string>, match: MatchDetail, cmd: RelayCommandRequest['command']) {
+  const response = await command(auth, match, cmd);
+  expect(response.status, JSON.stringify(response.body)).toBe(200);
+  return matchDetailSchema.parse(response.body.data);
+}
+const lineup = (match: MatchDetail): RelayCommandRequest['command'] => ({ type: 'START_SEGMENT', homeLineup: match.relay!.rosters.home.slice(0, 2).map((p) => p.id), awayLineup: match.relay!.rosters.away.slice(0, 2).map((p) => p.id) });
+
+describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
+  it('requires valid checkpoints before activation and freezes configured group fixtures', async () => {
+    const f = await relayFixture(false, null);
+    await request(app).post(`/api/v1/admin/stages/${f.stageId}/activate`).set(f.auth).send({}).expect(422);
+    await request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send({ relayCheckpoints: [4, 2] }).expect(400);
+    await request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send({ relayCheckpoints: [2, 4] }).expect(200);
+    const rows = await fixtures(f);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ kind: 'SINGLE', relay: { state: { configuration: { checkpoints: [2, 4] } } } });
+    await request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send({ relayCheckpoints: [5] }).expect(409);
+    expect(await connection.db.select().from(matchSets)).toHaveLength(0);
+    expect(await connection.db.select().from(matches)).toHaveLength(1);
+  });
+  it('enforces roster gates, cumulative checkpoints, latest corrections and point standings', async () => {
+    const f = await relayFixture(); const [row] = await fixtures(f); let match = await details(f.auth, row!.id);
+    expect((await command(f.auth, match, { type: 'POINT', side: 'HOME' })).status).toBe(409);
+    expect((await command(f.auth, match, { type: 'START_SEGMENT', homeLineup: [randomUUID(), randomUUID()], awayLineup: match.relay!.rosters.away.slice(0, 2).map((p) => p.id) })).status).toBe(422);
+    await request(app).post(`/api/v1/scorer/matches/${match.id}/start`).set(f.auth).send({ expectedRevision: match.revision }).expect(409);
+    match = await play(f.auth, match, lineup(match));
+    match = await play(f.auth, match, { type: 'POINT', side: 'HOME' });
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 1 });
+    match = await play(f.auth, match, { type: 'POINT', side: 'AWAY' });
+    expect(match.relay).toMatchObject({ homeScore: 0, awayScore: 2, canScore: false, canStartSegment: true });
+    expect((await command(f.auth, match, { type: 'POINT', side: 'HOME' })).status).toBe(409);
+    match = await play(f.auth, match, lineup(match));
+    expect((await command(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 1, awayScore: 0 })).status).toBe(409);
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 4, awayScore: 3 });
+    expect(match).toMatchObject({ status: 'COMPLETED', winnerTeamId: match.homeTeamId, sets: [] });
+    const standings = await request(app).get(`/api/v1/admin/categories/${f.categoryId}/standings`).set(f.auth).expect(200);
+    expect(standings.body.data.tables[0].rows[0]).toMatchObject({ teamId: match.homeTeamId, wins: 1, setsWon: 0, setsLost: 0, pointsFor: 4, pointsAgainst: 3 });
+    await f.send(`stages/${f.stageId}/complete`, {});
+    const qualification = await request(app).get(`/api/v1/admin/categories/${f.categoryId}/qualification`).set(f.auth).expect(200);
+    expect(qualification.body.data.status).not.toBe('BLOCKED');
+    expect((await command(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 3, awayScore: 4 })).status).toBe(409);
+  });
+  it('serializes stale writes and prevents cross-tenant/unassigned access', async () => {
+    const f = await relayFixture(); const [row] = await fixtures(f); let match = await details(f.auth, row!.id);
+    const stranger = await seedMember('OWNER', 'stranger@example.test'); const denied = bearer((await login(stranger.email, stranger.password)).token);
+    await request(app).post(`/api/v1/admin/matches/${match.id}/relay`).set(denied).send({ expectedRevision: 0, command: lineup(match) }).expect(403);
+    expect((await command(denied, match, lineup(match))).status).toBe(403);
+    const scorer = await seedUser('scorer@example.test'); await grantMembership(f.owner.communityId, scorer.id, 'MEMBER');
+    const scoringAuth = bearer((await login(scorer.email, scorer.password)).token);
+    expect((await command(scoringAuth, match, lineup(match))).status).toBe(403);
+    await f.send(`matches/${match.id}/assign-scorer`, { userId: scorer.id }); match = await details(f.auth, match.id);
+    match = await play(scoringAuth, match, lineup(match));
+    const results = await Promise.all([command(scoringAuth, match, { type: 'POINT', side: 'HOME' }), command(scoringAuth, match, { type: 'POINT', side: 'HOME' })]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('STALE_REVISION');
+    expect((await details(f.auth, match.id)).relay?.homeScore).toBe(1);
+  });
+  it('advances a knockout winner once, freezes results and rejects all MatchSet escape paths', async () => {
+    const f = await relayFixture(true); const rows = await fixtures(f);
+    const semis = rows.filter((row) => row.roundNumber === 1); const final = rows.find((row) => row.roundNumber === 2)!;
+    let match = await details(f.auth, semis[0]!.id);
+    match = await play(f.auth, match, lineup(match));
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 2, awayScore: 0 });
+    match = await play(f.auth, match, lineup(match));
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 4, awayScore: 0 });
+    const advanced = await details(f.auth, final.id);
+    expect([advanced.homeTeamId, advanced.awayTeamId]).toContain(match.homeTeamId);
+    expect(advanced.relay?.state.configuration.checkpoints).toEqual([2, 4]);
+    expect((await command(f.auth, match, { type: 'POINT', side: 'AWAY' })).status).toBe(409);
+    expect((await command(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 2, awayScore: 4 })).status).toBe(409);
+    await request(app).post(`/api/v1/admin/matches/${match.id}/reopen`).set(f.auth).send({ reason: 'test' }).expect(409);
+    await request(app).post(`/api/v1/admin/matches/${match.id}/correct`).set(f.auth).send({ sets: [], resultType: 'NORMAL', reason: 'test' }).expect(409);
+    await request(app).post(`/api/v1/scorer/matches/${match.id}/sets`).set(f.auth).send({ expectedRevision: match.revision }).expect(409);
+    expect(await connection.db.select().from(matchSets)).toHaveLength(0);
+    expect(await connection.db.select().from(relaySegments).where(eq(relaySegments.matchId, match.id))).toHaveLength(2);
+    const [persisted] = await connection.db.select().from(matches).where(eq(matches.id, match.id));
+    await request(app).post(`/api/v1/admin/brackets/${persisted!.bracketId}/recompute`).set(f.auth).send({ reason: 'Rebuild' }).expect(409);
+    expect(await details(f.auth, final.id)).toEqual(advanced);
+  });
+  it('preserves retirement scores and produces walkovers without synthetic segments', async () => {
+    const f = await relayFixture(true); const rows = await fixtures(f); const semis = rows.filter((row) => row.roundNumber === 1);
+    let first = await details(f.auth, semis[0]!.id); first = await play(f.auth, first, { type: 'WALKOVER', side: 'AWAY' });
+    expect(first).toMatchObject({ resultType: 'WALKOVER', relay: { homeScore: 0, awayScore: 0, state: { segments: [] } } });
+    let second = await details(f.auth, semis[1]!.id); second = await play(f.auth, second, lineup(second)); second = await play(f.auth, second, { type: 'POINT', side: 'HOME' }); second = await play(f.auth, second, { type: 'RETIRE', side: 'HOME' });
+    expect(second).toMatchObject({ resultType: 'RETIREMENT', winnerTeamId: second.awayTeamId, relay: { homeScore: 1, awayScore: 0 } });
+    expect((await command(f.auth, second, lineup(second))).status).toBe(409);
   });
 });

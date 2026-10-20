@@ -38,6 +38,17 @@ export const teamMemberSchema = z.object({
 });
 export type TeamMember = z.infer<typeof teamMemberSchema>;
 
+/**
+ * A TEAM category's squad member (Phase 12.3) — parallel to `TeamMember`, which stays
+ * fixed to the 1-or-2-player INDIVIDUAL singles/doubles model. `position` is only a
+ * stable per-roster slot, not a lineup order (lineups are a later phase).
+ */
+export const teamRosterMemberSchema = z.object({
+  position: positiveIntSchema,
+  player: teamMemberPlayerSchema,
+});
+export type TeamRosterMember = z.infer<typeof teamRosterMemberSchema>;
+
 export const teamSchema = z.object({
   id: entityIdSchema,
   categoryId: entityIdSchema,
@@ -45,7 +56,10 @@ export const teamSchema = z.object({
   status: teamStatusSchema,
   seed: positiveIntSchema.nullable(),
   clubName: z.string().nullable(),
-  members: z.array(teamMemberSchema).min(1).max(2),
+  // INDIVIDUAL (singles/doubles) populates `members`, with `roster` always null. TEAM
+  // populates `roster`, with `members` always empty — the two never both hold entries.
+  members: z.array(teamMemberSchema).max(2),
+  roster: z.array(teamRosterMemberSchema).nullable(),
 });
 export type Team = z.infer<typeof teamSchema>;
 
@@ -67,6 +81,36 @@ export const updateTeamRequestSchema = z
     message: 'Isi minimal satu data',
   });
 export type UpdateTeamRequest = z.infer<typeof updateTeamRequestSchema>;
+
+/**
+ * `POST /admin/categories/:id/teams` — registers a squad to a TEAM category (Phase 12.3).
+ * Creating the team row *is* the registration: there is no separate pending/confirm
+ * step, unlike INDIVIDUAL's pair-based `registrations` (a squad has its own name, so it
+ * is not derived from player names the way a doubles pair's display name is).
+ */
+export const createTeamRosterRequestSchema = z.object({
+  displayName: nonEmptyTextSchema.max(200),
+  clubName: z.string().max(200).optional(),
+  seed: positiveIntSchema.optional(),
+  playerIds: z
+    .array(entityIdSchema)
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Satu pemain hanya boleh muncul sekali dalam skuad',
+    }),
+});
+export type CreateTeamRosterRequest = z.infer<typeof createTeamRosterRequestSchema>;
+
+/** `PUT /admin/teams/:id/roster` — replaces a squad's full player list. */
+export const replaceTeamRosterRequestSchema = z.object({
+  playerIds: z
+    .array(entityIdSchema)
+    .min(1)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Satu pemain hanya boleh muncul sekali dalam skuad',
+    }),
+});
+export type ReplaceTeamRosterRequest = z.infer<typeof replaceTeamRosterRequestSchema>;
 
 /** `POST /admin/teams/:id/withdraw` — applies the withdrawal policy. */
 export const withdrawTeamRequestSchema = z.object({ reason: reasonSchema });

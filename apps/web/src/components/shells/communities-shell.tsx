@@ -1,5 +1,3 @@
-import { Globe } from 'lucide-react';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { AccountMenu } from '@/components/auth/account-menu';
@@ -12,13 +10,6 @@ export function CommunitiesShell({ children }: { children: ReactNode }) {
         <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-4 px-4 sm:px-6">
           <BrandLogo href="/communities" />
           <div className="flex items-center gap-1">
-            <Link
-              href="/tournaments"
-              className="hidden items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-950 sm:inline-flex"
-            >
-              <Globe className="size-4" />
-              Turnamen publik
-            </Link>
             <AccountMenu />
           </div>
         </div>

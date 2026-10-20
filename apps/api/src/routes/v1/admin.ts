@@ -7,6 +7,7 @@ import {
   cancelMatchRequestSchema,
   cancelTournamentRequestSchema,
   confirmRegistrationRequestSchema,
+  relayCommandRequestSchema,
   correctMatchRequestSchema,
   createCategoryRequestSchema,
   createClubRequestSchema,
@@ -15,6 +16,7 @@ import {
   createRegistrationRequestSchema,
   createScorerAssignmentRequestSchema,
   createStagePlanRequestSchema,
+  createTeamRosterRequestSchema,
   createTournamentRequestSchema,
   entityIdSchema,
   executeDrawRequestSchema,
@@ -29,8 +31,10 @@ import {
   reopenMatchRequestSchema,
   reopenTournamentRequestSchema,
   replaceConfigurationRequestSchema,
+  replaceTeamRosterRequestSchema,
   resetStageRequestSchema,
   scheduleMatchRequestSchema,
+  setRubberLineupRequestSchema,
   tmsEventsQuerySchema,
   tmsSyncRequestSchema,
   searchClubsQuerySchema,
@@ -154,6 +158,8 @@ export function adminRoutes(
   router.delete('/registrations/:id', validate('params', idParams), tenant('registration'), async (request, response) => success(response, await registrations.setRegistrationStatus(String(request.params.id), 'CANCELLED', request.principal!, undefined, request.requestId)));
 
   router.get('/categories/:id/teams', validate('params', idParams), tenant('category'), async (request, response) => collection(response, await registrations.listTeams(String(request.params.id), true)));
+  router.post('/categories/:id/teams', validate('params', idParams), validate('body', createTeamRosterRequestSchema), tenant('category'), idem, async (request, response) => success(response, await registrations.createTeamRoster(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  router.put('/teams/:id/roster', validate('params', idParams), validate('body', replaceTeamRosterRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.replaceTeamRoster(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.patch('/teams/:id', validate('params', idParams), validate('body', updateTeamRequestSchema), tenant('team'), async (request, response) => success(response, await registrations.updateTeam(String(request.params.id), request.body)));
   router.post('/teams/:id/withdraw', validate('params', idParams), validate('body', withdrawTeamRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.withdrawTeam(String(request.params.id), request.body, request.principal!, false, request.requestId)));
   router.post('/teams/:id/disqualify', validate('params', idParams), validate('body', withdrawTeamRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.withdrawTeam(String(request.params.id), request.body, request.principal!, true, request.requestId)));
@@ -191,8 +197,10 @@ export function adminRoutes(
     // Tenant resolution tries them in specificity order and uses whichever is present.
     (request, response, next) => {
       const query = request.query as Record<string, unknown>;
-      const source = (['tournamentId', 'categoryId', 'stageId', 'groupId', 'courtId'] as const)
-        .map((field) => ({ field, kind: { tournamentId: 'tournament', categoryId: 'category', stageId: 'stage', groupId: 'group', courtId: 'court' }[field] as Parameters<typeof requireTenantAdmin>[1] }))
+      // Filters are ANDed, so whichever identifier is checked, rows of another tenant
+      // can never match the remaining filters.
+      const source = (['tournamentId', 'categoryId', 'stageId', 'groupId', 'courtId', 'parentMatchId'] as const)
+        .map((field) => ({ field, kind: { tournamentId: 'tournament', categoryId: 'category', stageId: 'stage', groupId: 'group', courtId: 'court', parentMatchId: 'match' }[field] as Parameters<typeof requireTenantAdmin>[1] }))
         .find(({ field }) => typeof query[field] === 'string');
       const resolved = source === undefined
         ? tenant('tournament', { in: 'query', field: 'tournamentId' }) // no identifier at all: fails with a clear "tournamentId is required"
@@ -203,6 +211,8 @@ export function adminRoutes(
   );
   router.get('/matches/:id', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.get(String(request.params.id), true)));
   router.patch('/matches/:id/schedule', validate('params', idParams), validate('body', scheduleMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.schedule(String(request.params.id), request.body)));
+  router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, true, request.requestId)));
+  router.put('/matches/:id/lineup', validate('params', idParams), validate('body', setRubberLineupRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.setLineup(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/assign-scorer', validate('params', idParams), validate('body', assignScorerRequestSchema), tenant('match'), async (request, response) => success(response, await matches.assignScorer(String(request.params.id), request.body)));
   router.post('/matches/:id/cancel', validate('params', idParams), validate('body', cancelMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.cancel(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.post('/matches/:id/correct', validate('params', idParams), validate('body', correctMatchRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.correct(String(request.params.id), request.body, request.principal!, request.requestId)));

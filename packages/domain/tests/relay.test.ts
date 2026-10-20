@@ -1,0 +1,86 @@
+import { describe, expect, it } from 'vitest';
+import { createRelay, relayScore, transitionRelay, unwrap, validateRelayConfiguration, validateRelayState, type RelayCommand, type RelayState } from '../src/index.js';
+
+const rosters = { home: ['h1', 'h2', 'h3'], away: ['a1', 'a2', 'a3', 'a4'] };
+const start: RelayCommand = { type: 'START_SEGMENT', homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'] };
+const fresh = (checkpoints = [20, 40, 60]) => unwrap(createRelay({ checkpoints }));
+const run = (state: RelayState, command: RelayCommand) => unwrap(transitionRelay(state, command, rosters));
+const score = (state: RelayState, homeScore: number, awayScore: number) => run(state, { type: 'CORRECT_SCORE', segmentNumber: state.segments.length, homeScore, awayScore });
+
+describe('relay', () => {
+  it.each([[], [0], [-1], [2, 2], [3, 2], [1.5], [NaN], [Infinity], [2147483648]])('rejects invalid checkpoints %j', (...checkpoints) => {
+    expect(validateRelayConfiguration({ checkpoints }).ok).toBe(false);
+  });
+  it('accepts arbitrary segment counts, targets and roster sizes', () => {
+    for (const checkpoints of [[1], [3, 9], [5, 8, 13, 17]]) {
+      let state = fresh(checkpoints);
+      for (const target of checkpoints) state = score(run(state, start), target, 0);
+      expect(state).toMatchObject({ status: 'COMPLETED', winner: 'HOME' });
+    }
+  });
+  it('carries points forward, pauses at either checkpoint, and decides only at the last', () => {
+    let state = run(fresh(), start);
+    state = score(state, 19, 17);
+    const before = structuredClone(state);
+    state = run(state, { type: 'POINT', side: 'HOME' });
+    expect(before.segments[0]?.homeScore).toBe(19);
+    expect(state.winner).toBeNull();
+    expect(transitionRelay(state, { type: 'POINT', side: 'AWAY' }, rosters).ok).toBe(false);
+    state = run(state, { ...start, homeLineup: ['h2', 'h3'] });
+    expect(relayScore(state)).toEqual({ homeScore: 20, awayScore: 17 });
+    state = score(state, 23, 40);
+    state = score(run(state, start), 59, 59);
+    state = run(state, { type: 'POINT', side: 'AWAY' });
+    expect(state).toMatchObject({ status: 'COMPLETED', resultType: 'NORMAL', winner: 'AWAY' });
+    expect(transitionRelay(state, start, rosters).ok).toBe(false);
+  });
+  it('requires valid doubles from each roster before every segment', () => {
+    expect(transitionRelay(fresh(), { type: 'POINT', side: 'HOME' }, rosters).ok).toBe(false);
+    for (const homeLineup of [[], ['h1'], ['h1', 'h1'], ['h1', 'a1'], ['h1', 'h2', 'h3']]) {
+      expect(transitionRelay(fresh(), { ...start, homeLineup }, rosters).ok).toBe(false);
+    }
+    expect(transitionRelay(run(fresh(), start), start, rosters).ok).toBe(false);
+    expect(transitionRelay(fresh(), start, { home: ['h1'], away: rosters.away }).ok).toBe(false);
+  });
+  it('validates correction bounds, continuity and checkpoint winners', () => {
+    let state = run(fresh(), start);
+    for (const [homeScore, awayScore] of [[-1, 0], [1.5, 0], [21, 0], [20, 20], [NaN, 0]]) {
+      expect(transitionRelay(state, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: homeScore!, awayScore: awayScore! }, rosters).ok).toBe(false);
+    }
+    state = score(state, 20, 10);
+    state = score(state, 19, 10); // reopen the latest checkpoint
+    expect(run(state, { type: 'POINT', side: 'HOME' }).segments[0]?.homeScore).toBe(20);
+    state = run(score(state, 20, 10), start);
+    expect(transitionRelay(state, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 19, awayScore: 10 }, rosters).ok).toBe(false);
+    expect(transitionRelay(state, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 19, awayScore: 10 }, rosters).ok).toBe(false);
+  });
+  it('explicitly corrects/reopens normal final results but refuses other terminal writes', () => {
+    let state = score(run(fresh([2]), start), 2, 1);
+    state = score(state, 1, 2);
+    expect(state.winner).toBe('AWAY');
+    state = score(state, 1, 1);
+    expect(state).toMatchObject({ status: 'IN_PROGRESS', winner: null, resultType: null });
+    for (const terminal of [run(state, { type: 'RETIRE', side: 'HOME' }), run(state, { type: 'CANCEL' }), run(fresh(), { type: 'WALKOVER', side: 'AWAY' })]) {
+      expect(transitionRelay(terminal, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 0 }, rosters).ok).toBe(false);
+      expect(transitionRelay(terminal, { type: 'POINT', side: 'HOME' }, rosters).ok).toBe(false);
+    }
+  });
+  it('preserves played scores for retirement, creates no synthetic walkover score', () => {
+    const active = score(run(fresh(), start), 7, 9);
+    expect(run(active, { type: 'RETIRE', side: 'AWAY' })).toMatchObject({ winner: 'HOME', resultType: 'RETIREMENT', segments: active.segments });
+    expect(run(fresh(), { type: 'WALKOVER', side: 'HOME' })).toMatchObject({ winner: 'AWAY', segments: [] });
+    expect(transitionRelay(active, { type: 'WALKOVER', side: 'HOME' }, rosters).ok).toBe(false);
+    expect(transitionRelay(fresh(), { type: 'RETIRE', side: 'HOME' }, rosters).ok).toBe(false);
+    expect(run(score(active, 20, 9), { type: 'RETIRE', side: 'HOME' }).winner).toBe('AWAY');
+  });
+  it('rejects malformed persisted state before transition', () => {
+    const active = run(fresh(), start);
+    for (const invalid of [
+      { ...active, status: 'COMPLETED' as const },
+      { ...active, winner: 'HOME' as const },
+      { ...active, segments: [{ ...active.segments[0]!, segmentNumber: 2 }] },
+      { ...active, segments: [...active.segments, { ...active.segments[0]!, segmentNumber: 2 }] },
+      { ...active, status: 'READY' as const },
+    ]) expect(validateRelayState(invalid, rosters).ok).toBe(false);
+  });
+});

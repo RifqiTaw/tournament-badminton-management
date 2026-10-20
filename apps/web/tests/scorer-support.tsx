@@ -16,6 +16,8 @@ const context = {
   court: { id: 'court-1', name: 'Lapangan 1' },
   homeTeam: { id: 'team-a', displayName: 'Alpha' },
   awayTeam: { id: 'team-b', displayName: 'Bravo' },
+  tie: null,
+  lineup: null,
 };
 
 export const scheduledMatch: ScorerMatch = {
@@ -25,6 +27,8 @@ export const scheduledMatch: ScorerMatch = {
   homeSetsWon: 0, awaySetsWon: 0, revision: 0, sets: [], walkoverAgainstTeamId: null, retiredTeamId: null,
   startedAt: null, completedAt: null,
   scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' },
+  kind: 'SINGLE', parentMatchId: null, rubberNumber: null, rubberDiscipline: null, homeRubbersWon: 0, awayRubbersWon: 0,
+  homeLineup: null, awayLineup: null,
   context,
 };
 

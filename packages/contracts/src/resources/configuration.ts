@@ -118,10 +118,33 @@ export const qualificationConfigurationSchema = z
     (config) => (config.includeBestThirds ? config.bestThirdCount >= 1 : config.bestThirdCount === 0),
     {
       message:
-        'bestThirdCount must be at least 1 when includeBestThirds is true, and 0 when it is false',
+        'Jumlah peringkat ketiga terbaik minimal 1 jika opsi itu aktif, dan 0 jika tidak aktif',
       path: ['bestThirdCount'],
     },
   );
+
+/**
+ * A knockout round's scoring override (Phase 12.1). Keyed by `roundNumber` — the
+ * structural ordinal a bracket round already carries — never by a display label such
+ * as "Semifinal". Only the four tunable set properties are overridable per round;
+ * `decidingSetRules`, `walkoverPolicy` and `retirementPolicy` always come from the
+ * category default `scoring` and cannot vary by round.
+ *
+ * Only shape is checked here (contracts validate shape and range, not coherence —
+ * see the file header). Whether an override's *effective*, resolved rules are
+ * internally coherent (e.g. a cap below an overridden target) needs the category
+ * default to resolve against, so that check lives in the engine's `validateStructure`.
+ */
+export const roundScoringOverrideSchema = z.object({
+  roundNumber: positiveIntSchema,
+  bestOf: positiveIntSchema
+    .refine((value) => value % 2 === 1, { message: 'Jumlah gim (best of) harus ganjil' })
+    .optional(),
+  pointsToWin: positiveIntSchema.optional(),
+  winBy: positiveIntSchema.optional(),
+  maxPoints: z.number().int().min(1).nullable().optional(),
+});
+export type RoundScoringOverride = z.infer<typeof roundScoringOverrideSchema>;
 
 export const knockoutConfigurationSchema = z.object({
   enabled: z.boolean(),
@@ -129,6 +152,14 @@ export const knockoutConfigurationSchema = z.object({
   byePolicy: byePolicySchema,
   seedingStrategy: seedingStrategySchema,
   thirdPlaceMatch: z.boolean(),
+  /** Empty means every knockout round uses the category default `scoring` — today's behaviour. */
+  roundOverrides: z
+    .array(roundScoringOverrideSchema)
+    .default([])
+    .refine(
+      (entries) => new Set(entries.map((entry) => entry.roundNumber)).size === entries.length,
+      { message: 'Satu babak hanya boleh punya satu aturan skor' },
+    ),
 });
 
 export const standingsRulesSchema = z.object({

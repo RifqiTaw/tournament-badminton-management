@@ -72,8 +72,8 @@ test('User A registers, creates Community A, becomes its OWNER, and builds Tourn
     await createCommunity(adminPage, communityAName, `community-a-${suffix}`);
     await adminPage.goto('/communities');
     await expect(adminPage.getByRole('heading', { name: communityAName })).toBeVisible();
-    await expect(adminPage.getByText('OWNER', { exact: true })).toBeVisible();
-    await adminPage.getByRole('link', { name: 'Members', exact: true }).click();
+    await expect(adminPage.getByText('Pemilik', { exact: true })).toBeVisible();
+    await adminPage.getByRole('link', { name: 'Anggota', exact: true }).click();
     await adminPage.waitForURL(/\/communities\/[^/]+$/);
     communityAId = new URL(adminPage.url()).pathname.split('/').pop()!;
   });
@@ -81,50 +81,52 @@ test('User A registers, creates Community A, becomes its OWNER, and builds Tourn
   tournamentSlug = `e2e-tournament-a-${suffix}`;
   await test.step('Admin creates Tournament A', async () => {
     await adminPage.goto('/admin/tournaments');
-    await adminPage.getByRole('button', { name: 'New tournament', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Turnamen baru', exact: true }).click();
     const dialog = adminPage.getByRole('dialog');
-    await dialog.getByLabel('Name').fill(`Tournament A ${suffix}`);
-    await dialog.getByLabel('Slug').fill(tournamentSlug);
-    await dialog.getByRole('button', { name: 'Create tournament', exact: true }).click();
+    await dialog.getByLabel('Nama').fill(`Tournament A ${suffix}`);
+    await dialog.getByLabel('Alamat (slug)').fill(tournamentSlug);
+    await dialog.getByRole('button', { name: 'Buat turnamen', exact: true }).click();
     await adminPage.waitForURL(/\/admin\/tournaments\/[^/]+$/);
     tournamentId = new URL(adminPage.url()).pathname.split('/').pop()!;
   });
 
   await test.step('Admin creates a category', async () => {
     await adminPage.goto(`/admin/tournaments/${tournamentId}/categories`);
-    await adminPage.getByRole('button', { name: 'New category', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Kategori baru', exact: true }).click();
     const dialog = adminPage.getByRole('dialog');
-    await dialog.getByLabel('Name').fill('Singles');
-    await dialog.getByLabel('Minimum teams').fill('4');
-    await dialog.getByRole('button', { name: 'Create category', exact: true }).click();
+    await dialog.getByLabel('Nama').fill('Singles');
+    await dialog.getByLabel('Minimal tim').fill('4');
+    await dialog.getByRole('button', { name: 'Buat kategori', exact: true }).click();
     await expect(adminPage.getByRole('dialog')).toBeHidden();
-    await adminPage.getByRole('link', { name: 'Open category', exact: true }).click();
+    await adminPage.getByRole('link', { name: 'Pilih format', exact: true }).click();
     await adminPage.waitForURL(/\/admin\/categories\/[^/?]+/);
     categoryId = new URL(adminPage.url()).pathname.split('/').pop()!;
   });
 
   await test.step('Admin configures a fast, deterministic two-group format', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=configuration`);
-    const groupStage = adminPage.getByRole('group', { name: /Group stage/ });
-    await groupStage.getByLabel('Group count').fill('2');
-    await groupStage.getByLabel('Teams per group').fill('2');
-    const scoring = adminPage.getByRole('group', { name: /Scoring/ });
-    await scoring.getByLabel('Best of').fill('1');
-    await scoring.getByLabel('Points to win').fill('3');
-    await scoring.getByLabel('Win by').fill('1');
-    await scoring.getByLabel('Maximum points').fill('3');
-    const qualification = adminPage.getByRole('group', { name: /Qualification/ });
-    await qualification.getByLabel('Top per group').fill('1');
-    await adminPage.getByRole('button', { name: 'Save configuration', exact: true }).click();
+    // A category starts without a format: the organiser picks one before any rule appears.
+    await adminPage.getByRole('radio', { name: /Fase grup \+ sistem gugur/ }).check();
+    const groupStage = adminPage.getByRole('group', { name: /^Fase grup/ });
+    await groupStage.getByLabel('Jumlah grup', { exact: true }).fill('2');
+    await groupStage.getByLabel('Tim per grup', { exact: true }).fill('2');
+    const scoring = adminPage.getByRole('group', { name: /^Penilaian/ });
+    await scoring.getByLabel('Jumlah gim (best of)', { exact: true }).fill('1');
+    await scoring.getByLabel('Poin untuk menang', { exact: true }).fill('3');
+    await scoring.getByLabel('Selisih menang', { exact: true }).fill('1');
+    await scoring.getByLabel('Poin maksimal', { exact: true }).fill('3');
+    const qualification = adminPage.getByRole('group', { name: /^Kualifikasi/ });
+    await qualification.getByLabel('Lolos per grup', { exact: true }).fill('1');
+    await adminPage.getByRole('button', { name: 'Simpan pengaturan', exact: true }).click();
     // The success toast is transient; the version badge bump is the durable proof the
     // save round-tripped through the server.
-    await expect(adminPage.getByText('Version 2', { exact: true })).toBeVisible();
+    await expect(adminPage.getByText('Versi 2', { exact: true })).toBeVisible();
   });
 
   await test.step('Admin opens registration', async () => {
     await adminPage.goto(`/admin/tournaments/${tournamentId}`);
-    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Publish', exact: true }));
-    await expect(adminPage.getByText('REGISTRATION OPEN', { exact: false })).toBeVisible();
+    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Buka pendaftaran', exact: true }));
+    await expect(adminPage.getByText('Pendaftaran dibuka', { exact: false }).first()).toBeVisible();
   });
 
   await test.step('Admin creates four master players', async () => {
@@ -135,28 +137,28 @@ test('User A registers, creates Community A, becomes its OWNER, and builds Tourn
   await test.step('Admin registers and confirms each player, materializing a team', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=registrations`);
     for (const fullName of PLAYERS) {
-      await selectDirectoryPlayer(adminPage, 'Player one', fullName);
-      await adminPage.getByRole('button', { name: 'Add registration', exact: true }).click();
+      await selectDirectoryPlayer(adminPage, 'Pemain 1', fullName);
+      await adminPage.getByRole('button', { name: 'Tambah pendaftaran', exact: true }).click();
       const row = adminPage.getByRole('row', { name: new RegExp(fullName) });
       await expect(row).toBeVisible();
-      await confirmDialog(adminPage, row.getByRole('button', { name: 'Confirm', exact: true }));
-      await expect(row.getByText('CONFIRMED', { exact: false })).toBeVisible();
+      await confirmDialog(adminPage, row.getByRole('button', { name: 'Konfirmasi', exact: true }));
+      await expect(row.getByText('Terkonfirmasi', { exact: false })).toBeVisible();
     }
-    await expect(adminPage.getByText('Teams and pairs')).toBeVisible();
-    await expect(adminPage.locator('text=No confirmed teams')).toHaveCount(0);
+    await expect(adminPage.getByText('Tim dan pasangan')).toBeVisible();
+    await expect(adminPage.locator('text=Belum ada tim terkonfirmasi')).toHaveCount(0);
   });
 
   await test.step('Admin creates the stage plan and activates the group draw', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=stages`);
-    await adminPage.getByRole('button', { name: 'Create stage plan', exact: true }).click();
+    await adminPage.getByRole('button', { name: 'Buat rencana babak', exact: true }).click();
     await activateGroupStageWithRandomDraw(adminPage);
     // Activation itself resolves, then the panel awaits its own group/fixture refetch
     // AND a realtime-triggered category refetch that can land in either order — the
     // default 10s can be tight on a freshly-started production server's first few
     // requests (no JIT warmup yet), even though the data itself is correct by the time
     // either refetch actually completes (confirmed against the real network trace).
-    await expect(adminPage.getByRole('heading', { name: 'Groups' })).toBeVisible({ timeout: 20_000 });
-    const fixturesHeading = adminPage.getByRole('heading', { name: 'Generated fixtures' });
+    await expect(adminPage.getByRole('heading', { name: 'Grup', exact: true })).toBeVisible({ timeout: 20_000 });
+    const fixturesHeading = adminPage.getByRole('heading', { name: 'Jadwal pertandingan' });
     await expect(fixturesHeading).toBeVisible();
     await expect(adminPage.getByRole('row').filter({ hasText: 'vs' })).toHaveCount(2);
   });
@@ -176,10 +178,10 @@ test('User B is invited to Community A and joins as ADMIN through the invite lin
 
   await test.step('User B (anonymous) opens the one-time link and sees the invitation preview', async () => {
     await bPage.goto(invitationLink);
-    await expect(bPage.getByRole('heading', { name: `Join ${communityAName}` })).toBeVisible();
-    await expect(bPage.getByText('invited to join as admin', { exact: false })).toBeVisible();
-    await expect(bPage.getByRole('link', { name: 'Sign in', exact: true })).toBeVisible();
-    await expect(bPage.getByRole('link', { name: 'Create account', exact: true })).toBeVisible();
+    await expect(bPage.getByText(`Bergabung ke ${communityAName}`)).toBeVisible();
+    await expect(bPage.getByText('diundang bergabung sebagai admin', { exact: false })).toBeVisible();
+    await expect(bPage.getByRole('link', { name: 'Masuk', exact: true })).toBeVisible();
+    await expect(bPage.getByRole('link', { name: 'Buat akun', exact: true })).toBeVisible();
   });
 
   await test.step('User B registers a new account from the invite (not an existing one) and accepts', async () => {
@@ -188,7 +190,7 @@ test('User B is invited to Community A and joins as ADMIN through the invite lin
 
   await test.step('User B now appears as an ADMIN member of Community A', async () => {
     await expect(bPage.getByRole('heading', { name: communityAName })).toBeVisible();
-    await expect(bPage.getByText('ADMIN', { exact: true })).toBeVisible();
+    await expect(bPage.getByText('Admin', { exact: true }).first()).toBeVisible();
   });
 
   await bContext.close();
@@ -207,7 +209,7 @@ test('User C is invited to Community A, joins as MEMBER, and is assigned to scor
 
   await test.step('User C appears as a MEMBER of Community A', async () => {
     await expect(scorerPage.getByRole('heading', { name: communityAName })).toBeVisible();
-    await expect(scorerPage.getByText('MEMBER', { exact: true })).toBeVisible();
+    await expect(scorerPage.getByText('Anggota', { exact: true }).first()).toBeVisible();
   });
 
   adminToken = await apiLogin(userA.email, userA.password);
@@ -223,15 +225,15 @@ test('User C is invited to Community A, joins as MEMBER, and is assigned to scor
   await test.step('Admin assigns User C as scorer for both group matches', async () => {
     for (const match of groupMatches) {
       await adminPage.goto(`/admin/matches/${match.id}?tournamentId=${tournamentId}`);
-      await adminPage.getByLabel('Scorer').selectOption({ label: `${userC.fullName} · MEMBER` });
-      await adminPage.getByRole('button', { name: 'Assign scorer', exact: true }).click();
-      await expect(adminPage.getByText('Scorer assignment saved.')).toBeVisible();
+      await adminPage.getByRole('combobox', { name: 'Pencatat skor', exact: true }).selectOption({ label: `${userC.fullName} · Anggota` });
+      await adminPage.getByRole('button', { name: 'Simpan pencatat skor', exact: true }).click();
+      await expect(adminPage.getByText('Pencatat skor disimpan.')).toBeVisible();
     }
   });
 
   await test.step('Scorer C sees both assigned matches', async () => {
     await scorerPage.goto('/scorer');
-    await expect(scorerPage.getByRole('link', { name: 'Open match', exact: true })).toHaveCount(2);
+    await expect(scorerPage.getByRole('link', { name: 'Buka pertandingan', exact: true })).toHaveCount(2);
   });
 });
 
@@ -246,40 +248,40 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
 
   await test.step('Scorer C plays group match one point by point to completion', async () => {
     await scorerPage.goto(`/scorer/matches/${groupMatches[0]!.id}`);
-    await scorerPage.getByRole('button', { name: 'Start match', exact: true }).click();
-    await expect(scorerPage.getByText('Match started.')).toBeVisible();
+    await scorerPage.getByRole('button', { name: 'Mulai pertandingan', exact: true }).click();
+    await expect(scorerPage.getByText('Pertandingan dimulai.')).toBeVisible();
     await scorePointsToWin(scorerPage);
   });
 
   await test.step('Admin sees the completed group match live, with no reload', async () => {
-    await expect(adminPage.getByRole('row').filter({ hasText: 'COMPLETED' })).toHaveCount(1, { timeout: 15_000 });
+    await expect(adminPage.getByRole('row').filter({ hasText: 'Selesai' })).toHaveCount(1, { timeout: 15_000 });
   });
 
   await test.step('Scorer C resolves group match two by walkover', async () => {
     await scorerPage.goto(`/scorer/matches/${groupMatches[1]!.id}`);
-    await confirmOutcomeDialog(scorerPage, 'Report walkover');
-    await expect(scorerPage.getByRole('heading', { name: 'Final result' })).toBeVisible();
+    await confirmOutcomeDialog(scorerPage, 'Catat walkover');
+    await expect(scorerPage.getByRole('heading', { name: 'Hasil akhir' })).toBeVisible();
   });
 
   await test.step('Admin sees standings and qualification computed from real results', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=standings`);
-    await expect(adminPage.getByText('Qualification')).toBeVisible();
-    await expect(adminPage.getByText('The domain engine produced the ordered qualifier list.')).toBeVisible();
+    await expect(adminPage.getByRole('heading', { name: 'Kualifikasi', exact: true })).toBeVisible();
+    await expect(adminPage.getByText('Urutan tim yang lolos ke babak gugur.')).toBeVisible();
     const standingsRows = adminPage.getByRole('row').filter({ hasText: /^1/ });
     await expect(standingsRows).toHaveCount(2);
   });
 
   await test.step('Admin completes the group stage and activates the knockout stage', async () => {
     await adminPage.goto(`/admin/categories/${categoryId}?tab=stages`);
-    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Complete group stage', exact: true }));
-    const activateKnockout = adminPage.getByRole('button', { name: 'Activate knockout stage', exact: true });
+    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Selesaikan fase grup', exact: true }));
+    const activateKnockout = adminPage.getByRole('button', { name: 'Aktifkan babak gugur', exact: true });
     await expect(activateKnockout).toBeVisible();
     await confirmDialog(adminPage, activateKnockout);
     // Qualifiers are placed by the category's seeding rules, then generated as shown.
-    await adminPage.getByRole('button', { name: 'Auto (seeding rules)', exact: true }).click();
-    await expect(adminPage.getByText(/Qualifiers to place \(0\)/)).toBeVisible();
-    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Generate bracket', exact: true }));
-    await expect(adminPage.getByText(/Bracket generated/)).toBeVisible({ timeout: 20_000 });
+    await adminPage.getByRole('button', { name: 'Otomatis (aturan unggulan)', exact: true }).click();
+    await expect(adminPage.getByText(/Tim lolos yang belum ditempatkan \(0\)/)).toBeVisible();
+    await confirmDialog(adminPage, adminPage.getByRole('button', { name: 'Buat bagan', exact: true }));
+    await expect(adminPage.getByText(/Bagan dibuat/)).toBeVisible({ timeout: 20_000 });
   });
 
   let finalMatchId = '';
@@ -301,9 +303,9 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
 
   await test.step('Admin assigns User C as scorer for the final', async () => {
     await adminPage.goto(`/admin/matches/${finalMatchId}?tournamentId=${tournamentId}`);
-    await adminPage.getByLabel('Scorer').selectOption({ label: `${userC.fullName} · MEMBER` });
-    await adminPage.getByRole('button', { name: 'Assign scorer', exact: true }).click();
-    await expect(adminPage.getByText('Scorer assignment saved.')).toBeVisible();
+    await adminPage.getByRole('combobox', { name: 'Pencatat skor', exact: true }).selectOption({ label: `${userC.fullName} · Anggota` });
+    await adminPage.getByRole('button', { name: 'Simpan pencatat skor', exact: true }).click();
+    await expect(adminPage.getByText('Pencatat skor disimpan.')).toBeVisible();
   });
 
   // Admin and an anonymous Public viewer both watch the Bracket view before the final is
@@ -312,7 +314,7 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
   // (already shown as a seeded bracket participant) are legitimately present before the
   // match is decided too, so the proof is the champion CARD appearing: exactly one
   // "Champion" text node (the round label) becomes two (the trophy card adds a second).
-  const championText = { admin: adminPage.getByText('Champion', { exact: true }), public: publicPage.getByText('Champion', { exact: true }) };
+  const championText = { admin: adminPage.getByText('Juara', { exact: true }), public: publicPage.getByText('Juara', { exact: true }) };
   await adminPage.goto(`/admin/categories/${categoryId}?tab=bracket`);
   await expect(championText.admin).toHaveCount(1);
   await publicPage.goto(`/tournaments/${tournamentSlug}/category/${categoryId}/bracket`);
@@ -320,8 +322,8 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
 
   await test.step('Scorer C resolves the final by walkover', async () => {
     await scorerPage.goto(`/scorer/matches/${finalMatchId}`);
-    await confirmOutcomeDialog(scorerPage, 'Report walkover');
-    await expect(scorerPage.getByText(`Winner: ${championName}`, { exact: false })).toBeVisible();
+    await confirmOutcomeDialog(scorerPage, 'Catat walkover');
+    await expect(scorerPage.getByText(`Pemenang: ${championName}`, { exact: false })).toBeVisible();
   });
 
   await test.step('Admin sees the champion live on the Bracket tab, with no reload', async () => {
@@ -338,7 +340,7 @@ test('Scorer C plays Tournament A to a decided champion, observed live by Admin 
     await publicPage.goto(`/tournaments/${tournamentSlug}/category/${categoryId}/standings`);
     await expect(publicPage.getByRole('table').first()).toBeVisible();
     await publicPage.goto(`/tournaments/${tournamentSlug}/category/${categoryId}/matches`);
-    await expect(publicPage.getByText('Match details', { exact: false }).first()).toBeVisible();
+    await expect(publicPage.getByText('Detail pertandingan', { exact: false }).first()).toBeVisible();
   });
 
   await scorerContext.close();
@@ -361,11 +363,11 @@ test('Community B, created by an unrelated User D, is isolated from Community A 
 
   await test.step('User D creates Tournament B inside Community B', async () => {
     await dPage.goto('/admin/tournaments');
-    await dPage.getByRole('button', { name: 'New tournament', exact: true }).click();
+    await dPage.getByRole('button', { name: 'Turnamen baru', exact: true }).click();
     const dialog = dPage.getByRole('dialog');
-    await dialog.getByLabel('Name').fill(tournamentBName);
-    await dialog.getByLabel('Slug').fill(`tournament-b-${suffix}`);
-    await dialog.getByRole('button', { name: 'Create tournament', exact: true }).click();
+    await dialog.getByLabel('Nama').fill(tournamentBName);
+    await dialog.getByLabel('Alamat (slug)').fill(`tournament-b-${suffix}`);
+    await dialog.getByRole('button', { name: 'Buat turnamen', exact: true }).click();
     await dPage.waitForURL(/\/admin\/tournaments\/[^/]+$/);
     tournamentBId = new URL(dPage.url()).pathname.split('/').pop()!;
   });
@@ -377,7 +379,7 @@ test('Community B, created by an unrelated User D, is isolated from Community A 
 
   await test.step("Direct navigation to Tournament B's admin page is blocked while User A operates in Community A", async () => {
     await adminPage.goto(`/admin/tournaments/${tournamentBId}`);
-    await expect(adminPage.getByText('Something went wrong', { exact: true })).toBeVisible();
+    await expect(adminPage.getByText('Terjadi kesalahan', { exact: true })).toBeVisible();
     await expect(adminPage.getByText(tournamentBName, { exact: true })).toHaveCount(0);
   });
 

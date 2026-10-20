@@ -3,6 +3,9 @@ import {
   AssignmentMethod,
   BracketSection,
   CategoryStatus,
+  CompetitionMode,
+  MatchKind,
+  TeamMatchFormat,
   Discipline,
   GroupStatus,
   MatchResultType,
@@ -22,6 +25,9 @@ import {
   assignmentMethodSchema,
   bracketSectionSchema,
   categoryStatusSchema,
+  competitionModeSchema,
+  matchKindSchema,
+  teamMatchFormatSchema,
   disciplineSchema,
   groupStatusSchema,
   matchResultTypeSchema,
@@ -53,6 +59,9 @@ const MIRRORED: ReadonlyArray<
   ['TournamentStatus', tournamentStatusSchema as never, TournamentStatus],
   ['CategoryStatus', categoryStatusSchema as never, CategoryStatus],
   ['Discipline', disciplineSchema as never, Discipline],
+  ['CompetitionMode', competitionModeSchema as never, CompetitionMode],
+  ['TeamMatchFormat', teamMatchFormatSchema as never, TeamMatchFormat],
+  ['MatchKind', matchKindSchema as never, MatchKind],
   ['TournamentFormat', tournamentFormatSchema as never, TournamentFormat],
   ['StageType', stageTypeSchema as never, StageType],
   ['StageStatus', stageStatusSchema as never, StageStatus],
@@ -81,7 +90,7 @@ describe('contract enums mirror the engine exactly', () => {
   it('covers every mirrored enum the engine exports', () => {
     // A guard against this list silently falling behind: if the engine gains an
     // enum, add it here and to src/enums.ts.
-    expect(MIRRORED).toHaveLength(16);
+    expect(MIRRORED).toHaveLength(19);
   });
 
   it.each(MIRRORED)('%s accepts every engine value', (_name, schema, domainConst) => {

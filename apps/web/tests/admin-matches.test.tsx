@@ -7,10 +7,10 @@ import { adminApi } from '@/lib/api/admin';
 import { ApiClientError } from '@/lib/api/client';
 import { communitiesApi } from '@/lib/api/communities';
 
-import { category, collection, renderAsAdmin, tournament } from './admin-support';
+import { SINGLE_MATCH, category, collection, renderAsAdmin, tournament } from './admin-support';
 
 const member = { id: 'player-1', fullName: 'A', displayName: null, club: null, city: null, country: null, gradeLabel: null, gradeScheme: null };
-const alpha: AdminTeam = { id: 'team-a', categoryId: 'category-1', displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player: member }], withdrawnAt: null, withdrawalReason: null, registrationId: null };
+const alpha: AdminTeam = { id: 'team-a', categoryId: 'category-1', displayName: 'Alpha', status: 'ACTIVE', seed: 1, clubName: null, members: [{ position: 1, player: member }], roster: null, withdrawnAt: null, withdrawalReason: null, registrationId: null };
 const bravo: AdminTeam = { ...alpha, id: 'team-b', displayName: 'Bravo', seed: 2 };
 
 const match: AdminMatchDetail = {
@@ -19,14 +19,14 @@ const match: AdminMatchDetail = {
   scheduledAt: null, status: 'SCHEDULED', resultType: null, winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0,
   revision: 0, sets: [], walkoverAgainstTeamId: null, retiredTeamId: null, startedAt: null, completedAt: null,
   scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' },
-  assignedScorerId: null,
+  assignedScorerId: null, ...SINGLE_MATCH, homeLineup: null, awayLineup: null,
 };
 
 const court = (id: string, name: string, status: Court['status'] = 'AVAILABLE'): Court => ({ id, name, displayOrder: 0, status });
 const booking = (id: string, overrides: Partial<MatchSummary>): MatchSummary => ({
   id, categoryId: 'category-1', stageId: 'stage-1', groupId: 'group-1', bracketSlotId: null, roundNumber: 1, roundLabel: 'Putaran 1',
   homeTeamId: 'team-x', awayTeamId: 'team-y', courtId: null, scheduledAt: null, status: 'SCHEDULED', resultType: null,
-  winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 0, ...overrides,
+  winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 0, ...SINGLE_MATCH, ...overrides,
 });
 
 /** `datetime-local` text for a local wall-clock time, matching what the page shows. */

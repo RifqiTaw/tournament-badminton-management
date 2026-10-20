@@ -1,27 +1,58 @@
-'use client';
+"use client";
 
-import { scheduleMatchRequestSchema, schedulesClash, type Court, type MatchSummary } from '@tournament/contracts';
-import { AlertTriangle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  adminMatchDetailSchema,
+  scheduleMatchRequestSchema,
+  schedulesClash,
+  type AdminMatchDetail,
+  type AdminTeam,
+  type Court,
+  type MatchSummary,
+} from "@tournament/contracts";
+import { AlertTriangle } from "lucide-react";
+import { useEffect, useState } from "react";
 
-import { Feedback, errorMessage } from '@/components/admin/feedback';
-import { Field, selectClassName } from '@/components/admin/form-field';
-import { loadMatchLookups } from '@/components/admin/matches-view';
-import { useAuth } from '@/components/auth/auth-provider';
-import { PageHeading } from '@/components/page-heading';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Input } from '@/components/ui/input';
-import { ErrorState, LoadingState } from '@/components/ui/states';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { useAdminMutation, useAdminResource } from '@/hooks/use-admin-resource';
-import { useRealtimeInvalidation } from '@/hooks/use-realtime-invalidation';
-import { adminApi } from '@/lib/api/admin';
-import { communitiesApi } from '@/lib/api/communities';
-import { communityRoleLabel, matchStatusLabel } from '@/lib/labels';
+import { RelayPanel } from "@/components/relay-panel";
+import { Feedback, errorMessage } from "@/components/admin/feedback";
+import { Field, selectClassName } from "@/components/admin/form-field";
+import { loadMatchLookups } from "@/components/admin/matches-view";
+import {
+  RubberTieBanner,
+  TieRubbersCard,
+} from "@/components/admin/tie-rubbers-card";
+import { useAuth } from "@/components/auth/auth-provider";
+import { PageHeading } from "@/components/page-heading";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ErrorState, LoadingState } from "@/components/ui/states";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
+import { adminApi } from "@/lib/api/admin";
+import { communitiesApi } from "@/lib/api/communities";
+import { communityRoleLabel, matchStatusLabel } from "@/lib/labels";
+import { rubberTitle } from "@/lib/team-tie";
 
-const OPEN_STATUSES: readonly MatchSummary['status'][] = ['SCHEDULED', 'READY', 'IN_PROGRESS'];
+const OPEN_STATUSES: readonly MatchSummary["status"][] = [
+  "SCHEDULED",
+  "READY",
+  "IN_PROGRESS",
+];
 
 export function MatchDetailView({ matchId }: { matchId: string }) {
   const { api, currentCommunityId } = useAuth();
@@ -30,72 +61,440 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
     // Courts and names come from the match's own category → tournament, so the page
     // works whichever link it was opened from.
     const [members, lookups] = await Promise.all([
-      currentCommunityId ? communitiesApi.members.list(api, currentCommunityId).then((page) => page.data) : Promise.resolve([]),
+      currentCommunityId
+        ? communitiesApi.members
+            .list(api, currentCommunityId)
+            .then((page) => page.data)
+        : Promise.resolve([]),
       loadMatchLookups(api, { categoryId: match.categoryId }),
     ]);
     // The tournament's other bookings and its match length tell which courts are free.
     const [courts, bookings, tournament] = lookups
       ? await Promise.all([
-          adminApi.courts.list(api, lookups.tournamentId).then((page) => page.data),
-          adminApi.matches.list(api, { tournamentId: lookups.tournamentId }).then((page) => page.data),
+          adminApi.courts
+            .list(api, lookups.tournamentId)
+            .then((page) => page.data),
+          adminApi.matches
+            .list(api, { tournamentId: lookups.tournamentId })
+            .then((page) => page.data),
           adminApi.tournaments.get(api, lookups.tournamentId),
         ])
       : [[], [], null];
-    return { match, members, courts, bookings, durationMinutes: tournament?.matchDurationMinutes ?? 30, lookups };
+    // TEAM NORMAL: a tie shows its rubbers, a rubber shows its tie; both need the squads'
+    // rosters to name the players on court. Ordinary matches fetch none of this.
+    const [teams, rubbers, tie] = await Promise.all([
+      match.kind === "SINGLE"
+        ? Promise.resolve<AdminTeam[]>([])
+        : adminApi.teams.list(api, match.categoryId).then((page) => page.data),
+      match.kind === "TIE"
+        ? adminApi.matches
+            .list(api, { parentMatchId: match.id })
+            .then((page) =>
+              Promise.all(page.data.map((rubber) => adminApi.matches.get(api, rubber.id))),
+            )
+        : Promise.resolve<AdminMatchDetail[]>([]),
+      match.kind === "RUBBER" && match.parentMatchId !== null
+        ? adminApi.matches.get(api, match.parentMatchId)
+        : Promise.resolve<AdminMatchDetail | null>(null),
+    ]);
+    return {
+      teams,
+      rubbers,
+      tie,
+      match,
+      members,
+      courts,
+      bookings,
+      durationMinutes: tournament?.matchDurationMinutes ?? 30,
+      lookups,
+    };
   }, [api, currentCommunityId, matchId]);
-  useRealtimeInvalidation({ scope: 'MATCH', id: matchId }, () => { void resource.reload(); }, resource.data?.match.revision);
+  // A tie changes whenever one of its rubbers does, yet its own revision moves only when
+  // its result does, and a rubber's page shows its tie's score: both watch the whole
+  // category and refetch on any event, rather than trusting one match's revision.
+  const teamKind = resource.data !== null && resource.data.match.kind !== "SINGLE";
+  useRealtimeInvalidation(
+    teamKind && resource.data
+      ? { scope: "CATEGORY", id: resource.data.match.categoryId }
+      : { scope: "MATCH", id: matchId },
+    () => {
+      void resource.reload();
+    },
+    teamKind ? undefined : resource.data?.match.revision,
+  );
   const mutation = useAdminMutation();
-  const [courtId, setCourtId] = useState('');
-  const [scheduledAt, setScheduledAt] = useState('');
-  const [scorerId, setScorerId] = useState('');
-  useEffect(() => { if (resource.data) { setCourtId(resource.data.match.courtId ?? ''); setScheduledAt(resource.data.match.scheduledAt ? toLocalInput(resource.data.match.scheduledAt) : ''); setScorerId(resource.data.match.assignedScorerId ?? ''); } }, [resource.data]);
-  if (!resource.data) return resource.error ? <ErrorState description={errorMessage(resource.error)} /> : <LoadingState label="Memuat pertandingan…" />;
-  const { match, courts, bookings, durationMinutes, members, lookups } = resource.data;
-  const team = (id: string | null) => (id === null ? 'Belum ditentukan' : lookups?.teams.get(id) ?? 'Tim tidak dikenal');
-  const courtName = match.courtId ? lookups?.courts.get(match.courtId) ?? 'Lapangan' : 'Belum ada lapangan';
-  const categoryName = lookups?.categories.get(match.categoryId) ?? 'Kategori';
+  const [courtId, setCourtId] = useState("");
+  const [scheduledAt, setScheduledAt] = useState("");
+  const [scorerId, setScorerId] = useState("");
+  useEffect(() => {
+    if (resource.data) {
+      setCourtId(resource.data.match.courtId ?? "");
+      setScheduledAt(
+        resource.data.match.scheduledAt
+          ? toLocalInput(resource.data.match.scheduledAt)
+          : "",
+      );
+      setScorerId(resource.data.match.assignedScorerId ?? "");
+    }
+  }, [resource.data]);
+  if (!resource.data)
+    return resource.error ? (
+      <ErrorState description={errorMessage(resource.error)} />
+    ) : (
+      <LoadingState label="Memuat pertandingan…" />
+    );
+  const { match, courts, bookings, durationMinutes, members, lookups, teams, rubbers, tie } =
+    resource.data;
+  const isTieMatch = match.kind === "TIE";
+  const isRubberMatch = match.kind === "RUBBER";
+  const team = (id: string | null) =>
+    id === null
+      ? "Belum ditentukan"
+      : (lookups?.teams.get(id) ?? "Tim tidak dikenal");
+  const courtName = match.courtId
+    ? (lookups?.courts.get(match.courtId) ?? "Lapangan")
+    : "Belum ada lapangan";
+  const categoryName = lookups?.categories.get(match.categoryId) ?? "Kategori";
 
   const startIso = scheduledAt ? new Date(scheduledAt).toISOString() : null;
-  const others = bookings.filter((booking) => booking.id !== match.id && OPEN_STATUSES.includes(booking.status) && booking.scheduledAt !== null);
-  const range = (iso: string) => `${clock(iso)}–${clock(new Date(new Date(iso).getTime() + durationMinutes * 60_000).toISOString())}`;
+  const others = bookings.filter(
+    (booking) =>
+      booking.id !== match.id &&
+      OPEN_STATUSES.includes(booking.status) &&
+      booking.scheduledAt !== null,
+  );
+  const range = (iso: string) =>
+    `${clock(iso)}–${clock(new Date(new Date(iso).getTime() + durationMinutes * 60_000).toISOString())}`;
   const availability = (court: Court): { usable: boolean; note: string } => {
-    if (court.status === 'UNAVAILABLE') return { usable: false, note: 'ditutup' };
-    const clash = startIso === null ? undefined : others.find((booking) => booking.courtId === court.id && schedulesClash(booking.scheduledAt!, startIso, durationMinutes));
-    if (clash) return { usable: false, note: `terpakai ${range(clash.scheduledAt!)}` };
-    if (court.status === 'IN_USE') return { usable: true, note: 'sedang dipakai sekarang' };
-    return { usable: true, note: startIso === null ? 'tersedia' : 'kosong di jam ini' };
+    if (court.status === "UNAVAILABLE")
+      return { usable: false, note: "ditutup" };
+    const clash =
+      startIso === null
+        ? undefined
+        : others.find(
+            (booking) =>
+              booking.courtId === court.id &&
+              schedulesClash(booking.scheduledAt!, startIso, durationMinutes),
+          );
+    if (clash)
+      return { usable: false, note: `terpakai ${range(clash.scheduledAt!)}` };
+    if (court.status === "IN_USE")
+      return { usable: true, note: "sedang dipakai sekarang" };
+    return {
+      usable: true,
+      note: startIso === null ? "tersedia" : "kosong di jam ini",
+    };
   };
   const selectedCourt = courts.find((court) => court.id === courtId);
-  const selectedAvailability = selectedCourt ? availability(selectedCourt) : null;
-  const teamIds = [match.homeTeamId, match.awayTeamId].filter((id): id is string => id !== null);
-  const teamClash = startIso === null ? undefined : others.find((booking) => schedulesClash(booking.scheduledAt!, startIso, durationMinutes) && [booking.homeTeamId, booking.awayTeamId].some((id) => id !== null && teamIds.includes(id)));
+  const selectedAvailability = selectedCourt
+    ? availability(selectedCourt)
+    : null;
+  const teamIds = [match.homeTeamId, match.awayTeamId].filter(
+    (id): id is string => id !== null,
+  );
+  const teamClash =
+    startIso === null
+      ? undefined
+      : others.find(
+          (booking) =>
+            schedulesClash(booking.scheduledAt!, startIso, durationMinutes) &&
+            [booking.homeTeamId, booking.awayTeamId].some(
+              (id) => id !== null && teamIds.includes(id),
+            ),
+        );
   const freeCount = courts.filter((court) => availability(court).usable).length;
 
-  async function saveSchedule() { const parsed = scheduleMatchRequestSchema.safeParse({ courtId: courtId || null, scheduledAt: startIso }); if (!parsed.success) { await mutation.run(() => Promise.reject(new Error(parsed.error.issues[0]?.message ?? 'Jadwal tidak valid')), ''); return; } const updated = await mutation.run(() => adminApi.matches.schedule(api, match.id, parsed.data), 'Jadwal pertandingan disimpan.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
-  async function assignScorer() { const updated = await mutation.run(() => adminApi.matches.assignScorer(api, match.id, { userId: scorerId || null }), 'Pencatat skor disimpan.'); if (updated) resource.setData({ ...resource.data!, match: updated }); }
+  async function saveSchedule() {
+    const parsed = scheduleMatchRequestSchema.safeParse({
+      courtId: courtId || null,
+      scheduledAt: startIso,
+    });
+    if (!parsed.success) {
+      await mutation.run(
+        () =>
+          Promise.reject(
+            new Error(parsed.error.issues[0]?.message ?? "Jadwal tidak valid"),
+          ),
+        "",
+      );
+      return;
+    }
+    const updated = await mutation.run(
+      () => adminApi.matches.schedule(api, match.id, parsed.data),
+      "Jadwal pertandingan disimpan.",
+    );
+    if (updated) resource.setData({ ...resource.data!, match: updated });
+  }
+  async function assignScorer() {
+    const updated = await mutation.run(
+      () =>
+        adminApi.matches.assignScorer(api, match.id, {
+          userId: scorerId || null,
+        }),
+      "Pencatat skor disimpan.",
+    );
+    if (updated) resource.setData({ ...resource.data!, match: updated });
+  }
 
-  return <><PageHeading eyebrow={`${categoryName} · kelola pertandingan`} title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`} description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString('id-ID') : 'belum dijadwalkan'} · ${courtName}`} action={<Badge variant={match.status === 'IN_PROGRESS' ? 'destructive' : 'default'}>{matchStatusLabel[match.status]}</Badge>} /><div className="grid gap-6 lg:grid-cols-[1fr_360px]"><div className="space-y-6"><Card><CardHeader><CardTitle>Peserta dan hasil</CardTitle></CardHeader><CardContent className="grid gap-3 sm:grid-cols-2"><Stat label="Tim kandang" value={team(match.homeTeamId)} /><Stat label="Tim tamu" value={team(match.awayTeamId)} /><Stat label="Gim" value={`${match.homeSetsWon}–${match.awaySetsWon}`} /><Stat label="Pemenang" value={match.winnerTeamId ? team(match.winnerTeamId) : 'Belum ada'} /></CardContent></Card><Card><CardHeader><CardTitle>Skor per gim</CardTitle></CardHeader><CardContent>{match.sets.length === 0 ? <p className="text-sm text-slate-500">Belum ada gim yang dimainkan.</p> : <Table><TableHeader><TableRow><TableHead>Gim</TableHead><TableHead>Skor</TableHead><TableHead>Status</TableHead><TableHead>Pemenang</TableHead></TableRow></TableHeader><TableBody>{match.sets.map((set) => <TableRow key={set.setNumber}><TableCell>{set.setNumber}</TableCell><TableCell>{set.homeScore}–{set.awayScore}</TableCell><TableCell>{set.status === 'COMPLETED' ? 'Selesai' : 'Berjalan'}</TableCell><TableCell>{set.winner === 'HOME' ? team(match.homeTeamId) : set.winner === 'AWAY' ? team(match.awayTeamId) : '—'}</TableCell></TableRow>)}</TableBody></Table>}</CardContent></Card></div><div className="space-y-6"><Card><CardHeader><CardTitle>Jadwal</CardTitle><CardDescription>Isi jam dulu, lalu pilih lapangan. Lapangan yang ditutup atau sudah terpakai di jam itu tidak bisa dipilih. Satu pertandingan diperkirakan {durationMinutes} menit (bisa diubah di halaman turnamen).</CardDescription></CardHeader><CardContent className="space-y-4">
-    <Field label="Jam main"><Input type="datetime-local" value={scheduledAt} onChange={(event) => setScheduledAt(event.target.value)} /></Field>
-    <Field label="Lapangan" hint={startIso === null ? 'Isi jam main agar bentrok jadwal ikut dicek.' : `${freeCount} dari ${courts.length} lapangan bisa dipakai di jam ini.`}><select className={selectClassName} value={courtId} onChange={(event) => setCourtId(event.target.value)}><option value="">Belum ditentukan</option>{courts.map((court) => { const state = availability(court); return <option key={court.id} value={court.id} disabled={!state.usable && court.id !== courtId}>{court.name} — {state.note}</option>; })}</select></Field>
-    {selectedAvailability && !selectedAvailability.usable && <ScheduleWarning>{selectedCourt!.name} {selectedAvailability.note}. Pilih lapangan lain{selectedCourt!.status === 'UNAVAILABLE' ? ', atau buka lagi lapangan ini di halaman Lapangan' : ' atau ganti jam'}.</ScheduleWarning>}
-    {teamClash && <ScheduleWarning>Salah satu tim sudah dijadwalkan main pukul {range(teamClash.scheduledAt!)} ({lookups?.categories.get(teamClash.categoryId) ?? 'kategori lain'} · {teamClash.roundLabel}).</ScheduleWarning>}
-    <Button className="w-full" disabled={mutation.pending} onClick={() => void saveSchedule()}>Simpan jadwal</Button>
-  </CardContent></Card><Card><CardHeader><CardTitle>Pencatat skor</CardTitle></CardHeader><CardContent className="space-y-4"><Field label="Pencatat skor"><select className={selectClassName} value={scorerId} onChange={(event) => setScorerId(event.target.value)}><option value="">Belum ditentukan</option>{members.map((member) => <option key={member.userId} value={member.userId}>{member.fullName} · {communityRoleLabel[member.role]}</option>)}</select></Field><Button className="w-full" disabled={mutation.pending} onClick={() => void assignScorer()}>Simpan pencatat skor</Button></CardContent></Card><Feedback error={mutation.error} success={mutation.success} /></div></div></>;
+  return (
+    <>
+      <PageHeading
+        eyebrow={`${categoryName} · ${isRubberMatch ? rubberTitle(match) : isTieMatch ? "pertandingan beregu" : "kelola pertandingan"}`}
+        title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`}
+        description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString("id-ID") : "belum dijadwalkan"} · ${courtName}`}
+        action={
+          <Badge
+            variant={match.status === "IN_PROGRESS" ? "destructive" : "default"}
+          >
+            {matchStatusLabel[match.status]}
+          </Badge>
+        }
+      />
+      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
+        <div className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle>Peserta dan hasil</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2">
+              <Stat label="Tim kandang" value={team(match.homeTeamId)} />
+              <Stat label="Tim tamu" value={team(match.awayTeamId)} />
+              <Stat
+                label={match.relay ? "Poin estafet" : isTieMatch ? "Skor partai" : "Gim"}
+                value={
+                  match.relay ? `${match.relay.homeScore}?${match.relay.awayScore}` : isTieMatch
+                    ? `${match.homeRubbersWon}–${match.awayRubbersWon}`
+                    : `${match.homeSetsWon}–${match.awaySetsWon}`
+                }
+              />
+              <Stat
+                label="Pemenang"
+                value={
+                  match.winnerTeamId ? team(match.winnerTeamId) : "Belum ada"
+                }
+              />
+            </CardContent>
+          </Card>
+          {isRubberMatch && tie ? (
+            <RubberTieBanner
+              tie={tie}
+              rubber={match}
+              teamName={team}
+              tournamentId={lookups?.tournamentId ?? null}
+            />
+          ) : null}
+          {match.relay ? <RelayPanel match={match} home={team(match.homeTeamId)} away={team(match.awayTeamId)} pending={mutation.pending} onCommand={async (command, reason) => { await mutation.run(() => api.request('/admin/matches/' + match.id + '/relay', adminMatchDetailSchema, { method: 'POST', auth: true, body: { command, expectedRevision: match.revision, ...(reason ? { reason } : {}) } }), 'Estafet diperbarui'); await resource.reload(); }} /> : isTieMatch ? (
+            <TieRubbersCard
+              api={api}
+              tie={match}
+              rubbers={rubbers}
+              teams={teams}
+              teamName={team}
+              tournamentId={lookups?.tournamentId ?? null}
+              onChanged={() => void resource.reload()}
+            />
+          ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>Skor per gim</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {match.sets.length === 0 ? (
+                <p className="text-sm text-slate-500">
+                  Belum ada gim yang dimainkan.
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Gim</TableHead>
+                      <TableHead>Skor</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Pemenang</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {match.sets.map((set) => (
+                      <TableRow key={set.setNumber}>
+                        <TableCell>{set.setNumber}</TableCell>
+                        <TableCell>
+                          {set.homeScore}–{set.awayScore}
+                        </TableCell>
+                        <TableCell>
+                          {set.status === "COMPLETED" ? "Selesai" : "Berjalan"}
+                        </TableCell>
+                        <TableCell>
+                          {set.winner === "HOME"
+                            ? team(match.homeTeamId)
+                            : set.winner === "AWAY"
+                              ? team(match.awayTeamId)
+                              : "—"}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+          )}
+        </div>
+        <div className="space-y-6">
+          {isRubberMatch ? (
+            <Card>
+              <CardHeader>
+                <CardTitle>Jadwal</CardTitle>
+                <CardDescription>
+                  Partai dimainkan di lapangan dan jam pertandingan beregunya:{" "}
+                  {courtName}, {match.scheduledAt
+                    ? new Date(match.scheduledAt).toLocaleString("id-ID")
+                    : "jam belum dijadwalkan"}
+                  . Ubah jadwalnya di halaman pertandingan beregu.
+                </CardDescription>
+              </CardHeader>
+            </Card>
+          ) : (
+          <Card>
+            <CardHeader>
+              <CardTitle>Jadwal</CardTitle>
+              <CardDescription>
+                Isi jam dulu, lalu pilih lapangan. Lapangan yang ditutup atau
+                sudah terpakai di jam itu tidak bisa dipilih. Satu pertandingan
+                diperkirakan {durationMinutes} menit (bisa diubah di halaman
+                turnamen).
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Field label="Jam main">
+                <Input
+                  type="datetime-local"
+                  value={scheduledAt}
+                  onChange={(event) => setScheduledAt(event.target.value)}
+                />
+              </Field>
+              <Field
+                label="Lapangan"
+                hint={
+                  startIso === null
+                    ? "Isi jam main agar bentrok jadwal ikut dicek."
+                    : `${freeCount} dari ${courts.length} lapangan bisa dipakai di jam ini.`
+                }
+              >
+                <select
+                  className={selectClassName}
+                  value={courtId}
+                  onChange={(event) => setCourtId(event.target.value)}
+                >
+                  <option value="">Belum ditentukan</option>
+                  {courts.map((court) => {
+                    const state = availability(court);
+                    return (
+                      <option
+                        key={court.id}
+                        value={court.id}
+                        disabled={!state.usable && court.id !== courtId}
+                      >
+                        {court.name} — {state.note}
+                      </option>
+                    );
+                  })}
+                </select>
+              </Field>
+              {selectedAvailability && !selectedAvailability.usable && (
+                <ScheduleWarning>
+                  {selectedCourt!.name} {selectedAvailability.note}. Pilih
+                  lapangan lain
+                  {selectedCourt!.status === "UNAVAILABLE"
+                    ? ", atau buka lagi lapangan ini di halaman Lapangan"
+                    : " atau ganti jam"}
+                  .
+                </ScheduleWarning>
+              )}
+              {teamClash && (
+                <ScheduleWarning>
+                  Salah satu tim sudah dijadwalkan main pukul{" "}
+                  {range(teamClash.scheduledAt!)} (
+                  {lookups?.categories.get(teamClash.categoryId) ??
+                    "kategori lain"}{" "}
+                  · {teamClash.roundLabel}).
+                </ScheduleWarning>
+              )}
+              <Button
+                className="w-full"
+                disabled={mutation.pending}
+                onClick={() => void saveSchedule()}
+              >
+                Simpan jadwal
+              </Button>
+            </CardContent>
+          </Card>
+          )}
+          <Card>
+            <CardHeader>
+              <CardTitle>Pencatat skor</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <Field label="Pencatat skor">
+                <select
+                  className={selectClassName}
+                  value={scorerId}
+                  onChange={(event) => setScorerId(event.target.value)}
+                >
+                  <option value="">Belum ditentukan</option>
+                  {members.map((member) => (
+                    <option key={member.userId} value={member.userId}>
+                      {member.fullName} · {communityRoleLabel[member.role]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Button
+                className="w-full"
+                disabled={mutation.pending}
+                onClick={() => void assignScorer()}
+              >
+                Simpan pencatat skor
+              </Button>
+            </CardContent>
+          </Card>
+          <Feedback error={mutation.error} success={mutation.success} />
+        </div>
+      </div>
+    </>
+  );
 }
 
 function ScheduleWarning({ children }: { children: React.ReactNode }) {
-  return <p role="alert" className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"><AlertTriangle className="mt-0.5 size-3.5 shrink-0" /><span>{children}</span></p>;
+  return (
+    <p
+      role="alert"
+      className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"
+    >
+      <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+      <span>{children}</span>
+    </p>
+  );
 }
 
 /** "10.30" in the organiser's local time, matching the datetime input. */
 function clock(iso: string): string {
-  return new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  return new Date(iso).toLocaleTimeString("id-ID", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 /** `datetime-local` wants local wall time, not the UTC slice of an ISO string. */
 function toLocalInput(iso: string): string {
   const date = new Date(iso);
-  const pad = (value: number) => String(value).padStart(2, '0');
+  const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
-function Stat({ label, value }: { label: string; value: string }) { return <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 break-words font-semibold">{value}</p></div>; }
+function Stat({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl bg-slate-50 p-3">
+      <p className="text-xs text-slate-500">{label}</p>
+      <p className="mt-1 break-words font-semibold">{value}</p>
+    </div>
+  );
+}

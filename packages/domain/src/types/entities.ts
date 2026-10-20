@@ -96,6 +96,8 @@ export interface Match {
   /** Who retired, for a retirement. */
   readonly retiredTeamId?: TeamId | null;
   readonly sets: readonly MatchSet[];
+  /** Standings-only relay projection: cumulative points, never synthetic games. */
+  readonly relayScore?: { readonly homeScore: number; readonly awayScore: number };
   /** Frozen at match creation and immutable thereafter (ADR-004). */
   readonly scoringRules: ScoringRules;
   readonly startedAt?: string | null;

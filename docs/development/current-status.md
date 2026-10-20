@@ -27,6 +27,211 @@
   `/admin/players` directory tabs and a directory-backed registration picker with
   quick-create. Migrations `0007` (expand) + `0008` (idempotent backfill); the contract
   migration that drops legacy `players` private columns is still pending.
+- Phase 12.1: per-round knockout scoring overrides — a category's knockout configuration
+  may now carry `roundOverrides`, keyed by the structural `roundNumber` (never a display
+  label), each overriding any subset of `bestOf`/`pointsToWin`/`winBy`/`maxPoints` on top
+  of the category's default `scoring`. Effective rules resolve as category default →
+  round override → match snapshot, exactly as before (ADR-004): `generateBracket` freezes
+  the resolved rules onto each match's `scoringRulesSnapshot` at creation, and
+  `recomputeBracket` never touches that field, so a later recompute cannot disturb rules
+  already frozen onto existing matches. No new migration: `roundOverrides` lives inside
+  the existing `tournament_configurations.knockout` JSONB column. Admin configuration
+  editor gained a per-round override list; the bracket view flags rounds with an active
+  override. Competition Mode, TEAM rosters, and Relay scoring are explicitly out of scope
+  for this phase (see Phase 11.0 investigation notes).
+- Phase 12.2: category competition mode — every category now carries `competitionMode`
+  (`INDIVIDUAL` | `TEAM`, migration `0012`, default `INDIVIDUAL`). Existing categories and
+  every TMS-synced category stay `INDIVIDUAL` (TMS has no concept of this). `TEAM` can be
+  chosen at category creation; group draw and knockout bracket generation refuse it with a
+  clear Indonesian message before doing any work (the group `draw` helper, `bracketPlan`).
+  At this point TEAM registration was also refused — Phase 12.3 (below) replaced that
+  refusal with the real squad-registration flow; draw/bracket/scoring stay refused.
+- Phase 12.3: TEAM roster and registration — a TEAM category's squads register through a
+  new, separate flow that reuses `teams` as the competing unit, parallel to (never mixed
+  with) INDIVIDUAL's pair-based `registrations`/`team_members`. New `team_roster_members`
+  table (migration `0013`) and `tournament_categories.roster_size` column (same migration;
+  configurable per category, enforced by a DB check that every TEAM category has one and
+  every INDIVIDUAL category doesn't). Creating a squad *is* its registration — there is no
+  separate pending/confirm step, since a squad is named on its own rather than derived from
+  its players: `POST /admin/categories/:id/teams` creates the team and its roster
+  atomically (validating the exact configured roster size, no duplicate players within the
+  category, and the category's `maxTeams` capacity); `PUT /admin/teams/:id/roster` replaces
+  a squad's full player list. Both reuse the Global Player Directory (`captureSnapshots`)
+  exactly as INDIVIDUAL registration does, so directory privacy rules and cross-community
+  participation are unchanged. `AdminTeam`/`Team` gained a `roster` field (null for
+  INDIVIDUAL, populated for TEAM; `members` stays exactly as before, now simply empty for
+  TEAM teams). Admin UI: the category creation dialog gained a roster-size field; the
+  category's "Pendaftaran & tim" tab switches entirely to a squad-registration form and
+  squad list for TEAM categories, reusing the existing player-directory picker. Draw,
+  bracket, and scoring remain refused for TEAM until Phase 12.4; no lineup/relay logic
+  exists yet.
+- Phase 12.5: TEAM NORMAL domain and database — a TEAM NORMAL fixture is now a parent
+  **tie** (`matches.kind = 'TIE'`) that occupies the group fixture or bracket slot, plus
+  one **rubber** per configured rubber (`kind = 'RUBBER'`, `parent_match_id` → the tie)
+  that is an ordinary match scored by the unchanged engine. Migration `0014`: `match_kind`
+  and `team_match_format` enums; `tournament_categories.team_match_format` (required iff
+  TEAM, existing TEAM categories backfilled to NORMAL) and `tie_rubbers` (odd-length
+  `[{ discipline }]`, set at creation or before the draw); on `matches`, `kind`,
+  `parent_match_id` (cascade), `rubber_number`, `rubber_discipline`, `home/away_lineup`,
+  `home/away_rubbers_won`. `chk_matches_structure` now gives rubbers no group or bracket
+  linkage, so every existing group/bracket query — standings, bracket view, recompute,
+  champion — sees ties only, with no query rewritten. `uniq_court_in_progress` ignores
+  live ties (only the rubber on court occupies it). Pure domain module `team-tie`:
+  `validateTieRubbers` (odd), `computeTieOutcome` (strict majority; flags an unresolvable
+  tie), `validateLineup`, `overlappingPlayers`, `tieAsStandingsMatch`. Behaviour: rubbers
+  inherit the tie's squads, court and scorer; a lineup (`PUT /admin/matches/:id/lineup`)
+  must fit the rubber's discipline and the squad's registered roster, and is required to
+  start; a player may play several rubbers but never two live ones; the tie goes
+  IN_PROGRESS with its first rubber and completes exactly once, the first time a squad
+  holds a majority — only then is the bracket advanced, and its unstarted rubbers are
+  cancelled as dead (one already on court may finish; it updates the tally, never the
+  winner). Ties accept only walkover/cancel directly (which cancel their open rubbers);
+  scheduling, auto-scheduling and fixture listings are parent-only (`?parentMatchId=`
+  lists a tie's rubbers); scorers' assigned lists show rubbers, never ties; withdrawal
+  forfeits ties, not rubbers. Rosters lock once any stage is under way. Tie before rubber
+  is the lock order on every path. **Standings audit:** a tie's win/loss/match points come
+  from the tie; its set and point metrics are the games and rally points actually played
+  in its completed rubbers (so SET_DIFFERENCE reads as game difference for a TEAM table),
+  rubber wins are stored separately (`*_rubbers_won`) and never in `*_sets_won`, and a tie
+  walkover credits the win only (no synthetic games). There is no rubber-difference
+  tie-breaker yet. Correcting or reopening a rubber of a decided tie, and correcting or
+  reopening a tie, are refused in V1. RELAY categories stay refused at draw and bracket
+  generation. No admin/scorer UI for ties or lineups yet (Phase 12.6).
+- Phase 12.6: TEAM NORMAL admin, scorer and public UI — no migration, no scoring-engine
+  change. Shared display rules live in `lib/team-tie.ts`: a tie's score is always rubbers won
+  (`scoreOf`/`showsScore`), never games, so no list, card or bracket shows a misleading 0–0.
+  **Admin:** a tie's page shows "Skor partai" and a rubber list (status, players, games,
+  winner, link to the rubber) instead of the games table; each unstarted rubber has a lineup
+  form that offers only that squad's registered roster (no duplicate within a side) and calls
+  `PUT /admin/matches/:id/lineup`; a rubber's page shows its tie (link back, tie score) and its
+  lineup, and drops its own schedule card (the API refuses it — the tie owns time and court);
+  match list, stage fixtures and the bracket card show "skor partai" for ties. **Scorer:** the
+  assigned list shows rubbers under their tie with its score, lineup and unplayed state; the
+  scoring screen is the existing one plus a tie panel, with Mulai disabled until both lineups
+  are set. **Public:** list/bracket/group cards and a new tie page (partai score, "tim yang
+  lebih dulu menang N partai", each rubber with players, live game score and a link) and a
+  rubber page with a tie banner; squads list their roster. **Dead rubbers:** a rubber cancelled
+  because its tie was decided reads "Tidak dimainkan" (with why), not "Dibatalkan", and shows
+  no 0–0 result; one still on court says it no longer changes the winner; a walkover tie says
+  its rubbers went unplayed because of the walkover. **Only two small API additions** (both
+  confirmed gaps): scorers cannot read rosters or the parent tie, so `ScorerMatchContext` gained
+  nullable `tie` (round label, status, rubbers won) and `lineup` (player names from the roster
+  snapshot); and a tie's `scheduledAt` now cascades to its rubbers like its court already did.
+  **Realtime:** a tie moves only when its result does while its rubbers change all match long,
+  so tie and rubber pages (admin and public) subscribe to the category and refetch on any event
+  instead of one match's revision; a scorer's rubber screen also joins its tie's room when
+  allowed (non-admin scorers can only join MATCH rooms). Reconnect refetch is the existing
+  hook's. A public tie page refetches 5+N resources and the public API allows 120 requests a
+  minute per IP — and every public page load reaches it from the web server's one address — so
+  `RealtimeRefreshBoundary` gained an optional leading-and-trailing `throttleMs` (default 0, so
+  INDIVIDUAL pages are untouched), set to 4s on TEAM pages. The new Playwright spec
+  (`team-normal-tie.spec.ts`) seeds through the API, then drives admin lineup, scorer scoring
+  and public live updates through the Indonesian UI (the older `community-lifecycle` and
+  `realtime-reconnect` specs were brought up to date in Phase 12.6.1). Known limit: the public
+  API's per-IP budget is shared by all visitors of the web app — see Phase 12.6.1.
+- Phase 12.6.1: regression and public-API hardening — no migration, no production label
+  changed. **Tests/lint:** the two stale web tests were test-side only (the public shell now has
+  several "Masuk" links, so the test checks every one points to `/login`; the TMS dialog's status
+  text and an Indonesian error message were matched loosely/incorrectly) and the four ESLint errors
+  were unused imports (`CourtLines` import, `Globe`/`Link`, `DropdownMenuSeparator`). **E2E:**
+  `helpers.ts`, `community-lifecycle.spec.ts` and `realtime-reconnect.spec.ts` now use the
+  Indonesian UI exactly as users read it (a category starts without a format, so the specs pick
+  "Fase grup + sistem gugur" first; the scorer picker is selected by role because its wrapping
+  `<label>` also contains the option text; the standings heading by role because "Kualifikasi" is
+  also a column header); `actionTimeout` is 15s. **Rate-limit audit:** every `rateLimit` keys on
+  `request.ip`, and the API never set Express `trust proxy`, so behind any proxy every visitor was
+  the proxy's address. The web app's Next.js rewrite forwards only an `X-Forwarded-For` the caller
+  already sent (it does not append the browser's address), server-component fetches forwarded
+  nothing, and Next does not expose the socket address to server components — so in a direct
+  deployment (browser → Next → API) the visitor's address is simply not knowable to the web server,
+  and all server-rendered public traffic shares one bucket (120/min). **Fix (opt-in, nothing
+  trusted by default):** API `TRUST_PROXY` accepts a hop count (1–10) or a comma-separated list of
+  proxy addresses/CIDRs/keywords such as `loopback`; `true` is refused because it would trust any
+  caller. Express then counts trusted hops from the right, so a spoofed leftmost
+  `X-Forwarded-For` entry cannot change the key. Web `FORWARD_CLIENT_IP=true` makes server-side API
+  calls pass on the incoming `X-Forwarded-For`; turn it on only behind an edge proxy that
+  overwrites that header. Deployment guidance: edge proxy → Next → API means web forwarding on and
+  `TRUST_PROXY=2` (edge + Next), or `1` if the browser reaches the API only through the edge; with
+  no edge proxy leave both unset (the shared bucket is a known limit, see risks). Covered by
+  config tests (3), API integration tests (2: spoofed header ignored when untrusted, honoured at
+  the configured hop) and web tests (3). **TEAM NORMAL load:** measured with the public API's own
+  `ratelimit-remaining` header — the whole tie (lineups, three rubbers, decision) leaves about 37
+  of 120 requests used (119 before the viewer, 82 after), thanks to the 4s `throttleMs`; the spec
+  asserts at least 30 remain. A Next streaming quirk renders content twice transiently (hidden
+  segments), so viewer locators in that spec are scoped to `getByRole('main')`. **Validation:**
+  API 84/84, web 106/106 (one `admin-matches` timing flake seen once under load, green on
+  re-runs), web lint/typecheck/build and API/E2E typecheck/lint clean, Playwright 8/8
+  (lifecycle 5, reconnect 1, TEAM NORMAL 2). Environment note: the project's Postgres container
+  does not restart after a machine reboot; `docker start
+  tournament-badminton-management-postgres-1` brings it back.
+
+- Phase 12.7: TEAM RELAY domain and persistence. A relay is one fixture (`matches.kind =
+  'SINGLE'` in a TEAM/RELAY category), with cumulative doubles segments in `relay_segments`;
+  it creates neither child RUBBER matches nor MatchSets. The new pure `relay` module validates
+  positive strictly increasing configurable checkpoints, squad rosters, distinct doubles
+  lineups, cumulative score continuity, and terminal results. Either side reaching the current
+  checkpoint closes that segment; `START_SEGMENT` supplies valid lineups for both sides before
+  another point is accepted. The final checkpoint alone decides a normal winner. Reusing a
+  roster player in later segments is allowed; roster size and segment count are not fixed.
+  **Correction policy:** only the latest segment can be corrected, bounded below by the
+  previous segment's cumulative endpoint. It may reopen that segment or a normally completed
+  final result, but cannot rewrite a segment after later play has started. Walkover is pre-play
+  and creates no synthetic score; retirement preserves cumulative scores, including between
+  segments; cancellation and forfeit results reject further scoring/correction.
+  **Migration `0015_team_relay`:** nullable `tournament_categories.relay_checkpoints` (draft
+  categories can remain unconfigured), immutable per-match checkpoints in `relay_states`, and
+  numbered `relay_segments` with doubles lineups and cumulative endpoints. Includes generated
+  Drizzle snapshot/journal, FK/cascade/uniqueness/range/lineup checks and hand-written SQL
+  predicates/triggers rejecting non-relay state owners and MatchSets in RELAY categories.
+  Domain validation owns cross-segment continuity and roster eligibility; all segment writes
+  must use the aggregate persistence path. `loadRelay` reads under the match's shared lock;
+  `writeRelay` locks the match first, checks its expected revision, validates against registered
+  squad rosters, and atomically commits segments plus match result/timestamps and one revision
+  increment. No independent segment revision exists. Category checkpoint edits do not change
+  existing snapshots. Standalone Zod configuration/segment/state/resource schemas preserve
+  existing category and match wire responses until Phase 12.8 integration.
+  **Validation:** domain 581/581, contracts 299/299, database 24/24 (23 package tests plus the
+  separate migration test), including 26 new relay tests. Typecheck, lint and builds pass for
+  all three packages. The migration test creates an empty temporary database, migrates through
+  0014, seeds existing INDIVIDUAL/TEAM NORMAL categories and a match/set, applies 0015, and
+  proves existing rows survive; a second migrator invocation is harmless. Concurrent writes
+  with the same match revision yield exactly one successful commit. Unrelated repository-wide
+  `git diff --check` finding: pre-existing trailing whitespace in
+  `apps/web/src/components/auth/account-menu.tsx:38`, left untouched. No API endpoints, draw
+  activation, UI, realtime, deployment, or existing scoring-engine changes in this phase.
+
+- Phase 12.8: TEAM RELAY API, UI and E2E integration. Admins configure strictly increasing
+  checkpoints and create group/knockout fixtures with immutable relay snapshots, including future
+  bracket slots. Each relay remains one SINGLE fixture, with no rubbers or MatchSets. Shared admin,
+  scorer and public projections expose cumulative points, checkpoint/segment progress, roster
+  lineups, status and winner; public refresh reuses the category throttle and reconnect/refetch path.
+  Admin/scorer relay commands use the existing pure engine, mandatory expected revisions, match
+  row locks, roster eligibility, tenant/assignment authorization and live team/court locks. Result,
+  segment persistence, audit, snapshot invalidation and bracket advancement commit atomically;
+  Socket.IO invalidations publish after commit, including the downstream fixture.
+  Relay standings count actual cumulative points once, without synthetic games; walkovers have
+  zero played points. Group qualification and knockout advancement consume the same match winner.
+  **Correction policy:** only the latest segment can change before completion, with an audit reason.
+  All terminal relay results are locked at the API boundary, including normally completed results;
+  the old MatchSet correction/reopen endpoints reject relay matches. This deliberately restricts
+  the pure engine's ability to reopen a final segment, protecting qualification and bracket history.
+  Generic bracket recompute and post-generation slot edits are refused for RELAY; manual
+  seeding remains available before generation. This prevents unlocked legacy writes from racing
+  atomic winner advancement.
+  **Operational limit:** squad withdrawal with outstanding relay matches requires settling those
+  fixtures individually through walkover/retirement first; the legacy bulk walkover path is refused.
+  **Migrations:** none added; uses Phase 12.7 migration 0015 and composable aggregate persistence.
+  **Validation:** domain 584/584, contracts 301/301, database 24/24 (including migration
+  preservation), API 89/89, web 113/113. Workspace typecheck/lint and all affected package
+  builds pass. All nine Playwright scenarios pass, including individual lifecycle, reconnect,
+  TEAM NORMAL and the RELAY admin setup/draw/lineup/scorer/public/winner-advancement flow.
+  The new browser test reuses the owner session for its scorer context to avoid exhausting the
+  existing login rate limit across the combined suite. A final focused API test also verifies
+  that legacy bracket recompute cannot rewrite relay advancement.
+  The Windows Playwright process stalled during cleanup after reporting all nine tests OK;
+  it was interrupted, so there is no clean combined-run exit status. Test assertions all passed.
+  Existing unrelated trailing whitespace in auth/account-menu.tsx:38 remains untouched.
+  No deployment or Phase 12.9 work.
 
 ## Current architecture
 
@@ -153,7 +358,8 @@ proves Socket.IO disconnect/reconnect recovery — a scorer's client goes offlin
 elsewhere over plain HTTP while it is disconnected, and reconnecting recovers the authoritative result
 with no manual reload — under the same self-registration model.
 
-All 6 tests now pass under the real `npx playwright test` CLI runner (previously documented as
+(Phase 12.6.1: the suite is now 8 tests — lifecycle 5, reconnect 1, TEAM NORMAL 2 — all passing.)
+All 6 tests then passed under the real `npx playwright test` CLI runner (previously documented as
 hanging indefinitely in this sandbox; that no longer reproduces — plausibly it was related to one of
 the bugs below rather than the sandbox itself, though the original hang was never conclusively root-
 caused, so treat this as "currently resolved," not "explained"). Getting here surfaced three genuine,
@@ -265,16 +471,10 @@ without it explicitly set to `true`, so the refresh cookie can no longer silentl
 
 ## Next phase
 
-The planned Phase 0–10 application scope, including the multi-community migration, is complete: no
-global `ADMIN`/`SCORER` role remains anywhere in the system, public spectators need no account,
-cross-community access is impossible through nested resource ids (proved directly, not just assumed,
-in both the API integration suite and at the Socket.IO layer), the existing tournament engine and its
-test suite are completely untouched, the database migrates cleanly both from empty and from existing
-single-tenant data, and one user genuinely holds different roles in different communities in the E2E
-proof. Further work should focus on production deployment (Phase 11): decide whether to pursue the
-driver-level timestamp fix or add a compile-time/contract-test guard for it, consider the admin
-tab-subscription fix if request volume becomes a real concern in production, and decide on the V1
-membership-permission and dead-nav-link items above if they turn out to matter in practice.
+Phase 12.9 is the next planning boundary. TEAM RELAY integration is complete; confirm the
+Phase 12.9 scope before implementing further work. Completed relay corrections and bulk squad
+withdrawal remain subject to the explicit safety restrictions documented above.
+
 MatchEvent history, exact undo, offline scoring, Redis-backed horizontal realtime scaling, payments,
 community billing, organization hierarchies, and deployment automation remain outside the current
 scope.

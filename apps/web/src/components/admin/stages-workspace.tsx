@@ -40,6 +40,7 @@ import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import { ApiClientError, type ApiClient } from "@/lib/api/client";
 import { label as enumLabel, matchStatusLabel, stageStatusLabel } from "@/lib/labels";
+import { isTie, scoreOf } from "@/lib/team-tie";
 import { cn } from "@/lib/utils";
 
 interface StageData {
@@ -650,7 +651,7 @@ function FixturesView({
                 </TableCell>
                 <TableCell>
                   {match.status === "COMPLETED"
-                    ? `${match.homeSetsWon}–${match.awaySetsWon}`
+                    ? `${scoreOf(match).home}–${scoreOf(match).away}${isTie(match) ? " partai" : ""}`
                     : "—"}
                 </TableCell>
                 <TableCell>
