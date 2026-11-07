@@ -8,3 +8,5 @@ export default async function AdminTournamentDetailPage({
   const { id } = await params;
   return <TournamentDetailView tournamentId={id} />;
 }
+
+// http://localhost:3005/admin/categories/01a0e8d6-2cc3-7264-9bdc-fc33d0cc4b0a

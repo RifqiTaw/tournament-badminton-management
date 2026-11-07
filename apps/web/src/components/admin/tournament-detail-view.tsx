@@ -3,6 +3,7 @@
 import { updateTournamentRequestSchema } from "@tournament/contracts";
 import {
   CalendarRange,
+  Check,
   ListChecks,
   MapPin,
   RefreshCw,
@@ -44,6 +45,14 @@ const TRANSITION_DONE: Record<
   start: "Turnamen dimulai.",
   complete: "Turnamen selesai.",
 };
+
+const TOURNAMENT_PHASES = [
+  { status: "DRAFT", description: "Siapkan detail dan kategori pertandingan." },
+  { status: "REGISTRATION_OPEN", description: "Terima dan verifikasi pendaftaran peserta." },
+  { status: "REGISTRATION_CLOSED", description: "Pastikan tim dan kategori siap bertanding." },
+  { status: "IN_PROGRESS", description: "Pantau pertandingan dan hasil setiap kategori." },
+  { status: "COMPLETED", description: "Seluruh rangkaian turnamen telah selesai." },
+] as const;
 
 export function TournamentDetailView({
   tournamentId,
@@ -301,14 +310,45 @@ export function TournamentDetailView({
           </CardContent>
         </Card>
         <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Tahapan turnamen</CardTitle>
-              <CardDescription>
-                Setiap perpindahan tahap dicek ulang oleh server.
+          <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+            <CardHeader className="gap-3 border-b border-brand-100/60 bg-gradient-to-br from-brand-50 to-white">
+              <div className="flex items-center gap-3">
+                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15"><ListChecks aria-hidden="true" className="size-5" /></span>
+                <div>
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">Progres kompetisi</p>
+                  <CardTitle>Tahapan turnamen</CardTitle>
+                </div>
+              </div>
+              <CardDescription className="leading-relaxed">
+                Ikuti urutan tahapan dan lanjutkan saat turnamen siap.
               </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
+            <CardContent className="space-y-5 p-5 sm:p-6">
+              {tournament.status === "CANCELLED" ? (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4">
+                  <p className="font-semibold text-rose-800">Turnamen dibatalkan</p>
+                  <p className="mt-1 text-sm leading-relaxed text-rose-700">Buka kembali turnamen jika kompetisi akan dilanjutkan.</p>
+                </div>
+              ) : (
+                <ol aria-label="Tahapan turnamen">
+                  {TOURNAMENT_PHASES.map((phase, index) => {
+                    const currentIndex = TOURNAMENT_PHASES.findIndex((item) => item.status === tournament.status);
+                    const active = phase.status === tournament.status;
+                    const complete = index < currentIndex || tournament.status === "COMPLETED";
+                    return (
+                      <li key={phase.status} aria-current={active ? "step" : undefined} className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0">
+                        {index < TOURNAMENT_PHASES.length - 1 ? <span aria-hidden="true" className={`absolute bottom-0 left-4 top-8 w-px ${index < currentIndex ? "bg-brand-300" : "bg-slate-200"}`} /> : null}
+                        <span aria-hidden="true" className={`relative z-10 grid size-8 place-items-center rounded-full text-xs font-bold ring-4 ring-white ${active ? "bg-brand-800 text-white shadow-md shadow-brand-900/15" : complete ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-400"}`}>{complete ? <Check className="size-4" /> : index + 1}</span>
+                        <div className={`min-w-0 rounded-xl px-3 py-2 ${active ? "border border-brand-100 bg-brand-50/70" : "border border-transparent"}`}>
+                          <p className={`text-sm font-semibold ${active || complete ? "text-brand-900" : "text-slate-500"}`}>{tournamentStatusLabel[phase.status]}</p>
+                          {active ? <><p className="mt-1 text-xs leading-relaxed text-slate-600">{phase.description}</p><span className="mt-2 inline-block text-[10px] font-bold uppercase tracking-wider text-brand-700">Tahap saat ini</span></> : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+              <div className="grid gap-2 border-t border-slate-100 pt-4 [&_button]:h-auto [&_button]:min-h-11 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-xl [&_button]:py-2.5">
               {tournament.status === "DRAFT" && (
                 <ConfirmAction
                   label="Buka pendaftaran"
@@ -346,6 +386,7 @@ export function TournamentDetailView({
                 />
               )}
               {!["COMPLETED", "CANCELLED"].includes(tournament.status) && (
+                <div className="mt-2 border-t border-slate-100 pt-3">
                 <ReasonAction
                   label="Batalkan turnamen"
                   title="Batalkan turnamen?"
@@ -354,6 +395,7 @@ export function TournamentDetailView({
                   pending={mutation.pending}
                   onConfirm={(reason) => reasonTransition("cancel", reason)}
                 />
+                </div>
               )}
               {["COMPLETED", "CANCELLED"].includes(tournament.status) && (
                 <ReasonAction
@@ -380,6 +422,7 @@ export function TournamentDetailView({
                   }}
                 />
               )}
+              </div>
             </CardContent>
           </Card>
           <Card>

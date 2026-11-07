@@ -1,7 +1,7 @@
 "use client";
 
 import type { PlayerDirectoryScope } from "@tournament/contracts";
-import { Plus, Search } from "lucide-react";
+import { ArrowUpRight, ClipboardList, Plus, Search, ShieldCheck, Users } from "lucide-react";
 import { useState, type FormEvent } from "react";
 
 import { errorMessage } from "@/components/admin/feedback";
@@ -107,20 +107,21 @@ export function PlayersView() {
           setPage(1);
         }}
       >
-        <TabsList className="mb-4 h-auto flex-wrap justify-start">
+        <TabsList aria-label="Lingkup pemain" className="scrollbar-none mb-5 flex h-auto w-full max-w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-2xl border border-white bg-white/80 p-2 shadow-lg shadow-slate-900/5 sm:gap-2">
           {tabs.map((tab) => (
-            <TabsTrigger key={tab.value} value={tab.value}>
+            <TabsTrigger key={tab.value} value={tab.value} className="group h-auto min-h-11 shrink-0 gap-2 whitespace-nowrap rounded-xl px-4 py-3 font-semibold text-slate-500 hover:bg-brand-50 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 data-[state=active]:bg-brand-800 data-[state=active]:text-white data-[state=active]:shadow-md data-[state=active]:shadow-brand-950/20 lg:flex-1 motion-safe:transition-colors">
+              {tab.value === "ALL" ? <Users aria-hidden="true" className="size-4" /> : tab.value === "MANAGED" ? <ShieldCheck aria-hidden="true" className="size-4" /> : <ClipboardList aria-hidden="true" className="size-4" />}
               {tab.label}
             </TabsTrigger>
           ))}
         </TabsList>
       </Tabs>
       <form
-        className="mb-5 flex max-w-2xl flex-col gap-2 sm:flex-row"
+        className="mb-5 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white/80 p-4 shadow-sm sm:flex-row"
         onSubmit={applyFilters}
       >
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-3 size-4 text-slate-400" />
+          <Search aria-hidden="true" className="absolute left-3 top-3 size-4 text-slate-400" />
           <Input
             aria-label="Cari pemain"
             className="pl-9"
@@ -150,39 +151,52 @@ export function PlayersView() {
           description={tabs.find((tab) => tab.value === scope)?.empty}
         />
       ) : (
-        <Card>
-          <CardContent className="pt-6">
-            <Table>
-              <TableHeader>
-                <TableRow>
+        <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
+            <div className="flex items-center gap-3">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700"><Users aria-hidden="true" className="size-5" /></span>
+              <div>
+                <h2 className="text-lg font-semibold text-slate-900">Direktori pemain</h2>
+                <p className="mt-1 text-xs text-slate-500">{tabs.find((tab) => tab.value === scope)?.label}</p>
+              </div>
+            </div>
+            <Badge variant="outline" className="bg-white">{pagination?.total ?? players.length} pemain</Badge>
+          </div>
+          <CardContent className="p-0">
+            <Table className="min-w-[420px]">
+              <TableHeader className="bg-slate-50/80 text-[11px] uppercase tracking-wider">
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="w-16">No.</TableHead>
                   <TableHead>Pemain</TableHead>
                   <TableHead>Grade</TableHead>
                   <TableHead className="hidden md:table-cell">Klub</TableHead>
                   <TableHead className="hidden lg:table-cell">Lokasi</TableHead>
-                  <TableHead />
+                  <TableHead className="text-right">Aksi</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {players.map((player) => (
-                  <TableRow key={player.id}>
-                    <TableCell>
-                      <p className="font-semibold">
+                {players.map((player, index) => (
+                  <TableRow key={player.id} className="hover:bg-brand-50/30">
+                    <TableCell><span className="flex min-w-8 items-center justify-center rounded-lg bg-slate-100 px-2 py-1.5 text-xs font-semibold tabular-nums text-slate-500">{((pagination?.page ?? page) - 1) * PAGE_SIZE + index + 1}</span></TableCell>
+                    <TableCell className="min-w-48">
+                      <p className="flex flex-wrap items-center gap-2 font-semibold leading-relaxed text-slate-900">
                         {player.displayName || player.fullName}
                         {player.isManagedByActingCommunity && (
-                          <Badge variant="outline" className="ml-2">
+                          <Badge variant="default" className="gap-1">
+                            <ShieldCheck aria-hidden="true" className="size-3" />
                             Dikelola
                           </Badge>
                         )}
                       </p>
                       {player.displayName && (
-                        <p className="text-xs text-slate-500">{player.fullName}</p>
+                        <p className="mt-1 text-xs text-slate-500">{player.fullName}</p>
                       )}
                       {/* The club column is hidden on phones, so it rides under the name. */}
                       <p className="mt-0.5 text-xs text-slate-500 md:hidden">{clubText(player.club)}</p>
                     </TableCell>
                     <TableCell>
                       {player.gradeLabel ? (
-                        <Badge variant="secondary">{player.gradeLabel}</Badge>
+                        <Badge variant="secondary" className="border border-slate-200 bg-white px-3 py-1">{player.gradeLabel}</Badge>
                       ) : (
                         "—"
                       )}
@@ -195,10 +209,13 @@ export function PlayersView() {
                     <TableCell className="text-right">
                       <Button
                         size="sm"
-                        variant="ghost"
+                        variant="outline"
+                        className="min-h-10 gap-2 rounded-xl border-brand-200 bg-white text-brand-800 shadow-sm hover:bg-brand-50"
+                        title={`Buka ${player.displayName || player.fullName}`}
                         onClick={() => setOpenPlayerId(player.id)}
                       >
                         Buka
+                        <ArrowUpRight aria-hidden="true" className="size-4" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -206,7 +223,7 @@ export function PlayersView() {
               </TableBody>
             </Table>
             {pagination && pagination.totalPages > 1 && (
-              <div className="mt-4 flex items-center justify-between text-sm">
+              <div className="flex flex-col gap-3 border-t border-slate-100 bg-slate-50/50 p-4 text-sm sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <span className="text-slate-500">
                   Halaman {pagination.page} dari {pagination.totalPages} ·{" "}
                   {pagination.total} pemain

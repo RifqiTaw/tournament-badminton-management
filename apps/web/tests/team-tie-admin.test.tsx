@@ -69,7 +69,8 @@ describe('admin TEAM NORMAL tie', () => {
     expect(await screen.findByRole('heading', { name: 'Alpha vs Bravo' })).toBeInTheDocument();
     expect(screen.getByText(/Open Singles · pertandingan beregu/)).toBeInTheDocument();
     expect(screen.getByText('Skor partai')).toBeInTheDocument();
-    expect(screen.getByText('1–0')).toBeInTheDocument();
+    expect(screen.getByLabelText('Skor Alpha')).toHaveTextContent('1');
+    expect(screen.getByLabelText('Skor Bravo')).toHaveTextContent('0');
     expect(screen.queryByText('Skor per gim')).not.toBeInTheDocument();
     expect(screen.queryByText('Gim')).not.toBeInTheDocument();
 

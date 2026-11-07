@@ -1,6 +1,6 @@
 import type { BracketView as BracketViewData, CategoryDetail, CategoryStandings, Group, MatchDetail, MatchSummary, Stage, Team, TournamentDetail, TournamentSummary } from '@tournament/contracts';
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { BracketView, CategoryCards, CategoryHeader, CategoryOverview, GroupsView, MatchDetailView, PublicMatches, StandingsView, TournamentList, TournamentOverview } from '@/components/public/public-views';
 import { ErrorState, LoadingState } from '@/components/ui/states';
@@ -23,6 +23,69 @@ const completed: MatchSummary = { ...scheduled, id: 'match-completed', status: '
 const matchDetail: MatchDetail = { ...completed, homeLineup: null, awayLineup: null, sets: [{ setNumber: 1, homeScore: 21, awayScore: 12, status: 'COMPLETED', winner: 'HOME' }, { setNumber: 2, homeScore: 21, awayScore: 17, status: 'COMPLETED', winner: 'HOME' }], walkoverAgainstTeamId: null, retiredTeamId: null, startedAt: '2026-10-01T09:00:00.000Z', completedAt: '2026-10-01T09:35:00.000Z', scoringRules: { pointsToWin: 21, winBy: 2, maxPoints: 30, bestOf: 3, decidingSetRules: null, walkoverPolicy: 'CREDIT_MINIMUM_WIN', retirementPolicy: 'KEEP_PLAYED_SETS' } };
 
 describe('public tournament experience', () => {
+  it('shows live game points separately from completed games and stops live messaging when cancelled', () => {
+    const live: MatchDetail = { ...matchDetail, status: 'IN_PROGRESS', winnerTeamId: null, homeSetsWon: 1, awaySetsWon: 0, sets: [matchDetail.sets[0], { setNumber: 2, homeScore: 14, awayScore: 11, status: 'IN_PROGRESS', winner: null }] };
+    const { rerender } = render(<MatchDetailView match={live} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByRole('status', { name: 'Poin gim 2' })).toHaveTextContent('Alpha: 14');
+    expect(screen.getByRole('status', { name: 'Poin gim 2' })).toHaveTextContent('Bravo: 11');
+    expect(screen.getByLabelText('Alpha: 21 poin')).toBeInTheDocument();
+    expect(screen.queryByText('Gim 3')).not.toBeInTheDocument();
+    expect(screen.getByText('Poin diperbarui otomatis')).toBeInTheDocument();
+    rerender(<MatchDetailView match={{ ...live, status: 'CANCELLED' }} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByText('Skor yang tercatat sebelum pertandingan dibatalkan.')).toBeInTheDocument();
+    expect(screen.queryByText('Poin diperbarui otomatis')).not.toBeInTheDocument();
+  });
+
+  const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  beforeAll(() => {
+    // jsdom does not implement the browser scrolling used by Radix Select.
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  });
+  afterAll(() => {
+    if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  });
+  it('searches players and teams, combines court filters, and displays category links', () => {
+    render(<PublicMatches matches={[scheduled, { ...scheduled, id: 'unassigned', courtId: null }]} teams={teams} courts={tournament.courts} slug={tournament.slug} categories={[category]} />);
+    expect(screen.getAllByRole('link', { name: 'Open Singles' })[0]).toHaveAttribute('href', '/tournaments/city-open/category/category-1');
+    const search = screen.getByRole('searchbox', { name: 'Cari pemain atau tim' });
+    fireEvent.change(search, { target: { value: '  ALICE  ' } });
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
+    fireEvent.click(screen.getByRole('combobox', { name: 'Lapangan' }));
+    fireEvent.click(screen.getByRole('option', { name: 'Belum ditentukan' }));
+    expect(screen.getByRole('link', { name: 'Detail pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/unassigned');
+    fireEvent.change(search, { target: { value: 'nobody' } });
+    expect(screen.getByText('Tidak ada pertandingan yang cocok')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filter' }));
+    expect(search).toHaveValue('');
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
+    fireEvent.change(search, { target: { value: 'bravo' } });
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
+  });
+
+  it('finds a squad member by their display name', () => {
+    const squad = { ...teams[0], members: [], roster: [{ position: 1, player: { ...player('roster-1', 'Rizki Pratama'), displayName: 'Kiki' } }] };
+    render(<PublicMatches matches={[scheduled]} teams={[squad, teams[1]]} courts={tournament.courts} slug={tournament.slug} />);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'kiki' } });
+    expect(screen.getByRole('link', { name: 'Detail pertandingan' })).toBeInTheDocument();
+  });
+
+  it.each(['upcoming', 'completed'] as const)('orders %s by scheduled date and time, with unscheduled matches last', (mode) => {
+    const base = mode === 'completed' ? completed : scheduled;
+    const matches: MatchSummary[] = [
+      { ...base, id: 'no-time', scheduledAt: null },
+      { ...base, id: 'next-day', scheduledAt: '2026-10-02T00:00:00Z' },
+      { ...base, id: 'late', scheduledAt: '2026-10-01T04:00:00Z', status: mode === 'upcoming' ? 'IN_PROGRESS' : 'COMPLETED' },
+      { ...base, id: 'early', scheduledAt: '2026-10-01T00:00:00Z' },
+      { ...base, id: 'same-time', scheduledAt: '2026-10-01T00:00:00Z' },
+    ];
+    render(<PublicMatches matches={matches} teams={teams} courts={tournament.courts} slug={tournament.slug} mode={mode} timezone="Asia/Makassar" />);
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop())).toEqual(['early', 'same-time', 'late', 'next-day', 'no-time']);
+    expect(screen.getAllByText('08.00')).toHaveLength(3);
+    expect(screen.getByText('12.00')).toBeInTheDocument();
+    expect(matches[0].id).toBe('no-time');
+  });
+
   it('renders tournament discovery and its empty state', () => {
     const { rerender } = render(<TournamentList tournaments={[tournament satisfies TournamentSummary]} />);
     expect(screen.getByText('City Open')).toBeInTheDocument();
@@ -47,7 +110,8 @@ describe('public tournament experience', () => {
     render(<><CategoryHeader tournament={tournament} category={category} active="overview" /><CategoryOverview category={category} teams={teams} stages={stages} /></>);
     expect(screen.getByRole('link', { name: 'Klasemen' })).toHaveAttribute('href', '/tournaments/city-open/category/category-1/standings');
     expect(screen.getByText('Berjalan')).toBeInTheDocument();
-    expect(screen.getByText('Alice · North Club')).toBeInTheDocument();
+    expect(screen.getByText('Alice')).toBeInTheDocument();
+    expect(screen.getByText('North Club')).toBeInTheDocument();
   });
 
   it('names a group-stage-only category by its format', () => {

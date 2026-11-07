@@ -52,6 +52,8 @@ export default async function TournamentPage({
           courts={tournament.courts}
           slug={slug}
           mode={active === "results" ? "completed" : "upcoming"}
+          timezone={tournament.timezone}
+          categories={categories}
         />
       );
     }

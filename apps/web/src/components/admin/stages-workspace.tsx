@@ -10,7 +10,7 @@ import {
   type QualificationResult,
   type Qualifier,
 } from "@tournament/contracts";
-import { GripVertical, Shuffle, Trophy, Wand2, X } from "lucide-react";
+import { Check, GitBranch, GripVertical, LayoutGrid, Shuffle, Trophy, Wand2, X } from "lucide-react";
 import Link from "next/link";
 import { useState, type DragEvent, type ReactNode } from "react";
 
@@ -39,7 +39,11 @@ import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import { ApiClientError, type ApiClient } from "@/lib/api/client";
-import { label as enumLabel, matchStatusLabel, stageStatusLabel } from "@/lib/labels";
+import {
+  label as enumLabel,
+  matchStatusLabel,
+  stageStatusLabel,
+} from "@/lib/labels";
 import { isTie, scoreOf } from "@/lib/team-tie";
 import { cn } from "@/lib/utils";
 
@@ -112,10 +116,34 @@ export function StagesWorkspace({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-6">
+      <div className="rounded-3xl border border-slate-200 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 shadow-sm sm:p-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div className="max-w-2xl">
+            <h2 className="flex items-center gap-2 text-lg font-bold text-slate-900"><GitBranch aria-hidden="true" className="size-5 text-brand-700" />Babak & undian</h2>
+            <p className="mt-2 text-sm leading-relaxed text-slate-600">Atur susunan tim, periksa hasil undian, lalu aktifkan babak untuk membuat pertandingan.</p>
+          </div>
+          <Badge variant="outline" className="bg-white">{teams.filter((team) => team.status === "ACTIVE").length} tim aktif</Badge>
+        </div>
+        {stages.length > 0 && (
+          <ol aria-label="Alur babak" className="mt-5 grid gap-3 sm:grid-cols-2">
+            {[...stages].sort((a, b) => a.sequence - b.sequence).map((stage) => (
+              <li key={stage.id} className={cn("flex items-center gap-3 rounded-2xl border p-3", stage.status === "ACTIVE" ? "border-brand-200 bg-brand-50" : "border-slate-200 bg-white")}>
+                <span className={cn("flex size-9 shrink-0 items-center justify-center rounded-xl text-sm font-bold", stage.status === "COMPLETED" ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-600")}>
+                  {stage.status === "COMPLETED" ? <Check aria-label="Selesai" className="size-4" /> : stage.sequence}
+                </span>
+                <div className="min-w-0">
+                  <p className="break-words text-sm font-semibold text-slate-900">{stage.name}</p>
+                  <p className="mt-0.5 text-xs text-slate-500">{stageStatusLabel[stage.status]}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
       <Feedback error={mutation.error} />
       {stages.length === 0 && !category.formatChosen ? (
-        <Card className="border-amber-300">
+        <Card className="rounded-3xl border-amber-200 bg-amber-50/50">
           <CardHeader>
             <CardTitle>Pilih format dulu</CardTitle>
             <CardDescription>
@@ -131,13 +159,13 @@ export function StagesWorkspace({
           </CardContent>
         </Card>
       ) : stages.length === 0 ? (
-        <Card>
+        <Card className="rounded-3xl border-dashed bg-slate-50/50">
           <CardHeader>
             <CardTitle>Belum ada rencana babak</CardTitle>
             <CardDescription>
               Membuat babak sesuai format kategori ini: fase grup lalu sistem
-              gugur, fase grup saja, atau sistem gugur saja. Pastikan tim
-              sudah terkonfirmasi.
+              gugur, fase grup saja, atau sistem gugur saja. Pastikan tim sudah
+              terkonfirmasi.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -185,19 +213,22 @@ function StageHeader({
   description: string;
 }) {
   return (
-    <CardHeader>
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <CardTitle>
+    <CardHeader className="rounded-t-3xl border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5 sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-60">
+          <CardTitle className="flex items-center gap-3">
+            <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+              {stage.type === "GROUP" ? <LayoutGrid aria-hidden="true" className="size-5" /> : <Trophy aria-hidden="true" className="size-5" />}
+            </span>
             {stage.sequence}. {stage.name}
           </CardTitle>
-          <CardDescription>{description}</CardDescription>
+          <CardDescription className="mt-3 max-w-2xl leading-relaxed">{description}</CardDescription>
         </div>
         <Badge variant={stage.status === "ACTIVE" ? "default" : "outline"}>
           {stageStatusLabel[stage.status]}
         </Badge>
       </div>
-      <p className="text-xs text-slate-500">{STATUS_HELP[stage.status]}</p>
+      <p className={cn("mt-3 rounded-xl border px-3 py-2.5 text-xs leading-relaxed", stage.status === "ACTIVE" ? "border-brand-200 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-600")}>{STATUS_HELP[stage.status]}</p>
     </CardHeader>
   );
 }
@@ -247,12 +278,12 @@ function GroupStagePanel({
   }
 
   return (
-    <Card>
+    <Card className="min-w-0 rounded-3xl shadow-sm">
       <StageHeader
         stage={stage}
         description="Setengah kompetisi: setiap tim melawan semua tim lain di grupnya."
       />
-      <CardContent className="space-y-5">
+      <CardContent className="space-y-5 p-4 sm:p-6">
         {stage.status === "PENDING" ? (
           <GroupDrawBoard
             api={api}
@@ -411,10 +442,10 @@ function GroupDrawBoard({
   const targets = Array.from({ length: groupCount }, (_, index) => index);
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
         <p className="text-sm text-slate-600">
-          Seret setiap tim ke grup ({teams.length} tim, {groupCount} grup).
-          Unggulan dan klub ditampilkan agar grup lebih seimbang.
+          Tempatkan {teams.length} tim ke {groupCount} grup dengan menyeret kartu
+          atau memakai pilihan grup pada kartu. Gunakan undian acak untuk susunan awal.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -437,7 +468,11 @@ function GroupDrawBoard({
           </Button>
         </div>
       </div>
-      <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+        <span>{teams.length - unassigned.length} dari {teams.length} tim sudah ditempatkan</span>
+        <Badge variant={unassigned.length === 0 ? "default" : "secondary"}>{unassigned.length === 0 ? "Susunan lengkap" : `${unassigned.length} tim belum masuk grup`}</Badge>
+      </div>
+      <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         <DropColumn
           title={`Belum masuk grup (${unassigned.length})`}
           highlighted={hoverTarget === null}
@@ -445,7 +480,9 @@ function GroupDrawBoard({
           muted
         >
           {unassigned.length === 0 ? (
-            <p className="text-xs text-slate-400">Semua tim sudah ditempatkan.</p>
+            <p className="text-xs text-slate-400">
+              Semua tim sudah ditempatkan.
+            </p>
           ) : (
             unassigned.map((team) => (
               <TeamCard
@@ -458,7 +495,7 @@ function GroupDrawBoard({
             ))
           )}
         </DropColumn>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid min-w-0 gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {targets.map((index) => {
             const members = teams.filter((team) => placed(team.id) === index);
             return (
@@ -487,6 +524,8 @@ function GroupDrawBoard({
         </div>
       </div>
       <Feedback error={mutation.error} />
+      <div className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="max-w-xl text-sm leading-relaxed text-brand-900">Periksa pembagian tim sebelum mengaktifkan. Susunan ini akan disimpan dan aturan babak dikunci.</p>
       <ConfirmAction
         label="Aktifkan fase grup"
         title="Aktifkan fase grup dengan susunan ini?"
@@ -494,6 +533,7 @@ function GroupDrawBoard({
         pending={mutation.pending}
         onConfirm={activate}
       />
+      </div>
     </div>
   );
 }
@@ -520,12 +560,12 @@ function DropColumn({
       role="group"
       aria-label={title}
       className={cn(
-        "min-h-32 space-y-2 rounded-xl border-2 border-dashed p-3 transition-colors",
-        muted ? "border-slate-200 bg-slate-50" : "border-slate-300 bg-white",
+        "min-w-0 min-h-40 space-y-3 rounded-2xl border-2 border-dashed p-3 motion-safe:transition-colors",
+        muted ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-slate-50/40",
         highlighted && "border-brand-500 bg-brand-50",
       )}
     >
-      <p className="text-sm font-semibold text-slate-800">{title}</p>
+      <p className="border-b border-slate-200 pb-3 text-sm font-semibold text-slate-800">{title}</p>
       {children}
     </div>
   );
@@ -549,7 +589,7 @@ function TeamCard({
         event.dataTransfer.setData("text/plain", team.id);
         event.dataTransfer.effectAllowed = "move";
       }}
-      className="flex cursor-grab items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 text-sm shadow-sm active:cursor-grabbing"
+      className="grid min-w-0 cursor-grab grid-cols-[16px_minmax(0,1fr)] items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-sm motion-safe:transition-shadow hover:shadow-md active:cursor-grabbing"
     >
       <GripVertical className="size-4 shrink-0 text-slate-400" />
       <div className="min-w-0 flex-1">
@@ -562,7 +602,7 @@ function TeamCard({
       </div>
       <select
         aria-label={`Pindahkan ${team.displayName}`}
-        className={cn(selectClassName, "h-8 w-28 text-xs")}
+        className={cn(selectClassName, "col-span-2 h-10 w-full text-xs")}
         value={target === null ? "" : String(target)}
         onChange={(event) =>
           onMove(
@@ -598,18 +638,18 @@ function GroupsView({
           .map((group) => (
             <div
               key={group.id}
-              className="rounded-xl border border-slate-200 p-4"
+              className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-sm"
             >
-              <div className="mb-2 flex justify-between">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                 <p className="font-semibold">{group.name}</p>
                 <Badge variant="outline">
                   {GROUP_STATUS_LABEL[group.status]}
                 </Badge>
               </div>
               {group.memberships.map((member) => (
-                <p key={member.teamId} className="text-sm text-slate-600">
-                  {member.position}.{" "}
-                  {teamNames.get(member.teamId) ?? member.teamId}
+                <p key={member.teamId} className="flex items-start gap-3 rounded-lg px-2 py-2 text-sm text-slate-700 odd:bg-slate-50">
+                  <span className="text-xs leading-5 tabular-nums text-slate-400">{member.position}.</span>
+                  <span className="min-w-0 break-words">{teamNames.get(member.teamId) ?? member.teamId}</span>
                 </p>
               ))}
             </div>
@@ -632,8 +672,8 @@ function FixturesView({
       {matches.length === 0 ? (
         <EmptyState title="Belum ada pertandingan" />
       ) : (
-        <Table>
-          <TableHeader>
+        <Table className="min-w-[580px]">
+          <TableHeader className="bg-slate-50 text-xs uppercase tracking-wide">
             <TableRow>
               <TableHead>Putaran</TableHead>
               <TableHead>Pertandingan</TableHead>
@@ -645,11 +685,12 @@ function FixturesView({
             {matches.map((match) => (
               <TableRow key={match.id}>
                 <TableCell>{match.roundLabel}</TableCell>
-                <TableCell>
-                  {teamNames.get(match.homeTeamId ?? "") ?? "Belum ditentukan"} vs{" "}
-                  {teamNames.get(match.awayTeamId ?? "") ?? "Belum ditentukan"}
+                <TableCell className="min-w-52">
+                  <p className="font-medium text-slate-800">{teamNames.get(match.homeTeamId ?? "") ?? "Belum ditentukan"}</p>
+                  <span className="text-[10px] uppercase text-slate-400">vs</span>
+                  <p className="font-medium text-slate-800">{teamNames.get(match.awayTeamId ?? "") ?? "Belum ditentukan"}</p>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap font-semibold tabular-nums">
                   {match.status === "COMPLETED"
                     ? `${scoreOf(match).home}–${scoreOf(match).away}${isTie(match) ? " partai" : ""}`
                     : "—"}
@@ -721,14 +762,14 @@ function KnockoutStagePanel({
   }
 
   return (
-    <Card>
+    <Card className="min-w-0 rounded-3xl shadow-sm">
       <StageHeader
         stage={stage}
         description="Bagan sistem gugur: kalah sekali langsung tersingkir, sampai tersisa satu juara."
       />
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 p-4 sm:p-6">
         {stage.status === "PENDING" && (
-          <div className="space-y-3 rounded-xl bg-slate-50 p-4">
+          <div className="space-y-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 sm:p-5">
             <p className="text-sm text-slate-600">
               {groupStageId
                 ? "Aktifkan setelah fase grup selesai: klasemen akhir menentukan siapa yang lolos (juara grup, runner-up, …)."
@@ -755,8 +796,13 @@ function KnockoutStagePanel({
                     Bagan sudah dibuat · {bracket.data.bracket.size} posisi
                   </p>
                   <p className="text-sm text-brand-800">
-                    {bracket.data.matches.filter((match) => match.status === "COMPLETED").length}{" "}
-                    dari {bracket.data.matches.length} pertandingan gugur selesai.
+                    {
+                      bracket.data.matches.filter(
+                        (match) => match.status === "COMPLETED",
+                      ).length
+                    }{" "}
+                    dari {bracket.data.matches.length} pertandingan gugur
+                    selesai.
                   </p>
                 </div>
               </div>
@@ -790,7 +836,12 @@ function KnockoutStagePanel({
           ) : (
             <EmptyState title="Belum ada bagan" />
           ))}
-        <Feedback error={mutation.error ?? (bracket.error ? errorMessage(bracket.error) : null)} />
+        <Feedback
+          error={
+            mutation.error ??
+            (bracket.error ? errorMessage(bracket.error) : null)
+          }
+        />
       </CardContent>
     </Card>
   );
@@ -804,8 +855,7 @@ function qualifierLabel(
 ): string {
   const group = groupNames.get(qualifier.groupId);
   if (group === undefined) return `Unggulan ${qualifier.seed}`;
-  const rank =
-    RANK_LABEL[qualifier.groupRank - 1] ?? `#${qualifier.groupRank}`;
+  const rank = RANK_LABEL[qualifier.groupRank - 1] ?? `#${qualifier.groupRank}`;
   return `${rank} · ${group}${qualifier.viaBestThird ? " (peringkat terbaik)" : ""}`;
 }
 
@@ -996,7 +1046,7 @@ function BracketPlacementBoard({
           event.dataTransfer.setData("text/plain", teamId);
           event.dataTransfer.effectAllowed = "move";
         }}
-        className="flex cursor-grab items-center gap-2 rounded-lg border border-slate-200 bg-white p-2 text-sm shadow-sm active:cursor-grabbing"
+        className="grid min-w-0 cursor-grab grid-cols-[16px_minmax(0,1fr)] items-center gap-2 rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-sm motion-safe:transition-shadow hover:shadow-md active:cursor-grabbing"
       >
         <GripVertical className="size-4 shrink-0 text-slate-400" />
         <div className="min-w-0 flex-1">
@@ -1007,7 +1057,7 @@ function BracketPlacementBoard({
         </div>
         <select
           aria-label={`Posisi untuk ${teamNames.get(teamId) ?? teamId}`}
-          className={cn(selectClassName, "h-8 w-24 text-xs")}
+          className={cn(selectClassName, "col-span-2 h-10 w-full text-xs")}
           value={slot === null ? "" : String(slot)}
           onChange={(event) =>
             place(
@@ -1029,10 +1079,11 @@ function BracketPlacementBoard({
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-slate-50/80 p-4">
         <p className="text-sm text-slate-600">
-          {qualifiers.length} tim lolos, bagan {size} posisi. Seret setiap tim ke
-          posisi babak pertama; posisi kosong berarti lawannya mendapat bye.
+          {qualifiers.length} tim lolos, bagan {size} posisi. Seret setiap tim
+          ke posisi babak pertama atau gunakan pilihan posisi pada kartu.
+          Posisi kosong berarti lawannya mendapat bye.
         </p>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -1064,7 +1115,7 @@ function BracketPlacementBoard({
           </Button>
         </div>
       </div>
-      <div className="grid gap-4 lg:grid-cols-[280px_1fr]">
+      <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         <DropColumn
           title={`Tim lolos yang belum ditempatkan (${unplaced.length})`}
           highlighted={hoverSlot === null}
@@ -1072,7 +1123,9 @@ function BracketPlacementBoard({
           muted
         >
           {unplaced.length === 0 ? (
-            <p className="text-xs text-slate-400">Semua tim lolos sudah ditempatkan.</p>
+            <p className="text-xs text-slate-400">
+              Semua tim lolos sudah ditempatkan.
+            </p>
           ) : (
             unplaced.map((qualifier) => (
               <div key={qualifier.teamId}>{chip(qualifier.teamId, null)}</div>
@@ -1085,7 +1138,7 @@ function BracketPlacementBoard({
             .map((first) => (
               <div
                 key={first}
-                className="space-y-2 rounded-xl border border-slate-200 bg-white p-3"
+                className="min-w-0 space-y-3 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 shadow-sm"
               >
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                   Babak pertama · pertandingan {(first + 1) / 2}
@@ -1120,6 +1173,8 @@ function BracketPlacementBoard({
         </div>
       </div>
       <Feedback error={mutation.error} />
+      <div className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <p className="max-w-xl text-sm leading-relaxed text-brand-900">Periksa pasangan lawan dan posisi bye. Pertandingan akan dibuat sesuai susunan ini.</p>
       <ConfirmAction
         label="Buat bagan"
         title="Buat bagan sesuai susunan ini?"
@@ -1127,6 +1182,7 @@ function BracketPlacementBoard({
         pending={mutation.pending}
         onConfirm={generate}
       />
+      </div>
     </div>
   );
 }

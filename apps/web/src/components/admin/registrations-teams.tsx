@@ -12,6 +12,7 @@ import {
   type RegistrationPlayerSnapshot,
 } from "@tournament/contracts";
 import { useState } from "react";
+import { ClipboardList, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
 
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
@@ -188,17 +189,19 @@ export function RegistrationsTeams({
 
   return (
     <div className="space-y-6">
-      <Card>
-        <CardHeader>
-          <CardTitle>Tambah pendaftaran</CardTitle>
-          <CardDescription>
-            Pilih pemain dari direktori — pemain dari komunitas mana pun bisa
-            didaftarkan. Server memastikan jumlah pemain tunggal/ganda benar
-            dan tidak ada pemain yang terdaftar dua kali.
+      <Card className="min-w-0 rounded-3xl shadow-sm">
+        <CardHeader className="rounded-t-3xl border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
+          <CardTitle className="flex items-center gap-3">
+            <span className="flex size-10 items-center justify-center rounded-xl bg-brand-100 text-brand-700"><Plus aria-hidden="true" className="size-5" /></span>
+            Tambah pendaftaran
+          </CardTitle>
+          <CardDescription className="max-w-2xl leading-relaxed">
+            Pilih {category.discipline === "DOUBLES" ? "dua pemain untuk satu pasangan" : "satu pemain"} dari direktori, lalu isi pembayaran.
+            Pemain dari komunitas mana pun bisa didaftarkan.
           </CardDescription>
         </CardHeader>
-        <CardContent>
-          <form className="space-y-4" onSubmit={addRegistration}>
+        <CardContent className="p-4 sm:p-6">
+          <form className="space-y-5" onSubmit={addRegistration}>
             <div className="grid gap-4 lg:grid-cols-2">
               <PlayerPicker
                 api={api}
@@ -221,7 +224,7 @@ export function RegistrationsTeams({
                 />
               )}
             </div>
-            <div className="grid gap-4 lg:grid-cols-[160px_1fr_200px]">
+            <div className="grid gap-4 rounded-2xl border border-slate-100 bg-slate-50/70 p-4 md:grid-cols-[200px_1fr]">
               <Field label="Pembayaran">
                 <select
                   className={selectClassName}
@@ -235,7 +238,7 @@ export function RegistrationsTeams({
                   <option value="WAIVED">Dibebaskan</option>
                 </select>
               </Field>
-              <Field label="Catatan">
+              <Field label="Catatan" hint="Opsional, misalnya keterangan pembayaran atau kebutuhan peserta.">
                 <Textarea
                   className="min-h-20"
                   value={form.notes}
@@ -244,39 +247,44 @@ export function RegistrationsTeams({
                   }
                 />
               </Field>
-              <div className="flex items-end">
+            </div>
+              <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                <p className="max-w-lg text-xs leading-relaxed text-slate-500">Setelah ditambahkan, konfirmasi pendaftaran di daftar bawah agar peserta menjadi tim.</p>
                 <Button
-                  className="w-full"
+                  className="w-full shrink-0 gap-2 sm:w-auto"
                   disabled={mutation.pending}
                   type="submit"
                 >
+                  <Plus aria-hidden="true" className="size-4" />
                   {mutation.pending ? "Menambahkan…" : "Tambah pendaftaran"}
                 </Button>
               </div>
-            </div>
           </form>
           <div className="mt-4">
             <Feedback error={mutation.error} success={mutation.success} />
           </div>
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Daftar pendaftaran</CardTitle>
-          <CardDescription>
-            {data.registrations.length} pendaftaran · data pemain disimpan
-            sesuai saat didaftarkan
+      <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+        <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5 sm:p-6">
+          <CardTitle className="flex flex-wrap items-center gap-3">
+            <span className="flex size-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-brand-700"><ClipboardList aria-hidden="true" className="size-5" /></span>
+            Daftar pendaftaran
+            <Badge variant="secondary">{data.registrations.length} pendaftaran</Badge>
+          </CardTitle>
+          <CardDescription className="leading-relaxed">
+            Periksa peserta dan pembayaran, lalu konfirmasi pendaftaran yang siap menjadi tim.
           </CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-4 sm:p-6">
           {data.registrations.some(
             (registration) => registration.importedFrom === "TMS",
           ) && (
             <p className="mb-4 rounded-lg border border-sky-200 bg-sky-50 p-3 text-sm text-sky-900">
               Pendaftaran bertanda <strong>TMS</strong> sudah diverifikasi di
               aplikasi TMS dan langsung menjadi tim. Pergantian pasangan dan
-              pengunduran diri ikut masuk saat &ldquo;Perbarui dari TMS&rdquo; di
-              halaman turnamen. Batalkan pendaftarannya di TMS — jika hanya
+              pengunduran diri ikut masuk saat &ldquo;Perbarui dari TMS&rdquo;
+              di halaman turnamen. Batalkan pendaftarannya di TMS — jika hanya
               dibatalkan di sini, pendaftaran akan masuk lagi saat diperbarui
               selama TMS masih mengonfirmasinya.
             </p>
@@ -284,38 +292,46 @@ export function RegistrationsTeams({
           {data.registrations.length === 0 ? (
             <EmptyState title="Belum ada pendaftaran" />
           ) : (
-            <Table>
-              <TableHeader>
+            <Table className="min-w-[760px]">
+              <TableHeader className="bg-slate-50 text-xs uppercase tracking-wide">
                 <TableRow>
                   <TableHead>Pemain</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead>Pembayaran</TableHead>
-                  <TableHead>Aksi</TableHead>
+                  <TableHead className="w-[300px]">Aksi pendaftaran</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.registrations.map((registration) => (
                   <TableRow key={registration.id}>
-                    <TableCell>
-                      {registration.players.map(snapshotText).join(" / ")}
+                    <TableCell className="min-w-60 align-top">
+                      <div className="space-y-2">
+                        {registration.players.map((player, index) => (
+                          <p key={index} className="flex items-start gap-2 font-medium leading-relaxed text-slate-800">
+                            <span aria-hidden="true" className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-slate-100 text-[10px] text-slate-500">{index + 1}</span>
+                            {snapshotText(player)}
+                          </p>
+                        ))}
+                      </div>
                       {registration.importedFrom === "TMS" && (
-                        <Badge className="ml-2" variant="secondary">
+                        <Badge className="mt-2" variant="secondary">
                           TMS
                         </Badge>
                       )}
                     </TableCell>
                     <TableCell>
-                      <Badge variant="outline">
+                      <Badge variant={registration.status === "CONFIRMED" ? "default" : ["REJECTED", "CANCELLED"].includes(registration.status) ? "destructive" : "secondary"}>
                         {registrationStatusLabel[registration.status]}
                       </Badge>
                     </TableCell>
                     <TableCell>
-                      {registration.importedFrom === "TMS"
+                      <Badge variant={registration.paymentStatus === "PAID" && registration.importedFrom !== "TMS" ? "default" : "outline"}>{registration.importedFrom === "TMS"
                         ? "Diurus di TMS"
-                        : paymentStatusLabel[registration.paymentStatus]}
+                        : paymentStatusLabel[registration.paymentStatus]}</Badge>
                     </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-2">
+                        {["REJECTED", "CANCELLED"].includes(registration.status) && <span className="text-xs text-slate-400">Tidak ada tindakan</span>}
                         {["PENDING", "WAITLISTED"].includes(
                           registration.status,
                         ) && (
@@ -442,7 +458,8 @@ function TeamRosterWorkspace({
         () =>
           Promise.reject(
             new Error(
-              parsed.error.issues[0]?.message ?? "Isi nama skuad dan semua pemain",
+              parsed.error.issues[0]?.message ??
+                "Isi nama skuad dan semua pemain",
             ),
           ),
         "",
@@ -587,7 +604,9 @@ function SquadRow({
               displayName: entry.player.displayName,
               gradeLabel: entry.player.gradeLabel,
               gradeScheme: entry.player.gradeScheme,
-              club: entry.player.club ? { id: null, name: entry.player.club } : null,
+              club: entry.player.club
+                ? { id: null, name: entry.player.club }
+                : null,
               city: entry.player.city,
               country: entry.player.country,
               isManagedByActingCommunity: false,
@@ -625,7 +644,9 @@ function SquadRow({
         <div>
           <div className="flex items-center gap-2">
             <p className="font-semibold">{team.displayName}</p>
-            <Badge variant={team.status === "ACTIVE" ? "default" : "destructive"}>
+            <Badge
+              variant={team.status === "ACTIVE" ? "default" : "destructive"}
+            >
               {teamStatusLabel[team.status]}
             </Badge>
             {team.clubName && <Badge variant="outline">{team.clubName}</Badge>}
@@ -640,7 +661,11 @@ function SquadRow({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="outline" onClick={() => setEditing(!editing)}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setEditing(!editing)}
+          >
             Ubah skuad
           </Button>
           {team.status === "ACTIVE" && (
@@ -711,22 +736,26 @@ function TeamsTable({
   run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
 }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Tim dan pasangan</CardTitle>
-        <CardDescription>
+    <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+      <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
+        <CardTitle className="flex flex-wrap items-center gap-3">
+          <span className="flex size-10 items-center justify-center rounded-xl bg-brand-100 text-brand-700"><ShieldCheck aria-hidden="true" className="size-5" /></span>
+          Tim dan pasangan
+          <Badge variant="outline">{teams.length} tim</Badge>
+        </CardTitle>
+        <CardDescription className="max-w-2xl leading-relaxed">
           Anggota berasal dari pendaftaran yang terkonfirmasi; nama tim,
           unggulan, dan klub tetap bisa diubah.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-4 sm:p-6">
         {teams.length === 0 ? (
           <EmptyState
             title="Belum ada tim terkonfirmasi"
             description="Konfirmasi pendaftaran agar menjadi tim."
           />
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-4">
             {teams.map((team) => (
               <TeamRow
                 key={team.id}
@@ -787,33 +816,40 @@ function TeamRow({
     if (result) await onChanged();
   }
   return (
-    <div className="rounded-xl border border-slate-200 p-4">
-      <div className="flex flex-col justify-between gap-3 sm:flex-row">
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="font-semibold">{team.displayName}</p>
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm motion-safe:transition-shadow hover:shadow-md">
+      <div className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-start sm:p-5">
+        <div className="flex min-w-0 gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-700"><Users aria-hidden="true" className="size-5" /></span>
+          <div className="min-w-0 space-y-2">
+            <p className="break-words font-semibold text-slate-900">{team.displayName}</p>
+          <div className="flex flex-wrap items-center gap-2">
             <Badge
               variant={team.status === "ACTIVE" ? "default" : "destructive"}
             >
               {teamStatusLabel[team.status]}
             </Badge>
             {team.seed && <Badge variant="outline">Unggulan {team.seed}</Badge>}
+            {team.clubName && <Badge variant="secondary">{team.clubName}</Badge>}
           </div>
-          <p className="mt-1 text-sm text-slate-500">
-            {team.members
-              .map(
-                (member) =>
-                  `${member.position}. ${member.player.displayName || member.player.fullName}`,
-              )
-              .join(" · ")}
-          </p>
+          <ul className="space-y-1 text-sm text-slate-600" aria-label="Anggota tim">
+            {team.members.map((member) => (
+              <li key={member.position} className="flex items-start gap-2">
+                <span className="text-xs leading-5 text-slate-400">{member.position}.</span>
+                <span className="break-words">{member.player.displayName || member.player.fullName}</span>
+              </li>
+            ))}
+          </ul>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 flex-wrap gap-2 border-t border-slate-100 pt-3 lg:max-w-xs lg:justify-end lg:border-0 lg:pt-0">
           <Button
             size="sm"
             variant="outline"
+            className="gap-2"
+            aria-expanded={editing}
             onClick={() => setEditing(!editing)}
           >
+            <Pencil aria-hidden="true" className="size-3.5" />
             Ubah
           </Button>
           {team.status === "ACTIVE" && (
@@ -838,7 +874,7 @@ function TeamRow({
         </div>
       </div>
       {editing && (
-        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-4 border-t border-slate-200 bg-slate-50 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[2fr_1fr_2fr]">
           <Field label="Nama tampilan">
             <Input
               value={form.displayName}
@@ -847,7 +883,7 @@ function TeamRow({
               }
             />
           </Field>
-          <Field label="Unggulan">
+          <Field label="Unggulan" hint="Kosongkan jika bukan unggulan.">
             <Input
               min="1"
               type="number"
@@ -857,7 +893,7 @@ function TeamRow({
               }
             />
           </Field>
-          <Field label="Klub">
+          <Field label="Klub" hint="Opsional">
             <Input
               value={form.clubName}
               onChange={(event) =>
@@ -865,9 +901,12 @@ function TeamRow({
               }
             />
           </Field>
+          <div className="flex flex-col gap-2 sm:col-span-2 sm:flex-row sm:justify-end lg:col-span-3">
+          <Button variant="outline" disabled={pending} onClick={() => setEditing(false)}>Tutup</Button>
           <Button disabled={pending} onClick={() => void save()}>
             Simpan tim
           </Button>
+          </div>
         </div>
       )}
     </div>

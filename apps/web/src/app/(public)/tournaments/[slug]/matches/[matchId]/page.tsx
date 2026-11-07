@@ -50,7 +50,9 @@ export default async function MatchPage({
             ? { scope: "CATEGORY", id: match.categoryId }
             : { scope: "MATCH", id: matchId }
         }
-        {...(teamMatch ? { throttleMs: TEAM_REFRESH_GAP_MS } : { revision: match.revision })}
+        {...(teamMatch
+          ? { throttleMs: TEAM_REFRESH_GAP_MS }
+          : { revision: match.revision })}
       >
         <MatchDetailView
           match={match}

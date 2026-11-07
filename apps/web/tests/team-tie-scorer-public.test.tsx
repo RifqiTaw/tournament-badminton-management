@@ -171,7 +171,9 @@ describe('public TEAM NORMAL tie', () => {
 
   it('lists a squad\'s roster instead of an empty pair', () => {
     render(<TeamCards teams={teams} />);
-    expect(screen.getByText(/Home 1, Home 2, Home 3, Home 4/)).toBeInTheDocument();
+    for (const name of ['Home 1', 'Home 2', 'Home 3', 'Home 4']) {
+      expect(screen.getByText(name)).toBeInTheDocument();
+    }
   });
 
   it('shows a tie\'s partai score, each rubber with its players, and the live game', () => {
@@ -237,8 +239,8 @@ describe('public TEAM NORMAL tie', () => {
     };
     render(<BracketView view={bracket} teams={teams} slug="city-open" />);
     expect(screen.getByText('Beregu · skor partai')).toBeInTheDocument();
-    expect(screen.getByText(/Alpha\s+2/)).toBeInTheDocument();
-    expect(screen.getByText(/Bravo\s+1/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Alpha: 2 partai')).toHaveTextContent('2');
+    expect(screen.getByLabelText('Bravo: 1 partai')).toHaveTextContent('1');
     expect(screen.getByRole('link', { name: 'Lihat pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/tie-1');
   });
 });
