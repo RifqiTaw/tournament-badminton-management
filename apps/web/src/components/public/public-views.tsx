@@ -16,7 +16,10 @@ import {
   Activity,
   ArrowRight,
   CalendarDays,
+  Check,
   ClipboardList,
+  Clock3,
+  LayoutGrid,
   MapPin,
   Medal,
   Trophy,
@@ -25,6 +28,7 @@ import {
 import Link from "next/link";
 
 import { PageHeading } from "@/components/page-heading";
+import { PublicMatchFilters } from "@/components/public/public-match-filters";
 import { CourtLines, Shuttlecock } from "@/components/public/court-art";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -46,7 +50,15 @@ import {
   stageStatusLabel,
   tournamentStatusLabel,
 } from "@/lib/labels";
-import { inPlayOrder, isTie, lineupNames, rubberStatus, rubberTitle, scoreOf, showsScore } from "@/lib/team-tie";
+import {
+  inPlayOrder,
+  isTie,
+  lineupNames,
+  rubberStatus,
+  rubberTitle,
+  scoreOf,
+  showsScore,
+} from "@/lib/team-tie";
 
 /** Every status a public badge can show (tournament, category, stage, group, match), in Indonesian. */
 const STATUS_LABEL: Record<string, string> = {
@@ -117,11 +129,7 @@ export function TournamentsHero({
               Pusat informasi turnamen
             </span>
             <h1 className="mt-5 text-4xl font-black leading-[1.05] tracking-tight sm:text-5xl">
-              Ikuti setiap reli,
-              <br />
-              <span className="bg-gradient-to-r from-brand-300 to-accent-300 bg-clip-text text-transparent">
-                dari undian sampai juara.
-              </span>
+              Live Score
             </h1>
             <p className="mt-4 max-w-md text-sm leading-6 text-slate-300 sm:text-base">
               Lihat jadwal, peserta, klasemen, bagan, dan hasil pertandingan
@@ -366,30 +374,34 @@ export function TournamentNavigation({
   active: string;
 }) {
   const links = [
-    { key: "overview", label: "Ringkasan", href: `/tournaments/${slug}` },
+    { key: "overview", label: "Ringkasan", href: `/tournaments/${slug}`, icon: Trophy },
     {
       key: "categories",
+      icon: LayoutGrid,
       label: "Kategori",
       href: `/tournaments/${slug}/categories`,
     },
     {
       key: "matches",
+      icon: Activity,
       label: "Pertandingan",
       href: `/tournaments/${slug}/matches`,
     },
-    { key: "results", label: "Hasil", href: `/tournaments/${slug}/results` },
+    { key: "results", label: "Hasil", href: `/tournaments/${slug}/results`, icon: Medal },
   ];
   return (
     <nav
       aria-label="Bagian turnamen"
-      className="scrollbar-none mb-6 flex gap-2 overflow-x-auto border-b border-stone-200 pb-3"
+      className="scrollbar-none mb-6 flex gap-1 overflow-x-auto rounded-2xl border border-white bg-white/80 p-2 shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up sm:gap-2"
     >
       {links.map((item) => (
         <Link
           key={item.key}
           href={item.href}
-          className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${active === item.key ? "bg-brand-700 text-white" : "text-slate-600 hover:bg-white"}`}
+          aria-current={active === item.key ? "page" : undefined}
+          className={`group flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-3 text-sm font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 sm:flex-1 motion-reduce:transition-none ${active === item.key ? "bg-brand-800 text-white shadow-md shadow-brand-950/20" : "text-slate-500 hover:bg-brand-50 hover:text-brand-800"}`}
         >
+          <item.icon aria-hidden="true" className="size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5" />
           {item.label}
         </Link>
       ))}
@@ -404,35 +416,55 @@ export function TournamentOverview({
   tournament: TournamentDetail;
   categories: CategoryDetail[];
 }) {
+  const details = [
+    { label: "Tanggal", value: dateRange(tournament.startDate, tournament.endDate), icon: CalendarDays },
+    { label: "Tempat", value: tournament.venue ?? "Akan diumumkan", icon: MapPin },
+    { label: "Penyelenggara", value: tournament.organizerName ?? "Tidak dicantumkan", icon: Users },
+    { label: "Zona waktu", value: tournament.timezone, icon: Clock3 },
+  ];
   return (
-    <div className="grid gap-4 lg:grid-cols-[1.2fr_0.8fr]">
-      <Card>
-        <CardHeader>
+    <div className="grid gap-5 lg:grid-cols-[1.2fr_0.8fr]">
+      <Card className="rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+        <CardHeader className="gap-2 p-6 sm:p-8">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">Detail acara</p>
           <CardTitle>Informasi turnamen</CardTitle>
+          <CardDescription>Waktu, lokasi, dan penyelenggara dalam satu tempat.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 sm:grid-cols-2">
-          <Info
-            label="Tanggal"
-            value={dateRange(tournament.startDate, tournament.endDate)}
-          />
-          <Info label="Tempat" value={tournament.venue ?? "Akan diumumkan"} />
-          <Info
-            label="Penyelenggara"
-            value={tournament.organizerName ?? "Tidak dicantumkan"}
-          />
-          <Info label="Zona waktu" value={tournament.timezone} />
+        <CardContent className="grid gap-5 px-6 pb-6 sm:grid-cols-2 sm:px-8 sm:pb-8">
+          {details.map((detail) => (
+            <div key={detail.label} className="flex min-w-0 items-start gap-3">
+              <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-brand-50 text-brand-700 ring-1 ring-brand-100/70">
+                <detail.icon aria-hidden="true" className="size-4" />
+              </span>
+              <div className="min-w-0 break-words">
+                <Info label={detail.label} value={detail.value} />
+              </div>
+            </div>
+          ))}
         </CardContent>
       </Card>
-      <Card>
-        <CardHeader>
-          <CardTitle>Kompetisi</CardTitle>
-          <CardDescription>
+      <Card className="relative isolate flex flex-col overflow-hidden rounded-3xl border-brand-900 bg-gradient-to-br from-brand-900 to-slate-950 text-white shadow-xl shadow-brand-950/15 motion-safe:animate-fade-up motion-safe:[animation-delay:100ms]">
+        <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-10 -z-10 size-56 text-white/5">
+          <CourtLines className="size-full rotate-12" />
+        </div>
+        <CardHeader className="p-6 sm:p-8">
+          <p className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-brand-300">Arena turnamen</p>
+          <CardTitle className="text-white">Kompetisi</CardTitle>
+          <CardDescription className="text-brand-100/80">
             Kategori dan lapangan yang dipublikasikan.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid grid-cols-2 gap-3">
-          <Info label="Kategori" value={String(categories.length)} />
-          <Info label="Lapangan" value={String(tournament.courts.length)} />
+        <CardContent className="mt-auto grid grid-cols-2 gap-3 px-6 pb-6 sm:px-8 sm:pb-8">
+          {[
+            { label: "Kategori", value: categories.length, icon: LayoutGrid },
+            { label: "Lapangan", value: tournament.courts.length, icon: MapPin },
+          ].map((stat) => (
+            <div key={stat.label} className="rounded-2xl border border-white/10 bg-white/5 p-4">
+              <stat.icon aria-hidden="true" className="mb-3 size-5 text-accent-300" />
+              <p className="text-4xl font-bold tracking-tight tabular-nums">{stat.value}</p>
+              <p className="mt-1 text-sm text-brand-100/80">{stat.label}</p>
+            </div>
+          ))}
         </CardContent>
       </Card>
     </div>
@@ -454,32 +486,45 @@ export function CategoryCards({
       />
     );
   return (
-    <div className="grid gap-4 md:grid-cols-2">
-      {categories.map((category) => (
-        <Card key={category.id}>
-          <CardHeader>
-            <div className="flex justify-between gap-3">
-              <div>
-                <CardTitle>{category.name}</CardTitle>
-                <CardDescription>
+    <div className="grid gap-5 md:grid-cols-2">
+      {categories.map((category, index) => (
+        <Card
+          key={category.id}
+          style={{ animationDelay: `${Math.min(index, 5) * 60}ms` }}
+          className="group relative flex min-w-0 flex-col overflow-hidden rounded-3xl border-slate-200/80 shadow-lg shadow-slate-900/5 transition-shadow duration-300 hover:shadow-xl hover:shadow-brand-900/15 focus-within:ring-2 focus-within:ring-brand-500 motion-safe:animate-fade-up motion-reduce:transition-none"
+        >
+          <div aria-hidden="true" className="h-1 bg-gradient-to-r from-brand-700 via-brand-400 to-accent-300" />
+          <CardHeader className="gap-5 bg-gradient-to-br from-brand-50/70 via-white to-white">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span className="grid size-12 place-items-center rounded-2xl border border-brand-100 bg-white text-brand-700 shadow-sm motion-safe:transition-transform motion-safe:duration-300 motion-safe:group-hover:-rotate-6 motion-safe:group-hover:scale-105">
+                <Shuttlecock aria-hidden="true" className="size-7" />
+              </span>
+              <StatusBadge status={category.status} />
+            </div>
+            <div className="min-w-0">
+                <p className="mb-1 text-xs font-bold uppercase tracking-widest text-brand-700">{category.code}</p>
+                <CardTitle className="break-words text-xl">{category.name}</CardTitle>
+                <CardDescription className="mt-2">
                   {disciplineLabel[category.discipline]} ·{" "}
                   {formatText(category)}
                 </CardDescription>
-              </div>
-              <StatusBadge status={category.status} />
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <p className="text-sm text-slate-600">
-              {category.formatSummary.scoring}
-            </p>
-            <p className="flex items-center gap-2 text-sm text-slate-600">
-              <Users className="size-4" />
-              {category.confirmedTeams} tim terkonfirmasi
-            </p>
-            <Button asChild variant="outline" className="w-full">
+          <CardContent className="flex flex-1 flex-col gap-5">
+            <div className="space-y-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-4">
+              <p className="flex items-start gap-2.5 text-sm text-slate-600">
+                <Trophy aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand-700" />
+                {category.formatSummary.scoring}
+              </p>
+              <p className="flex items-center gap-2.5 text-sm font-medium text-slate-700">
+                <Users aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                {category.confirmedTeams} tim terkonfirmasi
+              </p>
+            </div>
+            <Button asChild variant="outline" className="mt-auto min-h-11 w-full justify-between rounded-xl border-brand-200 bg-white text-brand-800 hover:border-brand-700 hover:bg-brand-700 hover:text-white motion-reduce:transition-none">
               <Link href={`/tournaments/${slug}/category/${category.id}`}>
                 Buka kategori
+                <ArrowRight aria-hidden="true" className="size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:translate-x-1" />
               </Link>
             </Button>
           </CardContent>
@@ -499,25 +544,31 @@ export function CategoryHeader({
   active: string;
 }) {
   const root = `/tournaments/${tournament.slug}/category/${category.id}`;
-  const sections = ["overview", "groups", "standings", "matches", "bracket"];
+  const sections = [
+    { key: "overview", icon: LayoutGrid },
+    { key: "groups", icon: Users },
+    { key: "standings", icon: Medal },
+    { key: "matches", icon: Activity },
+    { key: "bracket", icon: Trophy },
+  ];
   return (
     <>
-      <div className="mb-5">
+      <div className="mb-6 motion-safe:animate-fade-up">
         <Link
           href={`/tournaments/${tournament.slug}/categories`}
-          className="text-sm font-semibold text-brand-800 hover:underline"
+          className="inline-flex rounded-lg text-sm font-semibold text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           ← {tournament.name}
         </Link>
-        <div className="mt-3 flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <p className="text-sm font-semibold uppercase tracking-wide text-brand-700">
+        <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">
               {category.code}
             </p>
-            <h1 className="text-3xl font-black tracking-tight">
+            <h1 className="mt-2 break-words text-3xl font-black tracking-tight sm:text-4xl">
               {category.name}
             </h1>
-            <p className="mt-1 text-slate-600">
+            <p className="mt-3 text-sm leading-relaxed text-slate-500 sm:text-base">
               {disciplineLabel[category.discipline]} · {formatText(category)}
             </p>
           </div>
@@ -526,15 +577,17 @@ export function CategoryHeader({
       </div>
       <nav
         aria-label="Bagian kategori"
-        className="scrollbar-none mb-6 flex gap-2 overflow-x-auto border-b border-stone-200 pb-3"
+        className="scrollbar-none mb-6 flex gap-1 overflow-x-auto rounded-2xl border border-white bg-white/80 p-2 shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up sm:gap-2"
       >
         {sections.map((section) => (
           <Link
-            key={section}
-            href={section === "overview" ? root : `${root}/${section}`}
-            className={`whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium ${active === section ? "bg-brand-700 text-white" : "text-slate-600 hover:bg-white"}`}
+            key={section.key}
+            href={section.key === "overview" ? root : `${root}/${section.key}`}
+            aria-current={active === section.key ? "page" : undefined}
+            className={`group flex min-h-11 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-4 py-3 text-sm font-semibold transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 sm:flex-1 motion-reduce:transition-none ${active === section.key ? "bg-brand-800 text-white shadow-md shadow-brand-950/20" : "text-slate-500 hover:bg-brand-50 hover:text-brand-800"}`}
           >
-            {CATEGORY_SECTION_LABEL[section]}
+            <section.icon aria-hidden="true" className="size-4 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5" />
+            {CATEGORY_SECTION_LABEL[section.key]}
           </Link>
         ))}
       </nav>
@@ -552,41 +605,62 @@ export function CategoryOverview({
   stages: Stage[];
 }) {
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <div className="grid gap-4 md:grid-cols-3">
-        <InfoCard title="Penilaian" value={category.formatSummary.scoring} />
-        <InfoCard
-          title="Fase grup"
-          value={category.formatSummary.groupStage ?? "Tidak dipakai"}
-        />
-        <InfoCard
-          title="Sistem gugur"
-          value={category.formatSummary.knockout ?? "Tidak dipakai"}
-        />
+        {[
+          { title: "Penilaian", value: category.formatSummary.scoring, icon: ClipboardList },
+          { title: "Fase grup", value: category.formatSummary.groupStage ?? "Tidak dipakai", icon: Users },
+          { title: "Sistem gugur", value: category.formatSummary.knockout ?? "Tidak dipakai", icon: Trophy },
+        ].map((item, index) => (
+          <Card key={item.title} style={{ animationDelay: `${index * 70}ms` }} className={`rounded-3xl shadow-lg motion-safe:animate-fade-up ${index === 0 ? "border-brand-900 bg-gradient-to-br from-brand-900 to-slate-950 text-white shadow-brand-950/15" : "border-white shadow-slate-900/5"}`}>
+            <CardHeader className="gap-4">
+              <span className={`grid size-11 place-items-center rounded-2xl ${index === 0 ? "bg-white/10 text-accent-300 ring-1 ring-white/10" : "bg-brand-50 text-brand-700 ring-1 ring-brand-100"}`}>
+                <item.icon aria-hidden="true" className="size-5" />
+              </span>
+              <div>
+                <CardTitle>{item.title}</CardTitle>
+                <CardDescription className={`mt-2 leading-relaxed ${index === 0 ? "text-brand-100/80" : "text-slate-500"}`}>{item.value}</CardDescription>
+              </div>
+            </CardHeader>
+          </Card>
+        ))}
       </div>
-      <Card>
-        <CardHeader>
-          <CardTitle>Babak kompetisi</CardTitle>
+      <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+        <CardHeader className="gap-2 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 to-white sm:p-8">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">Alur pertandingan</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <CardTitle className="text-xl">Babak kompetisi</CardTitle>
+            <span className="rounded-full border border-brand-100 bg-white px-3 py-1 text-xs font-semibold text-brand-800">{stages.filter((stage) => stage.status === "COMPLETED").length} dari {stages.length} babak selesai</span>
+          </div>
+          <CardDescription>Ikuti tahapan dan status setiap babak kategori ini.</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-2">
+        <CardContent className="p-5 sm:p-8">
           {stages.length === 0 ? (
-            <p className="text-sm text-slate-500">
+            <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
               Babak belum dipublikasikan.
             </p>
           ) : (
-            stages.map((stage) => (
-              <div key={stage.id} className="rounded-xl bg-slate-50 p-4">
-                <div className="flex justify-between gap-2">
-                  <strong>
-                    {stage.sequence}. {stage.name}
-                  </strong>
-                  <StatusBadge status={stage.status} />
-                </div>
-                <p className="mt-1 text-sm text-slate-500">
-                  {stage.type === "GROUP" ? "Fase grup" : "Sistem gugur"}
-                </p>
-              </div>
-            ))
+            <ol aria-label="Urutan babak kompetisi">
+              {[...stages].sort((a, b) => a.sequence - b.sequence).map((stage, index) => (
+                <li key={stage.id} aria-current={stage.status === "ACTIVE" ? "step" : undefined} className="relative grid grid-cols-[2.5rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0 sm:gap-5">
+                  {index < stages.length - 1 ? <span aria-hidden="true" className="absolute bottom-0 left-5 top-10 w-px bg-brand-100" /> : null}
+                  <span className={`relative z-10 grid size-10 place-items-center rounded-full text-sm font-bold ring-4 ring-white ${stage.status === "ACTIVE" ? "bg-brand-800 text-white shadow-lg shadow-brand-900/20" : stage.status === "COMPLETED" ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-500"}`} aria-label={`Babak ${stage.sequence}`}>
+                    {stage.status === "COMPLETED" ? <Check aria-hidden="true" className="size-4" /> : stage.sequence}
+                  </span>
+                  <div className={`min-w-0 rounded-2xl border p-4 sm:p-5 ${stage.status === "ACTIVE" ? "border-brand-200 bg-brand-50/70 shadow-md shadow-brand-900/5" : "border-slate-100 bg-slate-50/70"}`}>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">Tahap {stage.sequence}</p>
+                        <h4 className="break-words font-bold text-slate-900">{stage.name}</h4>
+                        <p className="mt-1 text-sm text-slate-500">{stage.type === "GROUP" ? "Fase grup" : "Sistem gugur"}</p>
+                      </div>
+                      <StatusBadge status={stage.status} />
+                    </div>
+                    {stage.status === "ACTIVE" ? <p className="mt-4 flex items-center gap-2 border-t border-brand-100 pt-3 text-xs font-semibold text-brand-800"><span aria-hidden="true" className="size-1.5 rounded-full bg-brand-600 motion-safe:animate-pulse" />Babak sedang berjalan</p> : null}
+                  </div>
+                </li>
+              ))}
+            </ol>
           )}
         </CardContent>
       </Card>
@@ -597,38 +671,57 @@ export function CategoryOverview({
 
 export function TeamCards({ teams }: { teams: Team[] }) {
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Tim dan peserta</CardTitle>
+    <Card className="rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+      <CardHeader className="border-b border-slate-100 sm:p-8">
+        <p className="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-brand-700">Peserta kategori</p>
+        <CardTitle className="flex items-center gap-3 text-xl"><span className="grid size-10 place-items-center rounded-xl bg-brand-50 text-brand-700"><Users aria-hidden="true" className="size-5" /></span>Tim dan peserta</CardTitle>
         <CardDescription>{teams.length} tim bertanding.</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-5 sm:p-8">
         {teams.length === 0 ? (
-          <p className="text-sm text-slate-500">
+          <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
             Belum ada tim yang dipublikasikan.
           </p>
         ) : (
-          <div className="grid gap-3 sm:grid-cols-2">
-            {teams.map((team) => (
+          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            {teams.map((team, index) => (
               <div
                 key={team.id}
-                className="rounded-xl border border-slate-200 p-4"
+                className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-sm transition-shadow duration-200 hover:shadow-lg hover:shadow-brand-900/10 motion-reduce:transition-none"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <strong>{team.displayName}</strong>
+                <div className="border-b border-slate-100 bg-gradient-to-br from-brand-50/80 to-white p-4 sm:p-5">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <span aria-hidden="true" className="grid size-10 place-items-center rounded-xl bg-white text-sm font-black tabular-nums text-brand-800 shadow-sm ring-1 ring-brand-100">{String(index + 1).padStart(2, "0")}</span>
                   {team.seed ? (
-                    <Badge variant="secondary">Unggulan {team.seed}</Badge>
+                    <Badge variant="secondary" className="gap-1.5 bg-accent-100 text-slate-800"><Medal aria-hidden="true" className="size-3.5" />Unggulan {team.seed}</Badge>
                   ) : null}
+                  </div>
+                  <h4 className="space-y-1 break-words text-lg font-bold leading-snug text-slate-900">
+                    {team.roster !== null || team.members.length === 0
+                      ? team.displayName
+                      : team.members.map((member) => (
+                          <span key={member.player.id} className="block">{member.player.displayName ?? member.player.fullName}</span>
+                        ))}
+                  </h4>
                 </div>
-                <p className="mt-1 text-sm text-slate-500">
-                  {[...(team.roster ?? team.members)]
-                    .map(
-                      (member) =>
-                        member.player.displayName ?? member.player.fullName,
-                    )
-                    .join(team.roster ? ", " : " / ")}
-                  {team.clubName ? ` · ${team.clubName}` : ""}
-                </p>
+                {team.roster !== null || team.clubName ? (
+                <div className="flex flex-1 flex-col p-4 sm:p-5">
+                  {team.roster !== null ? <>
+                  <p className="mb-3 text-[10px] font-bold uppercase tracking-widest text-slate-500">Anggota skuad · {team.roster.length}</p>
+                  {team.roster.length ? (
+                    <ul className="space-y-2.5">
+                      {team.roster.map((member) => (
+                        <li key={member.player.id} className="flex items-start gap-2.5 text-sm text-slate-700">
+                          <span aria-hidden="true" className="mt-1.5 size-1.5 shrink-0 rounded-full bg-brand-300" />
+                          <span className="min-w-0 break-words">{member.player.displayName ?? member.player.fullName}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="text-sm text-slate-500">Anggota belum diumumkan.</p>}
+                  </> : null}
+                  {team.clubName ? <div className={team.roster !== null ? "mt-4 border-t border-slate-100 pt-3" : "mt-auto"}><p className="flex items-start gap-2 text-xs text-slate-500"><Users aria-hidden="true" className="size-3.5 shrink-0" /><span className="min-w-0 break-words">{team.clubName}</span></p></div> : null}
+                </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -659,30 +752,50 @@ export function GroupsView({
     );
   return (
     <div className="space-y-5">
-      {groups.map((group) => (
-        <Card key={group.id}>
-          <CardHeader>
-            <div className="flex justify-between gap-2">
-              <CardTitle>{group.name}</CardTitle>
+      {groups.map((group, index) => (
+        <Card key={group.id} style={{ animationDelay: `${Math.min(index, 5) * 70}ms` }} className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+          <CardHeader className="border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white p-5 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15"><LayoutGrid aria-hidden="true" className="size-5" /></span>
+                <div className="min-w-0">
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-brand-700">Fase grup</p>
+                  <CardTitle className="break-words text-xl sm:text-2xl">{group.name}</CardTitle>
+                </div>
+              </div>
               <StatusBadge status={group.status} />
             </div>
           </CardHeader>
-          <CardContent className="space-y-5">
-            <div className="grid gap-2 sm:grid-cols-2">
+          <CardContent className="grid gap-6 p-5 sm:p-7 lg:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)] lg:gap-8">
+            <section className="min-w-0" aria-label={`Peserta ${group.name}`}>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800"><Users aria-hidden="true" className="size-4 text-brand-700" />Peserta grup</h4>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold tabular-nums text-slate-600">{group.memberships.length} peserta</span>
+              </div>
+              <p className="mb-3 text-xs text-slate-500">Nomor menunjukkan posisi undian dalam grup.</p>
+              {group.memberships.length === 0 ? <p className="rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-5 text-sm text-slate-500">Peserta grup belum diumumkan.</p> : (
+              <ul className="space-y-2.5">
               {group.memberships.map((membership) => (
-                <div
+                <li
                   key={membership.teamId}
-                  className="flex items-center gap-3 rounded-lg bg-slate-50 p-3"
+                  className="flex min-w-0 items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50/70 p-3.5 transition-shadow hover:shadow-md hover:shadow-brand-900/5 motion-reduce:transition-none"
                 >
-                  <span className="grid size-7 place-items-center rounded-full bg-white text-sm font-bold">
+                  <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-white text-sm font-bold tabular-nums text-brand-800 shadow-sm ring-1 ring-brand-100/70">
                     {membership.position}
                   </span>
-                  <span className="font-medium">
+                  <span className="min-w-0 break-words text-sm font-semibold leading-relaxed text-slate-800">
                     {names.get(membership.teamId) ?? "Tim tidak tersedia"}
                   </span>
-                </div>
+                </li>
               ))}
-            </div>
+              </ul>
+              )}
+            </section>
+            <section className="min-w-0 border-t border-slate-100 pt-5 lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0" aria-label={`Pertandingan ${group.name}`}>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                <h4 className="flex items-center gap-2 text-sm font-bold text-slate-800"><Activity aria-hidden="true" className="size-4 text-brand-700" />Pertandingan grup</h4>
+                <span className="rounded-full bg-brand-50 px-2.5 py-1 text-xs font-semibold tabular-nums text-brand-800">{matches.filter((match) => match.groupId === group.id).length} pertandingan</span>
+              </div>
             <PublicMatches
               matches={matches.filter((match) => match.groupId === group.id)}
               teams={teams}
@@ -690,6 +803,7 @@ export function GroupsView({
               slug={slug}
               compact
             />
+            </section>
           </CardContent>
         </Card>
       ))}
@@ -714,43 +828,51 @@ export function StandingsView({
     );
   return (
     <div className="space-y-5">
-      {standings.tables.map((table) => (
-        <Card key={table.groupId}>
-          <CardHeader>
-            <div className="flex justify-between gap-2">
-              <CardTitle>{table.groupName}</CardTitle>
-              <Badge variant="secondary">
+      {standings.tables.map((table, index) => (
+        <Card key={table.groupId} style={{ animationDelay: `${Math.min(index, 5) * 70}ms` }} className="min-w-0 overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+          <CardHeader className="border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white p-5 sm:p-7">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+                <span className="grid size-12 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15"><Medal aria-hidden="true" className="size-5" /></span>
+                <div className="min-w-0">
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-[0.18em] text-brand-700">Klasemen grup</p>
+                  <CardTitle className="break-words text-xl sm:text-2xl">{table.groupName}</CardTitle>
+                </div>
+              </div>
+              <Badge variant="secondary" className={table.isComplete ? "bg-brand-100 text-brand-800" : "bg-white text-slate-600 ring-1 ring-slate-200"}>
                 {table.isComplete ? "Selesai" : "Berjalan"}
               </Badge>
             </div>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="overflow-x-auto">
+          <CardContent className="space-y-4 p-3 sm:p-7">
+            <div className="overflow-x-auto rounded-2xl border border-slate-100">
               {/* The status sits under the team name and phones drop the game column, so the table fits without sideways scrolling. */}
-              <table className="w-full text-sm">
+              <table className="w-full table-fixed text-xs sm:text-sm">
+                <caption className="sr-only">Klasemen {table.groupName}</caption>
                 <thead>
-                  <tr className="border-b text-left text-slate-500">
-                    <th className="p-2">#</th>
-                    <th className="p-2">Tim</th>
-                    <th className="p-2 text-center" title="Main">
+                  <tr className="border-b border-slate-100 bg-slate-50 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500 sm:text-xs">
+                    <th scope="col" className="w-9 px-1 py-3 text-center sm:w-14" aria-label="Peringkat">#</th>
+                    <th scope="col" className="px-2 py-3">Peserta</th>
+                    <th scope="col" className="w-7 px-1 py-3 text-center sm:w-12" title="Main">
                       M
                     </th>
-                    <th className="p-2 text-center" title="Menang">
+                    <th scope="col" className="w-7 px-1 py-3 text-center sm:w-12" title="Menang">
                       Mn
                     </th>
-                    <th className="p-2 text-center" title="Kalah">
+                    <th scope="col" className="w-7 px-1 py-3 text-center sm:w-12" title="Kalah">
                       K
                     </th>
-                    <th className="hidden p-2 text-center sm:table-cell">
+                    <th scope="col" className="hidden w-16 p-2 text-center sm:table-cell">
                       Gim
                     </th>
-                    <th className="p-2 text-center">Poin</th>
+                    <th scope="col" className="w-10 bg-brand-50 px-1 py-3 text-center text-brand-800 sm:w-16">Poin</th>
                   </tr>
                 </thead>
                 <tbody>
                   {table.rows.map((row) => {
                     const status = (
                       <Badge
+                        className="max-w-full whitespace-normal text-left text-[10px] leading-snug"
                         variant={
                           row.qualificationStatus === "QUALIFIED"
                             ? "default"
@@ -763,19 +885,20 @@ export function StandingsView({
                       </Badge>
                     );
                     return (
-                      <tr key={row.teamId} className="border-b last:border-0">
-                        <td className="p-2 font-bold">{row.rank}</td>
-                        <td className="p-2 font-medium">
+                      <tr key={row.teamId} className={`border-b border-slate-100 transition-colors last:border-0 motion-reduce:transition-none ${row.qualificationStatus === "QUALIFIED" ? "bg-brand-50/40 hover:bg-brand-50/70" : "hover:bg-slate-50/80"}`}>
+                        <td className="px-1 py-4 text-center"><span className={`inline-grid size-7 place-items-center rounded-lg font-bold tabular-nums sm:size-9 ${row.qualificationStatus === "QUALIFIED" ? "bg-brand-800 text-white shadow-sm" : "bg-slate-100 text-slate-600"}`}>{row.rank}</span></td>
+                        <th scope="row" className="break-words px-2 py-4 text-left font-semibold text-slate-900">
                           {names.get(row.teamId) ?? "Tim tidak tersedia"}
-                          <div className="mt-1">{status}</div>
-                        </td>
-                        <td className="p-2 text-center">{row.played}</td>
-                        <td className="p-2 text-center">{row.wins}</td>
-                        <td className="p-2 text-center">{row.losses}</td>
-                        <td className="hidden p-2 text-center sm:table-cell">
+                          <div className="mt-2">{status}</div>
+                          <p className="mt-2 text-[10px] font-normal text-slate-500 sm:hidden">Gim {row.setsWon}–{row.setsLost}</p>
+                        </th>
+                        <td className="px-1 py-4 text-center tabular-nums text-slate-500">{row.played}</td>
+                        <td className="px-1 py-4 text-center font-semibold tabular-nums text-brand-800">{row.wins}</td>
+                        <td className="px-1 py-4 text-center tabular-nums text-slate-500">{row.losses}</td>
+                        <td className="hidden p-2 text-center tabular-nums text-slate-600 sm:table-cell">
                           {row.setsWon}–{row.setsLost}
                         </td>
-                        <td className="p-2 text-center font-bold">
+                        <td className="bg-brand-50/60 px-1 py-4 text-center text-lg font-black tabular-nums text-brand-800 sm:text-xl">
                           {row.matchPoints}
                         </td>
                       </tr>
@@ -784,11 +907,12 @@ export function StandingsView({
                 </tbody>
               </table>
             </div>
+            <p className="px-1 text-xs leading-relaxed text-slate-500">M: main · Mn: menang · K: kalah · Gim: menang–kalah. Penanda hijau menunjukkan peserta yang sudah lolos.</p>
             {table.unresolvedTies.map((tie) => (
               <div
                 key={tie.tieGroupId}
                 role="alert"
-                className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+                className="break-words rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm leading-relaxed text-amber-900 sm:p-5"
               >
                 <strong>Hasil seri di peringkat {tie.rank}.</strong>{" "}
                 {tie.teamIds.map((id) => names.get(id) ?? id).join(", ")}
@@ -811,6 +935,8 @@ export function PublicMatches({
   slug,
   compact = false,
   mode = "all",
+  timezone = "UTC",
+  categories = [],
 }: {
   matches: MatchSummary[];
   teams: Team[];
@@ -818,9 +944,16 @@ export function PublicMatches({
   slug: string;
   compact?: boolean;
   mode?: "all" | "upcoming" | "completed";
+  timezone?: string;
+  categories?: Pick<CategoryDetail, "id" | "name">[];
 }) {
   const names = teamNames(teams);
   const courtNames = new Map(courts.map((court) => [court.id, court.name]));
+  const categoryNames = new Map(categories.map((category) => [category.id, category.name]));
+  const searchableTeams = new Map(teams.map((team) => [team.id, [
+    team.displayName,
+    ...[...team.members, ...(team.roster ?? [])].flatMap(({ player }) => [player.fullName, player.displayName ?? ""]),
+  ].join(" ")]));
   const visible = matches
     .filter(
       (match) =>
@@ -829,12 +962,13 @@ export function PublicMatches({
           ? match.status === "COMPLETED"
           : match.status !== "COMPLETED" && match.status !== "CANCELLED"),
     )
-    .map((match, index) => ({ match, index }))
+    .map((match, index) => {
+      const timestamp = match.scheduledAt ? Date.parse(match.scheduledAt) : NaN;
+      return { match, index, timestamp: Number.isFinite(timestamp) ? timestamp : Infinity };
+    })
     .sort(
       (a, b) =>
-        Number(b.match.status === "IN_PROGRESS") -
-          Number(a.match.status === "IN_PROGRESS") ||
-        a.index - b.index,
+        a.timestamp - b.timestamp || a.index - b.index,
     )
     .map(({ match }) => match);
   if (visible.length === 0)
@@ -851,50 +985,87 @@ export function PublicMatches({
       />
     );
   return (
-    <div className={compact ? "space-y-2" : "grid gap-4 md:grid-cols-2"}>
-      {visible.map((match) => (
+    <section className="space-y-5">
+      {!compact ? (
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <p className="text-xs font-bold uppercase tracking-[0.18em] text-brand-700">
+              {mode === "completed" ? "Hasil turnamen" : "Agenda turnamen"}
+            </p>
+            <h2 className="mt-1 text-2xl font-bold tracking-tight text-slate-950">
+              {mode === "completed" ? "Hasil pertandingan" : "Jadwal pertandingan"}
+            </h2>
+            <p className="mt-2 text-sm text-slate-500">Urutan jadwal paling awal hingga terakhir</p>
+          </div>
+        </div>
+      ) : null}
+      <PublicMatchFilters
+        compact={compact}
+        courts={courts}
+        entries={visible.map((match) => ({
+          id: match.id,
+          courtId: match.courtId,
+          search: [searchableTeams.get(match.homeTeamId ?? ""), searchableTeams.get(match.awayTeamId ?? "")].filter(Boolean).join(" "),
+        }))}
+      >
+      {visible.map((match, index) => (
         <div
           key={match.id}
-          className="rounded-xl border border-slate-200 bg-white p-4"
+          style={{ animationDelay: `${Math.min(index, 5) * 60}ms` }}
+          className={`group flex min-w-0 flex-col overflow-hidden rounded-2xl border bg-white shadow-lg shadow-slate-900/5 transition-shadow duration-300 hover:shadow-xl hover:shadow-brand-900/10 motion-safe:animate-fade-up motion-reduce:transition-none ${match.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-slate-200/80"}`}
         >
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+          <div className={`flex flex-wrap items-center justify-between gap-3 border-b px-5 py-3 ${match.status === "IN_PROGRESS" ? "border-brand-100 bg-brand-50" : "border-slate-100 bg-slate-50/80"}`}>
+              <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-brand-800">
+                {match.status === "IN_PROGRESS" ? <Activity aria-hidden="true" className="size-4 motion-safe:animate-pulse" /> : <Trophy aria-hidden="true" className="size-4" />}
                 {match.roundLabel}
               </p>
-              <p className="mt-1 text-sm text-slate-500">
-                {match.scheduledAt
-                  ? new Date(match.scheduledAt).toLocaleString("id-ID")
-                  : "Jam belum dijadwalkan"}{" "}
-                ·{" "}
+            <StatusBadge status={match.status} />
+          </div>
+          <div className={compact ? "flex flex-1 flex-col p-4" : "flex flex-1 flex-col p-5 sm:p-6"}>
+            {categoryNames.has(match.categoryId) ? (
+              <Link href={`/tournaments/${slug}/category/${match.categoryId}`} className="mb-4 inline-flex w-fit max-w-full items-center gap-2 rounded-lg bg-brand-50 px-3 py-1.5 text-xs font-semibold text-brand-800 transition-colors hover:bg-brand-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+                <LayoutGrid aria-hidden="true" className="size-3.5 shrink-0" />
+                <span className="break-words">{categoryNames.get(match.categoryId)}</span>
+              </Link>
+            ) : null}
+            <div className="flex flex-wrap items-start justify-between gap-3 text-sm">
+              <div className="flex items-start gap-2.5">
+                <Clock3 aria-hidden="true" className="mt-1 size-4 shrink-0 text-brand-700" />
+                {match.scheduledAt && Number.isFinite(Date.parse(match.scheduledAt)) ? (
+                  <time dateTime={match.scheduledAt}>
+                    <span className="block text-lg font-bold tabular-nums text-slate-900">{new Date(match.scheduledAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: timezone })}</span>
+                    <span className="text-xs text-slate-500">{new Date(match.scheduledAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric", timeZone: timezone })}</span>
+                  </time>
+                ) : <span className="text-slate-500">Jam belum dijadwalkan</span>}
+              </div>
+              <p className="flex items-center gap-1.5 text-xs text-slate-500">
+                <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
                 {match.courtId
                   ? (courtNames.get(match.courtId) ??
                     "Lapangan sudah ditentukan")
                   : "Lapangan belum ditentukan"}
               </p>
-            </div>
-            <StatusBadge status={match.status} />
           </div>
-          <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-2 text-center">
-            <div>
-              <strong>
+          <div className="my-5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl bg-slate-50 p-4 text-center">
+            <div className="min-w-0 break-words">
+              <strong className={match.winnerTeamId === match.homeTeamId && match.homeTeamId ? "text-brand-800" : "text-slate-800"}>
                 {match.homeTeamId
                   ? (names.get(match.homeTeamId) ?? "Belum ditentukan")
                   : "Belum ditentukan"}
               </strong>
               {showsScore(match) ? (
-                <p className="text-xl font-black">{scoreOf(match).home}</p>
+                <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">{scoreOf(match).home}</p>
               ) : null}
             </div>
-            <span className="text-slate-400">vs</span>
-            <div>
-              <strong>
+            <span className="text-xs font-semibold uppercase text-slate-400">vs</span>
+            <div className="min-w-0 break-words">
+              <strong className={match.winnerTeamId === match.awayTeamId && match.awayTeamId ? "text-brand-800" : "text-slate-800"}>
                 {match.awayTeamId
                   ? (names.get(match.awayTeamId) ?? "Belum ditentukan")
                   : "Belum ditentukan"}
               </strong>
               {showsScore(match) ? (
-                <p className="text-xl font-black">{scoreOf(match).away}</p>
+                <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">{scoreOf(match).away}</p>
               ) : null}
             </div>
           </div>
@@ -905,18 +1076,23 @@ export function PublicMatches({
             </p>
           ) : null}
           {match.status === "COMPLETED" ? (
-            <p className="mt-3 text-center text-sm text-slate-600">
+            <p className="mb-4 rounded-xl bg-brand-50 px-3 py-2 text-center text-sm font-medium text-brand-800">
               {resultLabel(match, names)}
             </p>
           ) : null}
-          <Button asChild variant="outline" size="sm" className="mt-4 w-full">
+          <div className="mt-auto pt-4">
+          <Button asChild variant="outline" size="sm" className="min-h-11 w-full justify-between rounded-xl border-brand-200 text-brand-800 hover:bg-brand-700 hover:text-white motion-reduce:transition-none">
             <Link href={`/tournaments/${slug}/matches/${match.id}`}>
               Detail pertandingan
+              <ArrowRight aria-hidden="true" className="size-4 motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
             </Link>
           </Button>
+          </div>
+          </div>
         </div>
       ))}
-    </div>
+      </PublicMatchFilters>
+    </section>
   );
 }
 
@@ -945,14 +1121,14 @@ export function BracketView({
   return (
     <div className="space-y-6">
       {view.championTeamId ? (
-        <Card className="border-amber-300 bg-amber-50">
-          <CardContent className="flex items-center gap-3 p-5">
-            <Trophy className="size-8 text-amber-600" />
-            <div>
-              <p className="text-sm font-semibold uppercase text-amber-800">
+        <Card className="overflow-hidden rounded-3xl border-brand-900 bg-gradient-to-r from-brand-950 to-brand-800 text-white shadow-xl shadow-brand-950/15 motion-safe:animate-fade-up">
+          <CardContent className="flex items-center gap-4 p-5 sm:gap-5 sm:p-8">
+            <span className="grid size-14 shrink-0 place-items-center rounded-2xl bg-white/10 ring-1 ring-white/15"><Trophy aria-hidden="true" className="size-7 text-accent-300" /></span>
+            <div className="min-w-0">
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-accent-300">
                 Juara
               </p>
-              <p className="text-xl font-black">
+              <p className="mt-1 break-words text-xl font-black tracking-tight sm:text-3xl">
                 {names.get(view.championTeamId) ?? "Tim tidak tersedia"}
               </p>
             </div>
@@ -962,27 +1138,35 @@ export function BracketView({
       {sections.map((section) => {
         const rounds = view.bracket.rounds.filter(
           (round) => round.section === section,
-        );
+        ).sort((a, b) => a.roundNumber - b.roundNumber);
         if (rounds.length === 0) return null;
         return (
-          <section key={section}>
-            <h2 className="mb-3 text-xl font-bold">
+          <section key={section} className="min-w-0 overflow-hidden rounded-3xl border border-white bg-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-50/80 to-white p-5 sm:px-7">
+            <h2 className="flex items-center gap-3 text-xl font-bold">
+              <span className="grid size-10 place-items-center rounded-xl bg-brand-800 text-white"><Trophy aria-hidden="true" className="size-5" /></span>
               {section === "MAIN" ? "Bagan utama" : "Perebutan juara 3"}
             </h2>
-            <div className="flex gap-4 overflow-x-auto pb-4">
+            <p className="flex items-center gap-2 text-xs text-slate-500">Geser untuk melihat babak berikutnya <ArrowRight aria-hidden="true" className="size-4" /></p>
+            </div>
+            <div tabIndex={0} role="region" aria-label={section === "MAIN" ? "Bagan utama, geser horizontal untuk melihat semua babak" : "Bagan perebutan juara 3"} className="flex snap-x snap-proximity gap-5 overflow-x-auto bg-slate-50/60 p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500 sm:gap-8 sm:p-7">
               {rounds.map((round) => (
                 <div
                   key={`${section}-${round.roundNumber}`}
-                  className="w-72 shrink-0"
+                  className="flex w-64 shrink-0 snap-start flex-col sm:w-72"
                 >
-                  <h3 className="mb-2 font-semibold">{round.name}</h3>
-                  <div className="space-y-3">
+                  <div className="mb-5 rounded-xl border border-brand-100 bg-white px-4 py-3 shadow-sm">
+                    <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">Babak {round.roundNumber}</p>
+                    <h3 className="font-bold text-slate-900">{round.name}</h3>
+                  </div>
+                  <div className="flex flex-1 flex-col justify-around gap-4">
                     {view.bracket.slots
                       .filter(
                         (slot) =>
                           slot.section === section &&
                           slot.roundNumber === round.roundNumber,
                       )
+                      .sort((a, b) => a.slotIndex - b.slotIndex)
                       .map((slot) => {
                         const match = view.matches.find(
                           (candidate) => candidate.bracketSlotId === slot.id,
@@ -991,61 +1175,64 @@ export function BracketView({
                           ? slotsById.get(slot.feedsIntoSlotId)
                           : undefined;
                         return (
-                          <Card key={slot.id}>
-                            <CardContent className="p-4">
-                              <p className="text-xs font-semibold text-slate-500">
+                          <Card key={slot.id} className={`overflow-hidden rounded-2xl shadow-sm transition-shadow hover:shadow-md hover:shadow-brand-900/10 motion-reduce:transition-none ${match?.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-slate-200"}`}>
+                            <CardContent className="p-0">
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-slate-50/80 px-3 py-2.5">
+                              <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
                                 Babak {slot.roundNumber} · Posisi{" "}
                                 {slot.slotIndex}
                               </p>
-                              <p className="mt-2 font-semibold">
+                              {match ? <StatusBadge status={match.status} /> : slot.seedNumber ? <span className="text-[10px] font-semibold text-brand-700">Unggulan {slot.seedNumber}</span> : null}
+                              </div>
+                              {!match ? <p className="break-words px-4 py-5 text-sm font-semibold text-slate-800">
                                 {slot.isBye
                                   ? "Bye"
                                   : slot.teamId
                                     ? (names.get(slot.teamId) ??
                                       "Tim tidak tersedia")
                                     : "Menunggu peserta"}
-                              </p>
-                              {slot.seedNumber ? (
-                                <p className="text-xs text-slate-500">
-                                  Unggulan {slot.seedNumber}
-                                </p>
-                              ) : null}
+                              </p> : null}
                               {match ? (
-                                <div className="mt-3 border-t pt-3 text-sm">
+                                <div className="text-sm">
                                   {isTie(match) ? (
-                                    <p className="mb-1 text-xs text-slate-500">
+                                    <p className="px-3 pt-3 text-[10px] font-semibold text-slate-500">
                                       Beregu · skor partai
                                     </p>
                                   ) : null}
-                                  <p>
-                                    {match.homeTeamId
-                                      ? (names.get(match.homeTeamId) ??
-                                        "Belum ditentukan")
-                                      : "Belum ditentukan"}{" "}
-                                    {showsScore(match) ? scoreOf(match).home : ""}
-                                  </p>
-                                  <p>
-                                    {match.awayTeamId
-                                      ? (names.get(match.awayTeamId) ??
-                                        "Belum ditentukan")
-                                      : "Belum ditentukan"}{" "}
-                                    {showsScore(match) ? scoreOf(match).away : ""}
-                                  </p>
+                                  {[
+                                    { id: match.homeTeamId, score: scoreOf(match).home },
+                                    { id: match.awayTeamId, score: scoreOf(match).away },
+                                  ].map((side, sideIndex) => {
+                                    const winner = match.status === "COMPLETED" && side.id !== null && side.id === match.winnerTeamId;
+                                    return (
+                                      <div key={sideIndex} className={`grid grid-cols-[minmax(0,1fr)_2.5rem] items-center gap-2 border-b border-slate-100 px-3 py-3 ${winner ? "bg-brand-50 text-brand-900" : "text-slate-700"}`}>
+                                        <p className={`min-w-0 break-words leading-snug ${winner ? "font-bold" : "font-medium"}`}>
+                                          {side.id ? (names.get(side.id) ?? "Tim tidak tersedia") : "Belum ditentukan"}
+                                          {winner ? <span className="mt-1 flex items-center gap-1 text-[10px] font-semibold text-brand-700"><Check aria-hidden="true" className="size-3" />Pemenang</span> : null}
+                                        </p>
+                                        <span aria-label={`${side.id ? (names.get(side.id) ?? "Tim tidak tersedia") : "Belum ditentukan"}: ${showsScore(match) ? `${side.score} ${isTie(match) ? "partai" : "gim"}` : "skor belum tersedia"}`} className={`grid min-h-9 place-items-center rounded-lg text-xl font-bold tabular-nums ${winner ? "bg-brand-800 text-white" : "bg-slate-100 text-slate-600"}`}>
+                                          {showsScore(match) ? side.score : "–"}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                  {match.resultType === "WALKOVER" || match.resultType === "RETIREMENT" ? <p className="px-3 pt-2 text-xs font-semibold text-slate-500">{match.resultType === "WALKOVER" ? "Walkover" : "Mundur (retired)"}</p> : null}
                                   <Link
                                     href={`/tournaments/${slug}/matches/${match.id}`}
-                                    className="mt-2 inline-block font-semibold text-brand-800 hover:underline"
+                                    className="flex min-h-11 items-center justify-between gap-2 px-3 py-3 text-xs font-semibold text-brand-800 transition-colors hover:bg-brand-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-brand-500"
                                   >
                                     Lihat pertandingan
+                                    <ArrowRight aria-hidden="true" className="size-3.5" />
                                   </Link>
                                 </div>
                               ) : null}
                               {target ? (
-                                <p className="mt-3 text-xs text-slate-500">
+                                <p className="border-t border-slate-100 bg-slate-50/80 px-3 py-2.5 text-[10px] leading-relaxed text-slate-500">
                                   Maju ke babak {target.roundNumber} · posisi{" "}
                                   {target.slotIndex}
                                 </p>
                               ) : !round.hasMatches ? (
-                                <p className="mt-3 text-xs text-slate-500">
+                                <p className="border-t border-slate-100 bg-slate-50/80 px-3 py-2.5 text-[10px] text-slate-500">
                                   Posisi akhir
                                 </p>
                               ) : null}
@@ -1101,31 +1288,48 @@ export function MatchDetailView({
   const court =
     tournament.courts.find((item) => item.id === match.courtId)?.name ??
     "Lapangan belum ditentukan";
-  if (match.relay) return <div className="space-y-5"><Link href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}>Pertandingan {category.name}</Link><h1 className="text-3xl font-bold">{match.roundLabel}</h1><p>{tournament.name} ? {court}</p><RelayPanel match={match} home={home} away={away} /></div>;
+  if (match.relay)
+    return (
+      <div className="min-w-0 space-y-6 motion-safe:animate-fade-up">
+        <Link
+          href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
+        >
+          Pertandingan {category.name}
+        </Link>
+        <h1 className="text-3xl font-bold">{match.roundLabel}</h1>
+        <p>
+          {tournament.name} ? {court}
+        </p>
+        <RelayPanel match={match} home={home} away={away} />
+      </div>
+    );
   const orderedSets = [...match.sets].sort((a, b) => a.setNumber - b.setNumber);
   const activeSet = orderedSets.find((set) => set.status === "IN_PROGRESS");
-  const featuredSet = match.status === "IN_PROGRESS"
-    ? activeSet ?? orderedSets.at(-1)
-    : undefined;
-  const historySets = orderedSets.filter((set) => set.setNumber !== featuredSet?.setNumber);
+  const featuredSet =
+    match.status === "IN_PROGRESS"
+      ? (activeSet ?? orderedSets.at(-1))
+      : undefined;
+  const historySets = orderedSets.filter(
+    (set) => set.setNumber !== featuredSet?.setNumber,
+  );
   return (
-    <div className="space-y-5">
+    <div className="min-w-0 space-y-6 motion-safe:animate-fade-up">
       <div>
         <Link
           href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
-          className="text-sm font-semibold text-brand-800 hover:underline"
+          className="inline-flex rounded-lg text-sm font-semibold text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
           ← Pertandingan {category.name}
         </Link>
-        <div className="mt-3 flex items-start justify-between gap-3">
+        <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
           <div>
             <p className="text-sm text-slate-500">
               {tournament.name} · {category.name}
             </p>
-            <h1 className="text-3xl font-black">{match.roundLabel}</h1>
-            <p className="mt-1 text-slate-600">
+            <h1 className="mt-2 break-words text-3xl font-black tracking-tight sm:text-4xl">{match.roundLabel}</h1>
+            <p className="mt-3 text-sm leading-relaxed text-slate-500">
               {match.scheduledAt
-                ? new Date(match.scheduledAt).toLocaleString("id-ID")
+                ? new Date(match.scheduledAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short", timeZone: tournament.timezone })
                 : "Jam belum dijadwalkan"}{" "}
               · {court}
             </p>
@@ -1134,33 +1338,68 @@ export function MatchDetailView({
         </div>
       </div>
       {match.kind === "RUBBER" && tie ? (
-        <RubberBanner match={match} tie={tie} tournament={tournament} teams={teams} />
+        <RubberBanner
+          match={match}
+          tie={tie}
+          tournament={tournament}
+          teams={teams}
+        />
       ) : null}
       {featuredSet ? (
-        <Card className="overflow-hidden border-brand-200">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50 px-5 py-3 sm:px-8">
-            <h2 className="font-bold text-brand-950">Gim {featuredSet.setNumber}</h2>
+        <Card className="overflow-hidden rounded-3xl border-brand-200 bg-gradient-to-br from-white to-brand-50/40 shadow-xl shadow-brand-950/10">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-brand-950 to-brand-800 px-5 py-4 text-white sm:px-8 sm:py-5">
+            <h2 className="flex items-center gap-2 font-bold text-white">
+              <Activity aria-hidden="true" className="size-4 text-accent-300" />
+              Gim {featuredSet.setNumber}
+            </h2>
             {activeSet ? (
               <Badge className="gap-1.5 bg-white text-brand-800 ring-1 ring-brand-200">
-                <span aria-hidden="true" className="size-1.5 rounded-full bg-brand-600 motion-safe:animate-pulse" />
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-brand-600 motion-safe:animate-pulse"
+                />
                 Berlangsung
               </Badge>
             ) : (
-              <span className="text-xs font-medium text-brand-800">Menunggu gim berikutnya</span>
+              <span className="text-xs font-medium text-brand-100">
+                Menunggu gim berikutnya
+              </span>
             )}
           </div>
-          <CardContent className="px-4 py-8 sm:px-8 sm:py-10">
+          <CardContent className="px-4 py-8 sm:px-8 sm:py-12">
             <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-x-3 gap-y-5 text-center sm:gap-x-6">
-              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">{home}</p>
-              <span className="self-center text-xs font-medium uppercase text-slate-400">vs</span>
-              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">{away}</p>
-              <div className="col-span-3 grid grid-cols-subgrid items-center" role="status" aria-label={`Poin gim ${featuredSet.setNumber}`} aria-atomic="true">
-                <p className={`text-7xl font-black leading-none tracking-tight tabular-nums sm:text-8xl ${featuredSet.homeScore > featuredSet.awayScore ? "text-brand-700" : "text-slate-950"}`}>
-                  <span className="sr-only">{home}: </span>{featuredSet.homeScore}
+              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">
+                {home}
+              </p>
+              <span className="self-center text-xs font-medium uppercase text-slate-400">
+                vs
+              </span>
+              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">
+                {away}
+              </p>
+              <div
+                className="col-span-3 grid grid-cols-subgrid items-center"
+                role="status"
+                aria-label={`Poin gim ${featuredSet.setNumber}`}
+                aria-atomic="true"
+              >
+                <p
+                  className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl lg:text-9xl ${featuredSet.homeScore > featuredSet.awayScore ? "text-brand-700" : "text-slate-950"}`}
+                >
+                  <span className="sr-only">{home}: </span>
+                  {featuredSet.homeScore}
                 </p>
-                <span aria-hidden="true" className="text-3xl font-light text-slate-300">:</span>
-                <p className={`text-7xl font-black leading-none tracking-tight tabular-nums sm:text-8xl ${featuredSet.awayScore > featuredSet.homeScore ? "text-brand-700" : "text-slate-950"}`}>
-                  <span className="sr-only">{away}: </span>{featuredSet.awayScore}
+                <span
+                  aria-hidden="true"
+                  className="text-3xl font-light text-slate-300"
+                >
+                  :
+                </span>
+                <p
+                  className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl lg:text-9xl ${featuredSet.awayScore > featuredSet.homeScore ? "text-brand-700" : "text-slate-950"}`}
+                >
+                  <span className="sr-only">{away}: </span>
+                  {featuredSet.awayScore}
                 </p>
               </div>
             </div>
@@ -1170,25 +1409,30 @@ export function MatchDetailView({
           </CardContent>
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-slate-100 bg-slate-50 px-4 py-3 text-sm">
             <span className="text-slate-500">Gim dimenangkan</span>
-            <span className="font-bold tabular-nums text-slate-800" aria-label={`${home}: ${match.homeSetsWon} gim, ${away}: ${match.awaySetsWon} gim`}>
+            <span
+              className="font-bold tabular-nums text-slate-800"
+              aria-label={`${home}: ${match.homeSetsWon} gim, ${away}: ${match.awaySetsWon} gim`}
+            >
               {match.homeSetsWon} – {match.awaySetsWon}
             </span>
           </div>
         </Card>
       ) : (
-        <Card>
-          <p className="px-6 pt-5 text-center text-xs font-semibold uppercase tracking-wide text-slate-500">Gim dimenangkan</p>
-          <CardContent className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-6 text-center">
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+          <p className="bg-gradient-to-r from-brand-950 to-brand-800 px-6 py-4 text-center text-xs font-semibold uppercase tracking-widest text-brand-100">
+            Gim dimenangkan
+          </p>
+          <CardContent className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 px-4 py-8 text-center sm:p-10">
             <div>
-              <p className="font-bold">{home}</p>
-              <p className="mt-2 text-4xl font-black">
+              <p className="break-words text-sm font-bold text-slate-800 sm:text-lg">{home}</p>
+              <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
                 {match.resultType === "WALKOVER" ? "—" : match.homeSetsWon}
               </p>
             </div>
             <span className="text-slate-400">vs</span>
             <div>
-              <p className="font-bold">{away}</p>
-              <p className="mt-2 text-4xl font-black">
+              <p className="break-words text-sm font-bold text-slate-800 sm:text-lg">{away}</p>
+              <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
                 {match.resultType === "WALKOVER" ? "—" : match.awaySetsWon}
               </p>
             </div>
@@ -1196,8 +1440,8 @@ export function MatchDetailView({
         </Card>
       )}
       {historySets.length > 0 || match.status === "COMPLETED" ? (
-        <Card>
-          <CardHeader>
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+          <CardHeader className="border-b border-slate-100 bg-gradient-to-r from-brand-50/70 to-white sm:px-8">
             <CardTitle>
               {match.status === "COMPLETED" ? "Hasil" : "Riwayat gim"}
             </CardTitle>
@@ -1209,22 +1453,32 @@ export function MatchDetailView({
                   : "Skor gim yang sudah dimainkan."}
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-5 sm:p-8">
             {historySets.length === 0 ? (
               <p className="text-sm text-slate-500">
                 Tidak ada skor reli yang dicatat untuk hasil ini.
               </p>
             ) : (
-              <div className="space-y-2" aria-live="polite" aria-atomic="true">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" aria-live="polite" aria-atomic="true">
                 {historySets.map((set) => (
                   <div
                     key={set.setNumber}
-                    className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 rounded-lg bg-slate-50 p-3"
+                    className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-3 rounded-2xl border border-slate-100 bg-slate-50/80 p-4"
                   >
                     <span>Gim {set.setNumber}</span>
-                    <strong className="text-xl tabular-nums" aria-label={`${home}: ${set.homeScore} poin`}>{set.homeScore}</strong>
+                    <strong
+                      className="text-2xl font-bold tabular-nums text-brand-800"
+                      aria-label={`${home}: ${set.homeScore} poin`}
+                    >
+                      {set.homeScore}
+                    </strong>
                     <span>–</span>
-                    <strong className="text-xl tabular-nums" aria-label={`${away}: ${set.awayScore} poin`}>{set.awayScore}</strong>
+                    <strong
+                      className="text-2xl font-bold tabular-nums text-brand-800"
+                      aria-label={`${away}: ${set.awayScore} poin`}
+                    >
+                      {set.awayScore}
+                    </strong>
                   </div>
                 ))}
               </div>
@@ -1233,10 +1487,16 @@ export function MatchDetailView({
         </Card>
       ) : !featuredSet ? (
         <EmptyState
-          title={match.status === "CANCELLED" ? "Pertandingan dibatalkan" : "Menunggu gim dimulai"}
-          description={match.status === "CANCELLED"
-            ? "Belum ada skor gim yang dicatat."
-            : "Skor akan muncul dan diperbarui otomatis saat wasit memulai gim dan mencatat poin."}
+          title={
+            match.status === "CANCELLED"
+              ? "Pertandingan dibatalkan"
+              : "Menunggu gim dimulai"
+          }
+          description={
+            match.status === "CANCELLED"
+              ? "Belum ada skor gim yang dicatat."
+              : "Skor akan muncul dan diperbarui otomatis saat wasit memulai gim dan mencatat poin."
+          }
         />
       ) : null}
     </div>
@@ -1248,7 +1508,11 @@ function rosterOf(teams: Team[], teamId: string | null) {
 }
 
 /** "A / B" for a lineup, or null while the organiser has not set it. */
-function lineupLine(ids: string[] | null, teams: Team[], teamId: string | null) {
+function lineupLine(
+  ids: string[] | null,
+  teams: Team[],
+  teamId: string | null,
+) {
   return lineupNames(ids, rosterOf(teams, teamId))?.join(" / ") ?? null;
 }
 
@@ -1411,10 +1675,21 @@ function TieDetailView({
         <CardContent className="space-y-3" aria-live="polite">
           {ordered.map((rubber) => {
             const status = rubberStatus(rubber, match);
-            const homeLine = lineupLine(rubber.homeLineup, teams, rubber.homeTeamId);
-            const awayLine = lineupLine(rubber.awayLineup, teams, rubber.awayTeamId);
-            const liveSet = rubber.sets.find((set) => set.status === "IN_PROGRESS");
-            const played = rubber.status === "COMPLETED" || rubber.status === "IN_PROGRESS";
+            const homeLine = lineupLine(
+              rubber.homeLineup,
+              teams,
+              rubber.homeTeamId,
+            );
+            const awayLine = lineupLine(
+              rubber.awayLineup,
+              teams,
+              rubber.awayTeamId,
+            );
+            const liveSet = rubber.sets.find(
+              (set) => set.status === "IN_PROGRESS",
+            );
+            const played =
+              rubber.status === "COMPLETED" || rubber.status === "IN_PROGRESS";
             return (
               <div
                 key={rubber.id}
@@ -1427,7 +1702,8 @@ function TieDetailView({
                 <p className="mt-2 text-sm text-slate-700">
                   {homeLine && awayLine ? (
                     <>
-                      {homeLine} <span className="text-slate-400">vs</span> {awayLine}
+                      {homeLine} <span className="text-slate-400">vs</span>{" "}
+                      {awayLine}
                     </>
                   ) : (
                     "Susunan pemain belum diumumkan."
@@ -1442,13 +1718,15 @@ function TieDetailView({
                     {liveSet ? (
                       <span className="text-slate-600">
                         {" "}
-                        · Gim {liveSet.setNumber}: {liveSet.homeScore}–{liveSet.awayScore}
+                        · Gim {liveSet.setNumber}: {liveSet.homeScore}–
+                        {liveSet.awayScore}
                       </span>
                     ) : null}
                     {rubber.status === "COMPLETED" && rubber.winnerTeamId ? (
                       <span className="text-slate-600">
                         {" "}
-                        · Pemenang: {names.get(rubber.winnerTeamId) ?? "Tim tidak tersedia"}
+                        · Pemenang:{" "}
+                        {names.get(rubber.winnerTeamId) ?? "Tim tidak tersedia"}
                       </span>
                     ) : null}
                   </p>
@@ -1511,16 +1789,6 @@ function Info({ label, value }: { label: string; value: string }) {
       </p>
       <p className="mt-1 font-medium">{value}</p>
     </div>
-  );
-}
-function InfoCard({ title, value }: { title: string; value: string }) {
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="text-base">{title}</CardTitle>
-        <CardDescription>{value}</CardDescription>
-      </CardHeader>
-    </Card>
   );
 }
 function teamNames(teams: Team[]) {

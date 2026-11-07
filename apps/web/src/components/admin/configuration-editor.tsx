@@ -18,7 +18,7 @@ import {
   type TieBreakerId,
   type TournamentConfiguration,
 } from "@tournament/contracts";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Check, ClipboardCheck, LockKeyhole, Save, Settings2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
@@ -147,7 +147,10 @@ function applyFormat(
     ...configuration,
     format: "GROUP_KNOCKOUT",
     groupStage: { ...configuration.groupStage, enabled: true },
-    knockout: { ...configuration.knockout, enabled: format === "GROUP_KNOCKOUT" },
+    knockout: {
+      ...configuration.knockout,
+      enabled: format === "GROUP_KNOCKOUT",
+    },
   };
 }
 
@@ -183,7 +186,9 @@ export function ConfigurationEditor({
   useEffect(() => {
     if (!resource.data) return;
     setConfiguration(resource.data);
-    setFormat(category.formatChosen ? competitionFormatOf(resource.data) : null);
+    setFormat(
+      category.formatChosen ? competitionFormatOf(resource.data) : null,
+    );
     // Only a fresh load resets the picker; later category reloads must not undo a pick.
   }, [resource.data]);
   useEffect(() => {
@@ -215,7 +220,9 @@ export function ConfigurationEditor({
 
   function chooseFormat(next: CompetitionFormat) {
     setFormat(next);
-    setConfiguration((current) => (current ? applyFormat(current, next) : current));
+    setConfiguration((current) =>
+      current ? applyFormat(current, next) : current,
+    );
     setValidationResult(null);
   }
 
@@ -296,21 +303,28 @@ export function ConfigurationEditor({
 
   return (
     <div className="space-y-5">
-      <Card>
-        <CardHeader>
+      <Card className="overflow-hidden rounded-3xl border-slate-200 shadow-sm">
+        <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle>Format & aturan</CardTitle>
-              <CardDescription>
-                Aturan main kategori ini. Bagian yang sudah dipakai babak yang
-                berjalan akan terkunci; perubahan paksa tetap bisa dengan
-                alasan yang dicatat.
+              <CardTitle className="flex items-center gap-2"><Settings2 aria-hidden="true" className="size-5 text-brand-700" />Format & aturan</CardTitle>
+              <CardDescription className="mt-2 max-w-2xl leading-relaxed">
+                Tentukan alur pertandingan dan aturan kategori. Cek pratinjau
+                untuk melihat dampaknya sebelum menyimpan.
               </CardDescription>
             </div>
             <Badge variant="outline">Versi {configuration.version}</Badge>
           </div>
+          <ol aria-label="Langkah pengaturan" className="mt-5 grid gap-2 sm:grid-cols-3">
+            {["Pilih format", "Sesuaikan aturan", "Cek & simpan"].map((step, index) => (
+              <li key={step} className="flex items-center gap-3 rounded-xl border border-white bg-white/80 p-3 text-sm font-medium text-slate-700 shadow-sm">
+                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-800">{index + 1}</span>
+                {step}
+              </li>
+            ))}
+          </ol>
         </CardHeader>
-        <CardContent className="space-y-5">
+        <CardContent className="space-y-6 p-4 sm:p-6">
           {!formatSaved && (
             <div
               role="alert"
@@ -321,8 +335,8 @@ export function ConfigurationEditor({
                 <p className="font-semibold">Format belum dipilih</p>
                 <p className="mt-1">
                   Pilih format pertandingan di bawah, lalu klik{" "}
-                  <strong>Simpan pengaturan</strong>. Undian dan babak baru
-                  bisa dibuat setelah format disimpan.
+                  <strong>Simpan pengaturan</strong>. Undian dan babak baru bisa
+                  dibuat setelah format disimpan.
                 </p>
               </div>
             </div>
@@ -332,6 +346,7 @@ export function ConfigurationEditor({
               <p className="text-sm font-semibold text-amber-900">
                 Bagian yang terkunci
               </p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">Aturan ini sudah digunakan oleh babak yang berjalan. Perubahan paksa membutuhkan alasan dan akan dicatat.</p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {[...locked].map((section) => (
                   <Badge key={section} variant="outline">
@@ -361,7 +376,7 @@ export function ConfigurationEditor({
           )}
           <fieldset
             disabled={formatLocked}
-            className="space-y-3 rounded-xl border border-slate-200 p-4 disabled:opacity-70"
+            className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5"
           >
             <legend className="px-2 text-sm font-bold text-slate-900">
               Format pertandingan{formatLocked ? " · terkunci" : ""}
@@ -377,16 +392,17 @@ export function ConfigurationEditor({
                   <label
                     key={option.value}
                     className={cn(
-                      "flex cursor-pointer gap-3 rounded-lg border p-3 text-sm transition-colors",
+                      "relative flex min-w-0 cursor-pointer gap-3 rounded-2xl border bg-white p-4 text-sm shadow-sm motion-safe:transition-all focus-within:ring-2 focus-within:ring-brand-500 focus-within:ring-offset-2",
                       selected
-                        ? "border-brand-500 bg-brand-50 ring-1 ring-brand-500"
-                        : "border-slate-200 hover:border-slate-300",
+                        ? "border-brand-500 bg-brand-50 shadow-brand-900/5 ring-1 ring-brand-500"
+                        : "border-slate-200 hover:border-brand-300 hover:shadow-md",
+                      formatLocked && "cursor-default",
                     )}
                   >
                     <input
                       type="radio"
                       name="competition-format"
-                      className="mt-1"
+                      className="mt-1 size-4 shrink-0 accent-brand-600"
                       checked={selected}
                       onChange={() => chooseFormat(option.value)}
                     />
@@ -394,9 +410,10 @@ export function ConfigurationEditor({
                       <span className="block font-semibold text-slate-900">
                         {competitionFormatLabel[option.value]}
                       </span>
-                      <span className="mt-1 block text-xs text-slate-600">
+                      <span className="mt-2 block text-xs leading-relaxed text-slate-600">
                         {option.description}
                       </span>
+                      {selected && <span aria-hidden="true" className="mt-3 inline-flex items-center gap-1 rounded-full bg-brand-100 px-2 py-1 text-xs font-semibold text-brand-800"><Check className="size-3" />Dipilih</span>}
                     </span>
                   </label>
                 );
@@ -471,7 +488,9 @@ export function ConfigurationEditor({
                   label="Jumlah gim (best of)"
                   hint="Harus ganjil. 3 = yang pertama menang 2 gim."
                   value={scoring.bestOf}
-                  onChange={(bestOf) => update("scoring", { ...scoring, bestOf })}
+                  onChange={(bestOf) =>
+                    update("scoring", { ...scoring, bestOf })
+                  }
                 />
                 <NumberField
                   label="Poin untuk menang"
@@ -548,7 +567,10 @@ export function ConfigurationEditor({
                     onChange={(winBy) =>
                       update("scoring", {
                         ...scoring,
-                        decidingSetRules: { ...scoring.decidingSetRules!, winBy },
+                        decidingSetRules: {
+                          ...scoring.decidingSetRules!,
+                          winBy,
+                        },
                       })
                     }
                   />
@@ -621,7 +643,7 @@ export function ConfigurationEditor({
               />
               <TieBreakerField
                 label="Urutan penentu peringkat"
-                hint="Dipakai dari kiri ke kanan, hanya untuk tim yang masih sama. Urutan mengikuti urutan Anda mencentang."
+                hint="Nomor 1 diperiksa lebih dulu, lalu nomor berikutnya jika masih seri. Nomor mengikuti urutan Anda mencentang; hapus centang lalu pilih kembali untuk memindahkannya ke urutan terakhir."
                 values={standings.tieBreakers}
                 onChange={(tieBreakers) =>
                   update("standings", { ...standings, tieBreakers })
@@ -791,20 +813,19 @@ export function ConfigurationEditor({
             error={mutation.error ?? validation.error}
             success={mutation.success ?? validation.success}
           />
-          <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4">
+          <div className="space-y-5 rounded-2xl border border-brand-200 bg-brand-50/50 p-4 sm:p-5">
             <div>
-              <p className="text-sm font-semibold text-slate-900">
-                Cek & pratinjau
+              <p className="flex items-center gap-2 text-base font-semibold text-slate-900">
+                <ClipboardCheck aria-hidden="true" className="size-5 text-brand-700" />Cek & pratinjau
               </p>
-              <p className="text-xs text-slate-500">
-                Mengecek aturan ini (termasuk perubahan yang belum disimpan)
-                untuk sejumlah tim dan menampilkan hasilnya — ukuran grup, tim
-                yang lolos, ukuran bagan, bye, dan jumlah pertandingan. Tidak ada
-                yang disimpan.
+              <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
+                Masukkan jumlah tim untuk melihat pembagian grup, tim lolos,
+                bye, dan jumlah pertandingan. Pratinjau memakai aturan yang
+                sedang Anda edit dan belum menyimpan perubahan.
               </p>
             </div>
             <div className="flex flex-wrap items-end gap-3">
-              <div className="w-40">
+              <div className="w-full sm:w-52">
                 <Field
                   label="Jumlah tim"
                   hint={`Terkonfirmasi sekarang: ${category.confirmedTeams}`}
@@ -822,6 +843,7 @@ export function ConfigurationEditor({
               </div>
               <Button
                 variant="outline"
+                className="w-full bg-white sm:w-auto"
                 disabled={
                   format === null || validation.pending || mutation.pending
                 }
@@ -829,6 +851,13 @@ export function ConfigurationEditor({
               >
                 {validation.pending ? "Mengecek…" : "Cek & pratinjau"}
               </Button>
+            </div>
+            {validationResult && <ValidationPlan result={validationResult} />}
+            <div className="flex flex-col gap-4 border-t border-brand-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-semibold text-slate-900">Simpan aturan kategori</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">Pastikan format dan aturan sudah sesuai sebelum melanjutkan ke babak & undian.</p>
+              </div>
               {overrideMode ? (
                 <ConfirmAction
                   label="Simpan perubahan paksa"
@@ -840,9 +869,11 @@ export function ConfigurationEditor({
                 />
               ) : (
                 <Button
+                  className="w-full shrink-0 gap-2 shadow-sm sm:w-auto"
                   disabled={format === null || mutation.pending}
                   onClick={() => void save()}
                 >
+                  <Save aria-hidden="true" className="size-4" />
                   {mutation.pending ? "Menyimpan…" : "Simpan pengaturan"}
                 </Button>
               )}
@@ -855,7 +886,6 @@ export function ConfigurationEditor({
           </div>
         </CardContent>
       </Card>
-      {validationResult && <ValidationPlan result={validationResult} />}
     </div>
   );
 }
@@ -874,20 +904,20 @@ function ConfigSection({
   return (
     <fieldset
       disabled={locked}
-      className="space-y-3 rounded-xl border border-slate-200 p-4 disabled:opacity-55"
+      className={cn("min-w-0 space-y-5 rounded-2xl border p-4 shadow-sm sm:p-5", locked ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white")}
     >
-      <legend className="px-2 text-sm font-bold text-slate-900">
+      <legend className="px-2 text-base font-bold text-slate-900">
         {title}
-        {locked ? " · terkunci" : ""}
+        {locked && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 align-middle text-xs font-medium text-slate-600"><LockKeyhole aria-hidden="true" className="size-3" />Terkunci</span>}
       </legend>
-      {description && <p className="text-xs text-slate-500">{description}</p>}
+      {description && <p className="border-b border-slate-100 pb-4 text-sm leading-relaxed text-slate-500">{description}</p>}
       {children}
     </fieldset>
   );
 }
 function Grid({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
+    <div className="grid gap-x-5 gap-y-5 md:grid-cols-2 xl:grid-cols-3">{children}</div>
   );
 }
 function NumberField({
@@ -948,16 +978,17 @@ function BooleanField({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <div>
-      <label className="flex items-center gap-2 text-sm text-slate-700">
+    <div className={cn("rounded-xl border p-3 motion-safe:transition-colors", value ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50/60")}>
+      <label className="flex min-h-7 cursor-pointer items-center gap-3 text-sm font-medium text-slate-800">
         <input
           type="checkbox"
+          className="size-4 shrink-0 accent-brand-600 disabled:cursor-not-allowed"
           checked={value}
           onChange={(event) => onChange(event.target.checked)}
         />
         {label}
       </label>
-      {hint && <p className="ml-6 text-xs text-slate-500">{hint}</p>}
+      {hint && <p className="ml-7 mt-1 text-xs leading-relaxed text-slate-600">{hint}</p>}
     </div>
   );
 }
@@ -1041,7 +1072,9 @@ function OptionalNullableNumberField({
         <input
           type="checkbox"
           checked={active}
-          onChange={(event) => onChange(event.target.checked ? null : undefined)}
+          onChange={(event) =>
+            onChange(event.target.checked ? null : undefined)
+          }
           aria-label={`Timpa ${label.toLowerCase()}`}
         />
         <Input
@@ -1049,7 +1082,9 @@ function OptionalNullableNumberField({
           disabled={!active}
           value={active && value !== null ? value : ""}
           onChange={(event) =>
-            onChange(event.target.value === "" ? null : Number(event.target.value))
+            onChange(
+              event.target.value === "" ? null : Number(event.target.value),
+            )
           }
         />
       </div>
@@ -1087,7 +1122,7 @@ function RoundOverridesEditor({
 
   return (
     <div className="space-y-3 border-t border-slate-100 pt-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm font-semibold text-slate-800">
           Aturan skor per babak
         </p>
@@ -1109,7 +1144,7 @@ function RoundOverridesEditor({
       {overrides.map((row, index) => (
         <div
           key={index}
-          className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-5"
+          className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-3"
         >
           <NumberField
             label="Babak ke"
@@ -1136,7 +1171,7 @@ function RoundOverridesEditor({
             value={row.maxPoints}
             onChange={(maxPoints) => updateRow(index, { maxPoints })}
           />
-          <div className="flex items-end sm:col-span-5">
+          <div className="flex items-end sm:col-span-2 xl:col-span-3">
             <Button
               type="button"
               variant="outline"
@@ -1175,10 +1210,11 @@ function TieBreakerField({
           return (
             <label
               key={item}
-              className="flex items-center gap-2 rounded-md border border-slate-200 p-2 text-xs"
+              className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs motion-safe:transition-colors", position !== -1 ? "border-brand-200 bg-brand-50 text-brand-950" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50")}
             >
               <input
                 type="checkbox"
+                className="size-4 shrink-0 accent-brand-600"
                 checked={position !== -1}
                 onChange={(event) =>
                   onChange(
@@ -1189,7 +1225,7 @@ function TieBreakerField({
                 }
               />
               {position !== -1 && (
-                <span className="rounded bg-slate-900 px-1.5 text-[10px] font-bold text-white">
+                <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-brand-700 text-[10px] font-bold text-white">
                   {position + 1}
                 </span>
               )}
@@ -1203,19 +1239,19 @@ function TieBreakerField({
 }
 function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
   return (
-    <Card className={result.valid ? "border-brand-200" : "border-red-200"}>
+    <Card role="status" className={cn("rounded-2xl shadow-sm", result.valid ? "border-brand-200" : "border-red-200")}>
       <CardHeader>
         <CardTitle>
           {result.valid ? "Pengaturan valid" : "Pengaturan perlu diperbaiki"}
         </CardTitle>
         <CardDescription>
-          Hasil aturan ini untuk jumlah tim tersebut, dihitung oleh mesin
-          turnamen di server.
+          Hasil simulasi untuk jumlah tim yang Anda masukkan. Klik Simpan
+          pengaturan untuk menyimpan aturan ini.
         </CardDescription>
       </CardHeader>
       <CardContent>
         {result.plan && (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
             <Plan
               label="Ukuran grup"
               value={result.plan.groupSizes.join(", ") || "Tidak ada"}
@@ -1233,12 +1269,17 @@ function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
             />
           </div>
         )}
-        {[...result.errors, ...result.warnings].map((issue) => (
+        {result.errors.map((issue) => (
           <p
             key={`${issue.field}-${issue.message}`}
-            className="mt-2 text-sm text-red-700"
+            className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
           >
-            {issue.message}
+            <span className="font-semibold">Perlu diperbaiki: </span>{issue.message}
+          </p>
+        ))}
+        {result.warnings.map((issue) => (
+          <p key={`${issue.field}-${issue.message}`} className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+            <span className="font-semibold">Perhatian: </span>{issue.message}
           </p>
         ))}
       </CardContent>
@@ -1247,9 +1288,9 @@ function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
 }
 function Plan({ label, value }: { label: string; value: string | number }) {
   return (
-    <div className="rounded-lg bg-slate-50 p-3">
+    <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-3 sm:p-4">
       <p className="text-xs text-slate-500">{label}</p>
-      <p className="font-semibold">{value}</p>
+      <p className="mt-1 break-words text-xl font-bold tabular-nums text-slate-900">{value}</p>
     </div>
   );
 }

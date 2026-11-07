@@ -1,6 +1,18 @@
 "use client";
 
 import { updateCategoryRequestSchema } from "@tournament/contracts";
+import {
+  Activity,
+  ArrowRight,
+  LayoutGrid,
+  ListChecks,
+  MapPin,
+  Medal,
+  Save,
+  Settings2,
+  Trophy,
+  Users,
+} from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -44,6 +56,15 @@ const TABS = [
   "stages",
   "standings",
   "bracket",
+] as const;
+
+const TAB_ITEMS = [
+  { value: "overview", label: "Ringkasan", icon: LayoutGrid },
+  { value: "configuration", label: "Format & aturan", icon: Settings2 },
+  { value: "registrations", label: "Pendaftaran & tim", icon: Users },
+  { value: "stages", label: "Babak & undian", icon: ListChecks },
+  { value: "standings", label: "Klasemen", icon: Medal },
+  { value: "bracket", label: "Bagan", icon: Trophy },
 ] as const;
 
 export function CategoryDetailView({ categoryId }: { categoryId: string }) {
@@ -113,7 +134,9 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       await mutation.run(
         () =>
           Promise.reject(
-            new Error(parsed.error.issues[0]?.message ?? "Data kategori tidak valid"),
+            new Error(
+              parsed.error.issues[0]?.message ?? "Data kategori tidak valid",
+            ),
           ),
         "",
       );
@@ -144,8 +167,9 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       {category.competitionMode === "TEAM" && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p>
-            Kategori beregu mendaftar lewat skuad tim di tab Pendaftaran & tim. Undian,
-            bagan, dan pencatatan skor masih ditolak sampai fitur beregu lengkap tersedia.
+            Kategori beregu mendaftar lewat skuad tim di tab Pendaftaran & tim.
+            Undian, bagan, dan pencatatan skor masih ditolak sampai fitur beregu
+            lengkap tersedia.
           </p>
         </div>
       )}
@@ -161,33 +185,51 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
         </div>
       )}
       <Tabs value={tab} onValueChange={changeTab}>
-        <TabsList className="mb-5 h-auto max-w-full flex-wrap justify-start">
-          <TabsTrigger value="overview">Ringkasan</TabsTrigger>
-          <TabsTrigger value="configuration">
-            Format & aturan
-            {!category.formatChosen && (
-              <span
-                aria-label="perlu diisi"
-                className="ml-1.5 inline-block size-2 rounded-full bg-amber-500"
+        <TabsList
+          aria-label="Bagian kategori"
+          className="scrollbar-none mb-6 flex h-auto w-full max-w-full flex-nowrap justify-start gap-1 overflow-x-auto rounded-2xl border border-white bg-white/80 p-2 shadow-lg shadow-slate-900/5 sm:gap-2"
+        >
+          {TAB_ITEMS.map((item) => (
+            <TabsTrigger
+              key={item.value}
+              value={item.value}
+              className="group min-h-11 shrink-0 gap-2 whitespace-nowrap rounded-xl px-4 py-3 text-sm font-semibold text-slate-500 transition-colors duration-200 hover:bg-brand-50 hover:text-brand-800 data-[state=active]:bg-brand-800 data-[state=active]:text-white data-[state=active]:shadow-md data-[state=active]:shadow-brand-950/20 lg:flex-1 motion-reduce:transition-none"
+            >
+              <item.icon
+                aria-hidden="true"
+                className="size-4 shrink-0 motion-safe:transition-transform motion-safe:duration-200 motion-safe:group-hover:-translate-y-0.5"
               />
-            )}
-          </TabsTrigger>
-          <TabsTrigger value="registrations">Pendaftaran & tim</TabsTrigger>
-          <TabsTrigger value="stages">Babak & undian</TabsTrigger>
-          <TabsTrigger value="standings">Klasemen</TabsTrigger>
-          <TabsTrigger value="bracket">Bagan</TabsTrigger>
+              {item.label}
+              {item.value === "configuration" && !category.formatChosen ? (
+                <span
+                  aria-label="perlu diisi"
+                  className="size-2 shrink-0 rounded-full bg-amber-400"
+                />
+              ) : null}
+            </TabsTrigger>
+          ))}
         </TabsList>
         <TabsContent value="overview">
-          <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
-            <Card>
-              <CardHeader>
-                <CardTitle>Detail kategori</CardTitle>
+          <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_340px]">
+            <Card className="min-w-0 overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+              <CardHeader className="gap-3 border-b border-brand-100/60 bg-gradient-to-r from-brand-50/80 to-white p-5 sm:p-7">
+                <div className="flex items-center gap-3">
+                  <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15">
+                    <Settings2 aria-hidden="true" className="size-5" />
+                  </span>
+                  <div>
+                    <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">
+                      Pengaturan dasar
+                    </p>
+                    <CardTitle className="text-xl">Detail kategori</CardTitle>
+                  </div>
+                </div>
                 <CardDescription>
                   Data ini terkunci setelah undian dilakukan.
                 </CardDescription>
               </CardHeader>
-              <CardContent>
-                <form className="space-y-4" onSubmit={save}>
+              <CardContent className="p-5 sm:p-7">
+                <form className="space-y-5" onSubmit={save}>
                   <Field label="Nama">
                     <Input
                       value={form.name}
@@ -196,7 +238,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                       }
                     />
                   </Field>
-                  <div className="grid gap-4 sm:grid-cols-3">
+                  <div className="grid gap-5 sm:grid-cols-2">
                     <Field
                       label="Minimal tim"
                       hint="Jumlah tim terkonfirmasi yang dibutuhkan sebelum turnamen dimulai. Di ganda, satu pasangan = satu tim."
@@ -239,26 +281,42 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                   </div>
                   <Feedback error={mutation.error} success={mutation.success} />
                   <Button
+                    className="min-h-11 w-full rounded-xl shadow-sm sm:w-auto"
                     disabled={
                       mutation.pending ||
                       !["DRAFT", "REGISTRATION"].includes(category.status)
                     }
                   >
+                    <Save aria-hidden="true" className="size-4" />
                     {mutation.pending ? "Menyimpan…" : "Simpan kategori"}
                   </Button>
                 </form>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader>
-                <CardTitle>Ringkasan kompetisi</CardTitle>
+            <Card className="min-w-0 overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5 motion-safe:animate-fade-up">
+              <CardHeader className="gap-3 bg-gradient-to-br from-brand-900 to-slate-950 p-5 text-white sm:p-6">
+                <div className="flex items-center gap-2">
+                  <Trophy
+                    aria-hidden="true"
+                    className="size-5 text-accent-300"
+                  />
+                  <CardTitle>Ringkasan kompetisi</CardTitle>
+                </div>
+                <div className="flex items-end justify-between gap-3 border-t border-white/10 pt-3">
+                  <div>
+                    <p className="text-xs text-brand-100">Tim terkonfirmasi</p>
+                    <p className="mt-1 text-4xl font-bold tracking-tight tabular-nums">
+                      {category.confirmedTeams}
+                    </p>
+                  </div>
+                  <Users
+                    aria-hidden="true"
+                    className="mb-1 size-7 text-brand-300"
+                  />
+                </div>
               </CardHeader>
-              <CardContent className="space-y-3 text-sm">
+              <CardContent className="space-y-4 p-5 text-sm sm:p-6">
                 <Summary label="Format" value={categoryFormatText(category)} />
-                <Summary
-                  label="Tim terkonfirmasi"
-                  value={category.confirmedTeams}
-                />
                 <Summary
                   label="Penilaian"
                   value={category.formatSummary.scoring}
@@ -267,7 +325,9 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                   <>
                     <Summary
                       label="Fase grup"
-                      value={category.formatSummary.groupStage ?? "Tidak dipakai"}
+                      value={
+                        category.formatSummary.groupStage ?? "Tidak dipakai"
+                      }
                     />
                     <Summary
                       label="Sistem gugur"
@@ -275,18 +335,34 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                     />
                   </>
                 )}
-                <Button asChild variant="outline" className="w-full">
+                <Button
+                  asChild
+                  variant="outline"
+                  className="min-h-11 w-full justify-between rounded-xl border-brand-200 bg-brand-50 text-brand-800 hover:bg-brand-800 hover:text-white"
+                >
                   <Link
                     href={`/admin/matches?categoryId=${category.id}&tournamentId=${category.tournamentId}`}
                   >
-                    Lihat pertandingan
+                    <span className="flex items-center gap-2">
+                      <Activity aria-hidden="true" className="size-4" />
+                      Lihat pertandingan
+                    </span>
+                    <ArrowRight aria-hidden="true" className="size-4" />
                   </Link>
                 </Button>
-                <Button asChild variant="outline" className="w-full">
+                <Button
+                  asChild
+                  variant="outline"
+                  className="min-h-11 w-full justify-between rounded-xl"
+                >
                   <Link
                     href={`/admin/tournaments/${category.tournamentId}/courts`}
                   >
-                    Kelola lapangan
+                    <span className="flex items-center gap-2">
+                      <MapPin aria-hidden="true" className="size-4" />
+                      Kelola lapangan
+                    </span>
+                    <ArrowRight aria-hidden="true" className="size-4" />
                   </Link>
                 </Button>
               </CardContent>
@@ -294,7 +370,13 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           </div>
         </TabsContent>
         <TabsContent value="configuration">
-          {category.teamMatchFormat === "RELAY" && <RelayConfigurationCard api={api} category={category} onSaved={() => resource.reload()} />}
+          {category.teamMatchFormat === "RELAY" && (
+            <RelayConfigurationCard
+              api={api}
+              category={category}
+              onSaved={() => resource.reload()}
+            />
+          )}
           <ConfigurationEditor api={api} category={category} />
         </TabsContent>
         <TabsContent value="registrations">
@@ -321,14 +403,16 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
     </>
   );
 }
-
+// http://localhost:3005/admin/tournaments/01a0dd5d-e2d5-747b-9b08-66fa042d9b6f/courts
 function Summary({ label, value }: { label: string; value: string | number }) {
   return (
-    <div>
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">
+    <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-3">
+      <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">
         {label}
       </p>
-      <p className="mt-1 text-slate-700">{value}</p>
+      <p className="mt-1 break-words font-medium leading-relaxed text-slate-700">
+        {value}
+      </p>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import type { ScorerMatch } from "@tournament/contracts";
-import { ArrowLeft, Minus, RefreshCw } from "lucide-react";
+import { Activity, ArrowLeft, MapPin, Plus, RefreshCw, Trophy, Wifi, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -67,12 +67,15 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   // matches they score, so the tie's room is joined when allowed and quietly skipped
   // when not; either way the rubber's own events keep this screen correct.
   useRealtimeInvalidation(
-    resource.data?.context.tie ? { scope: "MATCH", id: resource.data.context.tie.id } : null,
+    resource.data?.context.tie
+      ? { scope: "MATCH", id: resource.data.context.tie.id }
+      : null,
     () => {
       void resource.reload();
     },
   );
   const [pending, setPending] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const locked = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -87,7 +90,13 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     setNotice(null);
     setFailure(null);
     try {
-      resource.setData(await operation(resource.data));
+      const updated = await operation(resource.data);
+      if (updated.status !== resource.data.status ||
+        updated.sets.find((set) => set.status === "IN_PROGRESS")?.setNumber !==
+        resource.data.sets.find((set) => set.status === "IN_PROGRESS")?.setNumber) {
+        setOptionsOpen(false);
+      }
+      resource.setData(updated);
       setNotice(success);
     } catch (cause) {
       if (cause instanceof ApiClientError && cause.code === "STALE_REVISION") {
@@ -139,58 +148,96 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     );
 
   const match = resource.data;
-  if (match.relay) return <div className="space-y-4"><Link href="/scorer">Tugas saya</Link><p>Live {REALTIME_LABEL[realtime.status]}</p><Button variant="outline" disabled={pending} onClick={() => void refetch()}>Muat ulang</Button><Feedback error={failure} success={notice} /><RelayPanel match={match} home={match.context.homeTeam?.displayName ?? 'Kandang'} away={match.context.awayTeam?.displayName ?? 'Tamu'} pending={pending} onCommand={(command, reason) => mutate((current) => scorerApi.relay(api, matchId, { command, expectedRevision: current.revision, ...(reason ? { reason } : {}) }), 'Estafet diperbarui')} /></div>;
+  if (match.relay)
+    return (
+      <div className="space-y-4">
+        <Link href="/scorer">Tugas saya</Link>
+        <p>Live {REALTIME_LABEL[realtime.status]}</p>
+        <Button
+          variant="outline"
+          disabled={pending}
+          onClick={() => void refetch()}
+        >
+          Muat ulang
+        </Button>
+        <Feedback error={failure} success={notice} />
+        <RelayPanel
+          match={match}
+          home={match.context.homeTeam?.displayName ?? "Kandang"}
+          away={match.context.awayTeam?.displayName ?? "Tamu"}
+          pending={pending}
+          onCommand={(command, reason) =>
+            mutate(
+              (current) =>
+                scorerApi.relay(api, matchId, {
+                  command,
+                  expectedRevision: current.revision,
+                  ...(reason ? { reason } : {}),
+                }),
+              "Estafet diperbarui",
+            )
+          }
+        />
+      </div>
+    );
   const activeSet = match.sets.find((set) => set.status === "IN_PROGRESS");
   const home =
     match.context.homeTeam?.displayName ?? "Kandang / belum ditentukan";
   const away = match.context.awayTeam?.displayName ?? "Tamu / belum ditentukan";
   const isTerminal =
     match.status === "COMPLETED" || match.status === "CANCELLED";
-  const lineupMissing = match.kind === "RUBBER" && match.context.lineup === null;
+  const lineupMissing =
+    match.kind === "RUBBER" && match.context.lineup === null;
   // A rubber the decided tie no longer needs was never played: it is not a "result", and
   // nobody called it off, so it reads as unplayed rather than cancelled.
   const unplayed =
     match.kind === "RUBBER" &&
     match.status === "CANCELLED" &&
     match.context.tie?.status === "COMPLETED";
+  const focus = match.status === "IN_PROGRESS" && activeSet !== undefined;
+  const targetWins = Math.floor(match.scoringRules.bestOf / 2) + 1;
+  const canSubmit = match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
+  const lastCompletedSet = [...match.sets].filter((set) => set.status === "COMPLETED").sort((a, b) => b.setNumber - a.setNumber)[0];
   const canStart = match.status === "SCHEDULED" || match.status === "READY";
   const canReportOutcome =
     !isTerminal && match.homeTeamId !== null && match.awayTeamId !== null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between gap-3">
+    <div className="min-w-0 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Button asChild variant="ghost">
           <Link href="/scorer">
             <ArrowLeft className="size-4" />
             Tugas saya
           </Link>
         </Button>
-        <div className="flex items-center gap-2">
-          <Badge variant="outline">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="outline" className={`gap-1.5 rounded-full px-3 py-1.5 ${realtime.status === "connected" ? "border-brand-200 bg-brand-50 text-brand-800" : "border-amber-200 bg-amber-50 text-amber-800"}`}>
+            {realtime.status === "connected" ? <Wifi aria-hidden="true" className="size-3.5" /> : <WifiOff aria-hidden="true" className="size-3.5" />}
             Live {REALTIME_LABEL[realtime.status]}
           </Badge>
           <Button
             variant="outline"
+            className="rounded-xl bg-white"
             onClick={() => void refetch()}
             disabled={pending}
           >
-            <RefreshCw className="size-4" />
+            <RefreshCw aria-hidden="true" className={`size-4 ${pending ? "motion-safe:animate-spin" : ""}`} />
             Muat ulang
           </Button>
         </div>
       </div>
-      <Card>
-        <CardHeader>
+      <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+        <CardHeader className={`border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white ${focus ? "p-3 sm:p-4" : "p-5 sm:p-7"}`}>
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+            <div className="min-w-0">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-brand-700">
                 {match.context.tournament.name} · {match.context.category.name}
               </p>
-              <CardTitle className="mt-1">{match.roundLabel}</CardTitle>
-              <CardDescription>
-                {match.context.court?.name ?? "Lapangan belum ditentukan"} ·
-                Revisi {match.revision}
+              <CardTitle className={`mt-1 break-words ${focus ? "text-base" : "text-2xl sm:text-3xl"}`}>{match.roundLabel}</CardTitle>
+              <CardDescription className="mt-1 flex items-center gap-2">
+                <MapPin aria-hidden="true" className="size-4 shrink-0 text-brand-700" />
+                {match.context.court?.name ?? "Lapangan belum ditentukan"}
               </CardDescription>
             </div>
             <Badge
@@ -204,29 +251,35 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
             </Badge>
           </div>
         </CardHeader>
-        <CardContent>
-          <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-center">
-            <div>
-              <p className="text-sm text-slate-500">Kandang</p>
-              <p className="text-lg font-bold">{home}</p>
-              <p className="mt-1 text-2xl font-black">{unplayed ? "—" : match.homeSetsWon}</p>
+        {!focus && <CardContent className="p-5 sm:p-7">
+          <p className="mb-4 flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500"><Trophy aria-hidden="true" className="size-3.5 text-brand-700" />Gim dimenangkan</p>
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 text-center sm:gap-6">
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Kandang</p>
+              <p className="mt-1 break-words text-sm font-bold text-slate-800 sm:text-lg">{home}</p>
+              <p className="mt-3 text-4xl font-black tabular-nums text-brand-800 sm:text-5xl">
+                {unplayed ? "—" : match.homeSetsWon}
+              </p>
             </div>
-            <p className="font-semibold text-slate-400">gim</p>
-            <div>
-              <p className="text-sm text-slate-500">Tamu</p>
-              <p className="text-lg font-bold">{away}</p>
-              <p className="mt-1 text-2xl font-black">{unplayed ? "—" : match.awaySetsWon}</p>
+            <p className="text-xs font-semibold uppercase text-slate-400">vs</p>
+            <div className="min-w-0">
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Tamu</p>
+              <p className="mt-1 break-words text-sm font-bold text-slate-800 sm:text-lg">{away}</p>
+              <p className="mt-3 text-4xl font-black tabular-nums text-brand-800 sm:text-5xl">
+                {unplayed ? "—" : match.awaySetsWon}
+              </p>
             </div>
           </div>
-        </CardContent>
+        </CardContent>}
       </Card>
 
-      <RubberContext match={match} home={home} away={away} />
+      {!focus ? <RubberContext match={match} home={home} away={away} /> : null}
 
-      <Feedback error={failure} success={notice} />
+      <Feedback error={failure} success={focus ? null : notice} />
+      {focus ? <p role="status" className="text-center text-xs text-slate-500">{pending ? "Menyimpan skor..." : notice ?? "Poin tersimpan setiap kali tombol ditekan."}</p> : null}
 
       {unplayed ? (
-        <Card>
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
             <CardTitle>Partai tidak dimainkan</CardTitle>
             <CardDescription>
@@ -235,12 +288,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </CardHeader>
         </Card>
       ) : isTerminal ? (
-        <Card>
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
             <CardTitle>Hasil akhir</CardTitle>
-            <CardDescription>
-              Tombol skor sudah dikunci.
-            </CardDescription>
+            <CardDescription>Tombol skor sudah dikunci.</CardDescription>
           </CardHeader>
           <CardContent className="text-center">
             <p className="text-2xl font-black">
@@ -257,7 +308,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       ) : null}
 
       {canStart ? (
-        <Card>
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
             <CardTitle>Mulai pertandingan</CardTitle>
             <CardDescription>
@@ -267,7 +318,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           <CardContent>
             <Button
               size="lg"
-              className="w-full"
+              className="min-h-12 w-full rounded-xl"
               disabled={pending || lineupMissing}
               onClick={() =>
                 void mutate(
@@ -282,16 +333,17 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </Card>
       ) : null}
 
-      {match.status === "IN_PROGRESS" && activeSet === undefined ? (
-        <Card>
+      {match.status === "IN_PROGRESS" && activeSet === undefined && !canSubmit ? (
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
             <CardTitle>Gim berikutnya</CardTitle>
-            <CardDescription>Mulai gim berikutnya.</CardDescription>
+            <CardDescription>Hasil gim sebelumnya sudah disimpan. Mulai saat kedua peserta siap.</CardDescription>
           </CardHeader>
           <CardContent>
+            {lastCompletedSet ? <p className="mb-4 text-center text-sm text-slate-600">Gim {lastCompletedSet.setNumber}: {home} {lastCompletedSet.homeScore}–{lastCompletedSet.awayScore} {away}</p> : null}
             <Button
               size="lg"
-              className="w-full"
+              className="min-h-12 w-full rounded-xl"
               disabled={pending}
               onClick={() =>
                 void mutate(
@@ -316,44 +368,17 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         />
       ) : null}
 
-      {match.sets.length > 0 ? (
-        <Card>
+      {canSubmit ? (
+        <Card className="rounded-3xl border-brand-200 bg-brand-50/50">
           <CardHeader>
-            <CardTitle>{isTerminal ? "Skor per gim" : "Riwayat gim"}</CardTitle>
+            <CardTitle>Konfirmasi hasil pertandingan</CardTitle>
+            <CardDescription>Periksa skor akhir sebelum mengesahkan hasil pertandingan.</CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2">
-            {match.sets.map((set) => (
-              <div
-                key={set.setNumber}
-                className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 rounded-lg bg-slate-50 p-3 text-sm"
-              >
-                <span>Gim {set.setNumber}</span>
-                <strong>{set.homeScore}</strong>
-                <span>–</span>
-                <strong>{set.awayScore}</strong>
-                <Badge variant="secondary">
-                  {set.status === "COMPLETED" ? "Selesai" : "Berjalan"}
-                </Badge>
-              </div>
-            ))}
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {!isTerminal ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Hasil pertandingan</CardTitle>
-            <CardDescription>
-              Semua aksi ini dicek. Walkover tidak membuat skor reli
-              buatan.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-3">
+          <CardContent className="grid gap-3">
             <ConfirmAction
-              label="Selesaikan pertandingan"
+              label="Submit hasil pertandingan"
               title="Selesaikan pertandingan ini?"
-              description="Server menolak jika gim yang tercatat belum menghasilkan pemenang yang sah."
+              description={`${home} ${match.homeSetsWon}–${match.awaySetsWon} ${away}. Submit akan mengesahkan hasil dan mengunci pencatatan skor.`}
               disabled={pending}
               onConfirm={() =>
                 void mutate(
@@ -363,6 +388,48 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
                 )
               }
             />
+          </CardContent>
+        </Card>
+      ) : null}
+      <Button variant="outline" className="min-h-12 w-full rounded-xl" aria-expanded={optionsOpen} aria-controls="match-options" onClick={() => setOptionsOpen(!optionsOpen)}>
+        {optionsOpen ? "Tutup opsi pertandingan" : "Opsi pertandingan"}
+      </Button>
+      {optionsOpen ? <section id="match-options" aria-label="Opsi pertandingan" className="space-y-4">
+        {focus ? <RubberContext match={match} home={home} away={away} /> : null}
+        {focus && activeSet ? <ScoreCorrection key={activeSet.setNumber} match={match} setNumber={activeSet.setNumber} pending={pending} mutate={mutate} /> : null}
+      {match.sets.length > 0 ? (
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+          <CardHeader>
+            <CardTitle>{isTerminal ? "Skor per gim" : "Riwayat gim"}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {match.sets.map((set) => (
+              <div
+                key={set.setNumber}
+                className={`grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-3 rounded-2xl border p-4 text-sm ${set.status === "IN_PROGRESS" ? "border-brand-200 bg-brand-50/60" : "border-slate-100 bg-slate-50"}`}
+              >
+                <span>Gim {set.setNumber}</span>
+                <strong className="text-2xl tabular-nums text-brand-800">{set.homeScore}</strong>
+                <span>–</span>
+                <strong className="text-2xl tabular-nums text-brand-800">{set.awayScore}</strong>
+                <Badge variant="secondary" className="col-span-4 w-fit">
+                  {set.status === "COMPLETED" ? "Selesai" : "Berjalan"}
+                </Badge>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {!isTerminal ? (
+        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+          <CardHeader>
+            <CardTitle>Hasil pertandingan</CardTitle>
+            <CardDescription>
+              Catat hasil khusus jika peserta tidak hadir atau mundur.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2">
             <TeamOutcome
               label="Catat walkover"
               title="Konfirmasi walkover"
@@ -394,6 +461,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </CardContent>
         </Card>
       ) : null}
+      </section> : null}
     </div>
   );
 }
@@ -416,29 +484,34 @@ function LiveSet({
   const set = match.sets.find(
     (candidate) => candidate.setNumber === setNumber,
   )!;
-  const [homeScore, setHomeScore] = useState(String(set.homeScore));
-  const [awayScore, setAwayScore] = useState(String(set.awayScore));
-  useEffect(() => {
-    setHomeScore(String(set.homeScore));
-    setAwayScore(String(set.awayScore));
-  }, [set.awayScore, set.homeScore]);
   const home = match.context.homeTeam?.displayName ?? "Kandang";
   const away = match.context.awayTeam?.displayName ?? "Tamu";
+  const rules = setNumber === match.scoringRules.bestOf && match.scoringRules.decidingSetRules
+    ? match.scoringRules.decidingSetRules : match.scoringRules;
+  const leadingScore = Math.max(set.homeScore, set.awayScore);
+  const trailingScore = Math.min(set.homeScore, set.awayScore);
+  // Only suggest confirmation from the configured rules; the API validates the result.
+  const readyToConfirm = leadingScore > trailingScore &&
+    (rules.maxPoints === null || leadingScore <= rules.maxPoints) &&
+    ((leadingScore >= rules.pointsToWin && leadingScore - trailingScore >= rules.winBy) ||
+      (rules.maxPoints !== null && leadingScore === rules.maxPoints));
   return (
-    <Card className="border-brand-300">
-      <CardHeader>
-        <CardTitle>Gim {setNumber}</CardTitle>
-        <CardDescription>
-          Tekan sekali setiap reli. Sistem menentukan apakah skor dan akhir gim
-          sah.
+    <Card className="overflow-hidden rounded-3xl border-brand-900 shadow-xl shadow-brand-950/15">
+      <CardHeader className="bg-gradient-to-r from-brand-950 to-brand-800 p-5 text-white sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <CardTitle className="flex items-center gap-2 text-xl"><Activity aria-hidden="true" className="size-5 text-accent-300" />Gim {setNumber}</CardTitle>
+          <span className="text-xs text-brand-100">Gim dimenangkan {match.homeSetsWon}–{match.awaySetsWon}</span>
+        </div>
+        <CardDescription className="mt-1 text-brand-100/80">
+          {readyToConfirm ? "Periksa skor, lalu konfirmasi hasil gim." : "Klik sisi pemenang reli untuk menambahkan satu poin."}
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+      <CardContent className="space-y-5 p-4 sm:p-7">
+        <div className="grid grid-cols-2 gap-3 sm:gap-5">
           <Button
             aria-label={`Poin untuk ${home}`}
-            className="h-32 flex-col text-lg"
-            disabled={pending}
+            className="group h-auto min-h-56 min-w-0 flex-col justify-between gap-4 whitespace-normal rounded-2xl border border-brand-200 bg-brand-50 px-3 py-5 text-brand-950 shadow-sm hover:bg-brand-100 focus-visible:ring-offset-2 sm:min-h-72 sm:px-6 sm:py-7 motion-reduce:transition-none"
+            disabled={pending || readyToConfirm}
             onClick={() =>
               void mutate(
                 (current) =>
@@ -453,12 +526,14 @@ function LiveSet({
               )
             }
           >
-            <span className="text-4xl font-black">{set.homeScore}</span>+ {home}
+            <span className="w-full break-words text-sm font-bold leading-snug sm:text-lg">{match.context.lineup?.home.join(" / ") || home}</span>
+            <span className="text-6xl font-black leading-none tracking-tight tabular-nums text-brand-800 sm:text-8xl lg:text-9xl">{set.homeScore}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-brand-800 px-3 py-2 text-xs font-bold text-white sm:px-5"><Plus aria-hidden="true" className="size-4" />Tambah poin</span>
           </Button>
           <Button
             aria-label={`Poin untuk ${away}`}
-            className="h-32 flex-col bg-sky-700 text-lg hover:bg-sky-800"
-            disabled={pending}
+            className="group h-auto min-h-56 min-w-0 flex-col justify-between gap-4 whitespace-normal rounded-2xl border border-slate-700 bg-slate-900 px-3 py-5 text-white shadow-sm hover:bg-slate-800 focus-visible:ring-offset-2 sm:min-h-72 sm:px-6 sm:py-7 motion-reduce:transition-none"
+            disabled={pending || readyToConfirm}
             onClick={() =>
               void mutate(
                 (current) =>
@@ -473,28 +548,16 @@ function LiveSet({
               )
             }
           >
-            <span className="text-4xl font-black">{set.awayScore}</span>+ {away}
+            <span className="w-full break-words text-sm font-bold leading-snug sm:text-lg">{match.context.lineup?.away.join(" / ") || away}</span>
+            <span className="text-6xl font-black leading-none tracking-tight tabular-nums text-white sm:text-8xl lg:text-9xl">{set.awayScore}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-300 px-3 py-2 text-xs font-bold text-slate-950 sm:px-5"><Plus aria-hidden="true" className="size-4" />Tambah poin</span>
           </Button>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
+        {readyToConfirm ? <div className="grid gap-3">
           <ConfirmAction
-            label="Batalkan 1 poin (perkiraan)"
-            title="Batalkan satu poin?"
-            description="Riwayat poin tidak disimpan, jadi ini mengurangi poin tim yang unggul. Pakai koreksi skor jika perlu angka pasti."
-            disabled={pending}
-            icon={<Minus className="size-4" />}
-            onConfirm={() =>
-              void mutate(
-                (current) =>
-                  scorerApi.undo(api, match.id, setNumber, current.revision),
-                "Satu poin dibatalkan.",
-              )
-            }
-          />
-          <ConfirmAction
-            label="Selesaikan gim"
-            title="Selesaikan gim ini?"
-            description="Sistem mengecek skor terhadap aturan pertandingan ini."
+            label="Konfirmasi hasil gim"
+            title={`Konfirmasi hasil gim ${setNumber}?`}
+            description={`${home} ${set.homeScore}–${set.awayScore} ${away}. Pastikan skor sudah benar sebelum melanjutkan.`}
             disabled={pending}
             onConfirm={() =>
               void mutate(
@@ -509,29 +572,55 @@ function LiveSet({
               )
             }
           />
-        </div>
-        <div className="rounded-xl border border-slate-200 p-4">
+        </div> : null}
+
+      </CardContent>
+    </Card>
+  );
+}
+
+
+function ScoreCorrection({ match, setNumber, pending, mutate }: {
+  match: ScorerMatch;
+  setNumber: number;
+  pending: boolean;
+  mutate: (operation: (match: ScorerMatch) => Promise<ScorerMatch>, success: string) => Promise<void>;
+}) {
+  const { api } = useAuth();
+  const set = match.sets.find((candidate) => candidate.setNumber === setNumber)!;
+  const [homeScore, setHomeScore] = useState(String(set.homeScore));
+  const [awayScore, setAwayScore] = useState(String(set.awayScore));
+  useEffect(() => {
+    setHomeScore(String(set.homeScore));
+    setAwayScore(String(set.awayScore));
+  }, [set.awayScore, set.homeScore]);
+  const home = match.context.homeTeam?.displayName ?? "Kandang";
+  const away = match.context.awayTeam?.displayName ?? "Tamu";
+  return (
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/80 p-4 sm:p-5">
           <p className="font-semibold">Koreksi skor</p>
           <p className="mt-1 text-sm text-slate-500">
             Isi skor yang benar saat ini. Riwayat poin tidak dibuat ulang.
           </p>
           <div className="mt-3 grid grid-cols-2 gap-3">
-            <label className="text-sm">
+            <label className="min-w-0 break-words text-sm font-medium text-slate-700">
               {home}
               <Input
                 aria-label="Koreksi skor kandang"
                 min={0}
                 type="number"
+                className="mt-2 h-12 text-lg font-bold tabular-nums"
                 value={homeScore}
                 onChange={(event) => setHomeScore(event.target.value)}
               />
             </label>
-            <label className="text-sm">
+            <label className="min-w-0 break-words text-sm font-medium text-slate-700">
               {away}
               <Input
                 aria-label="Koreksi skor tamu"
                 min={0}
                 type="number"
+                className="mt-2 h-12 text-lg font-bold tabular-nums"
                 value={awayScore}
                 onChange={(event) => setAwayScore(event.target.value)}
               />
@@ -539,7 +628,7 @@ function LiveSet({
           </div>
           <Button
             variant="outline"
-            className="mt-3 w-full"
+            className="mt-4 min-h-12 w-full rounded-xl bg-white"
             disabled={pending || homeScore === "" || awayScore === ""}
             onClick={() =>
               void mutate(
@@ -559,8 +648,6 @@ function LiveSet({
             Terapkan koreksi
           </Button>
         </div>
-      </CardContent>
-    </Card>
   );
 }
 
@@ -583,7 +670,7 @@ function ConfirmAction({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={disabled}>
+        <Button className="h-auto min-h-12 whitespace-normal rounded-xl px-4 py-3 text-center" disabled={disabled}>
           {icon}
           {label}
         </Button>
@@ -598,6 +685,7 @@ function ConfirmAction({
             Batal
           </Button>
           <Button
+            disabled={disabled}
             onClick={() => {
               setOpen(false);
               onConfirm();
@@ -631,7 +719,7 @@ function TeamOutcome({
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button variant="outline" disabled={disabled}>
+        <Button variant="outline" className="h-auto min-h-12 whitespace-normal rounded-xl px-4 py-3 text-center" disabled={disabled}>
           {label}
         </Button>
       </DialogTrigger>
@@ -660,7 +748,7 @@ function TeamOutcome({
           </Button>
           <Button
             variant="destructive"
-            disabled={!teamId}
+            disabled={disabled || !teamId}
             onClick={() => {
               setOpen(false);
               onConfirm(teamId);

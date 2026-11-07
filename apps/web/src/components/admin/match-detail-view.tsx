@@ -9,7 +9,7 @@ import {
   type Court,
   type MatchSummary,
 } from "@tournament/contracts";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, CalendarDays, ClipboardList, Save, Swords, Trophy } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { RelayPanel } from "@/components/relay-panel";
@@ -47,6 +47,7 @@ import { adminApi } from "@/lib/api/admin";
 import { communitiesApi } from "@/lib/api/communities";
 import { communityRoleLabel, matchStatusLabel } from "@/lib/labels";
 import { rubberTitle } from "@/lib/team-tie";
+import { cn } from "@/lib/utils";
 
 const OPEN_STATUSES: readonly MatchSummary["status"][] = [
   "SCHEDULED",
@@ -250,29 +251,34 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
           </Badge>
         }
       />
-      <div className="grid gap-6 lg:grid-cols-[1fr_360px]">
-        <div className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Peserta dan hasil</CardTitle>
+      <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="min-w-0 space-y-6">
+          <Card className="overflow-hidden rounded-3xl border-slate-200 bg-white text-slate-900 shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-brand-50/60 via-white to-slate-50 p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2"><Swords aria-hidden="true" className="size-5 text-brand-700" />Peserta dan hasil</CardTitle>
+                <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">{match.relay ? "Poin estafet" : isTieMatch ? "Skor partai" : "Gim"}</span>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">{match.roundLabel}</p>
             </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-2">
-              <Stat label="Tim kandang" value={team(match.homeTeamId)} />
-              <Stat label="Tim tamu" value={team(match.awayTeamId)} />
-              <Stat
-                label={match.relay ? "Poin estafet" : isTieMatch ? "Skor partai" : "Gim"}
-                value={
-                  match.relay ? `${match.relay.homeScore}?${match.relay.awayScore}` : isTieMatch
-                    ? `${match.homeRubbersWon}–${match.awayRubbersWon}`
-                    : `${match.homeSetsWon}–${match.awaySetsWon}`
-                }
-              />
-              <Stat
-                label="Pemenang"
-                value={
-                  match.winnerTeamId ? team(match.winnerTeamId) : "Belum ada"
-                }
-              />
+            <CardContent className="p-4 sm:p-6">
+              <div className="space-y-3">
+                {([
+                  { id: match.homeTeamId, label: "Tim kandang", score: match.relay ? match.relay.homeScore : isTieMatch ? match.homeRubbersWon : match.homeSetsWon },
+                  { id: match.awayTeamId, label: "Tim tamu", score: match.relay ? match.relay.awayScore : isTieMatch ? match.awayRubbersWon : match.awaySetsWon },
+                ]).map((side) => {
+                  const won = side.id !== null && side.id === match.winnerTeamId;
+                  return <div key={side.label} className={cn("flex items-center justify-between gap-3 rounded-2xl border p-4 sm:p-5", won ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50/60")}>
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-500">{side.label}</p>
+                      <p className="mt-2 break-words text-lg font-semibold leading-snug sm:text-xl">{team(side.id)}</p>
+                      {won && <span className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700"><Trophy aria-hidden="true" className="size-3.5" />Pemenang</span>}
+                    </div>
+                    <span aria-label={`Skor ${team(side.id)}`} className={cn("flex min-h-16 min-w-16 shrink-0 items-center justify-center rounded-xl px-3 text-4xl font-bold tabular-nums", won ? "bg-brand-100 text-brand-800" : "bg-white text-slate-800 ring-1 ring-slate-200")}>{side.score}</span>
+                  </div>;
+                })}
+              </div>
+              {!match.winnerTeamId && <p className="mt-4 text-xs text-slate-500">{match.status === "IN_PROGRESS" ? "Pertandingan sedang berlangsung. Hasil belum final." : "Pemenang belum ditentukan."}</p>}
             </CardContent>
           </Card>
           {isRubberMatch && tie ? (
@@ -294,18 +300,18 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
               onChanged={() => void resource.reload()}
             />
           ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>Skor per gim</CardTitle>
+          <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
+              <CardTitle className="flex items-center gap-2"><ClipboardList aria-hidden="true" className="size-5 text-brand-700" />Skor per gim</CardTitle>
             </CardHeader>
-            <CardContent>
+            <CardContent className="p-4 sm:p-5">
               {match.sets.length === 0 ? (
                 <p className="text-sm text-slate-500">
                   Belum ada gim yang dimainkan.
                 </p>
               ) : (
-                <Table>
-                  <TableHeader>
+                <Table className="min-w-[480px]">
+                  <TableHeader className="bg-slate-50 text-xs uppercase tracking-wide">
                     <TableRow>
                       <TableHead>Gim</TableHead>
                       <TableHead>Skor</TableHead>
@@ -316,12 +322,12 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                   <TableBody>
                     {match.sets.map((set) => (
                       <TableRow key={set.setNumber}>
-                        <TableCell>{set.setNumber}</TableCell>
-                        <TableCell>
+                        <TableCell><span className="flex size-8 items-center justify-center rounded-lg bg-slate-100 font-semibold tabular-nums text-slate-600">{set.setNumber}</span></TableCell>
+                        <TableCell className="whitespace-nowrap text-xl font-bold tabular-nums text-slate-900">
                           {set.homeScore}–{set.awayScore}
                         </TableCell>
                         <TableCell>
-                          {set.status === "COMPLETED" ? "Selesai" : "Berjalan"}
+                          <Badge variant={set.status === "COMPLETED" ? "secondary" : "default"}>{set.status === "COMPLETED" ? "Selesai" : "Berjalan"}</Badge>
                         </TableCell>
                         <TableCell>
                           {set.winner === "HOME"
@@ -339,11 +345,11 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
           </Card>
           )}
         </div>
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           {isRubberMatch ? (
-            <Card>
-              <CardHeader>
-                <CardTitle>Jadwal</CardTitle>
+            <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+              <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
+                <CardTitle className="flex items-center gap-2"><CalendarDays aria-hidden="true" className="size-5 text-brand-700" />Jadwal</CardTitle>
                 <CardDescription>
                   Partai dimainkan di lapangan dan jam pertandingan beregunya:{" "}
                   {courtName}, {match.scheduledAt
@@ -354,9 +360,9 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
               </CardHeader>
             </Card>
           ) : (
-          <Card>
-            <CardHeader>
-              <CardTitle>Jadwal</CardTitle>
+          <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
+              <CardTitle className="flex items-center gap-2"><CalendarDays aria-hidden="true" className="size-5 text-brand-700" />Jadwal</CardTitle>
               <CardDescription>
                 Isi jam dulu, lalu pilih lapangan. Lapangan yang ditutup atau
                 sudah terpakai di jam itu tidak bisa dipilih. Satu pertandingan
@@ -364,7 +370,7 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                 turnamen).
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 p-5">
               <Field label="Jam main">
                 <Input
                   type="datetime-local"
@@ -420,20 +426,22 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                 </ScheduleWarning>
               )}
               <Button
-                className="w-full"
+                className="min-h-11 w-full gap-2 rounded-xl shadow-sm"
                 disabled={mutation.pending}
                 onClick={() => void saveSchedule()}
               >
+                <Save aria-hidden="true" className="size-4" />
                 Simpan jadwal
               </Button>
             </CardContent>
           </Card>
           )}
-          <Card>
-            <CardHeader>
-              <CardTitle>Pencatat skor</CardTitle>
+          <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+            <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
+              <CardTitle className="flex items-center gap-2"><ClipboardList aria-hidden="true" className="size-5 text-brand-700" />Pencatat skor</CardTitle>
+              <CardDescription>Pilih petugas yang akan mencatat skor pertandingan ini.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-4 p-5">
               <Field label="Pencatat skor">
                 <select
                   className={selectClassName}
@@ -449,10 +457,11 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                 </select>
               </Field>
               <Button
-                className="w-full"
+                className="min-h-11 w-full gap-2 rounded-xl shadow-sm"
                 disabled={mutation.pending}
                 onClick={() => void assignScorer()}
               >
+                <Save aria-hidden="true" className="size-4" />
                 Simpan pencatat skor
               </Button>
             </CardContent>
@@ -468,7 +477,7 @@ function ScheduleWarning({ children }: { children: React.ReactNode }) {
   return (
     <p
       role="alert"
-      className="flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900"
+      className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900"
     >
       <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
       <span>{children}</span>
@@ -489,12 +498,4 @@ function toLocalInput(iso: string): string {
   const date = new Date(iso);
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl bg-slate-50 p-3">
-      <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 break-words font-semibold">{value}</p>
-    </div>
-  );
 }

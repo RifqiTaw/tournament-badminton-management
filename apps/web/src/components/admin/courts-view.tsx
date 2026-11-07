@@ -5,7 +5,7 @@ import {
   updateCourtRequestSchema,
   type Court,
 } from "@tournament/contracts";
-import { Plus } from "lucide-react";
+import { Info, Plus, Save } from "lucide-react";
 import { useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
@@ -27,6 +27,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
 import { courtStatusLabel } from "@/lib/labels";
+import { cn } from "@/lib/utils";
 
 export function CourtsView({ tournamentId }: { tournamentId: string }) {
   const { api } = useAuth();
@@ -183,28 +184,44 @@ function CourtCard({
     else setInvalid(courtIssue(parsed.error.issues[0]));
   }
   return (
-    <Card>
-      <CardHeader>
-        <div className="flex justify-between gap-2">
-          <CardTitle>{court.name}</CardTitle>
+    <Card className="flex min-w-0 flex-col overflow-hidden rounded-3xl border-slate-200 shadow-sm motion-safe:transition-shadow hover:shadow-md">
+      <CardHeader className="relative border-b border-slate-100 bg-gradient-to-br from-slate-50 via-white to-brand-50/40 p-5">
+        <div aria-hidden="true" className={cn("absolute inset-x-0 top-0 h-1", court.status === "AVAILABLE" ? "bg-brand-500" : court.status === "IN_USE" ? "bg-sky-500" : "bg-slate-400")} />
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Lapangan turnamen</span>
           <Badge
-            variant={court.status === "UNAVAILABLE" ? "destructive" : "outline"}
+            className={cn("gap-1.5", court.status === "AVAILABLE" ? "bg-brand-100 text-brand-800" : court.status === "IN_USE" ? "bg-sky-100 text-sky-800" : "bg-slate-200 text-slate-700")}
           >
+            <span aria-hidden="true" className="size-1.5 rounded-full bg-current" />
             {courtStatusLabel[court.status]}
           </Badge>
         </div>
-        <CardDescription>Urutan {court.displayOrder}</CardDescription>
+        <div className="flex items-center gap-3">
+          <div aria-hidden="true" className={cn("flex h-14 w-16 shrink-0 items-center justify-center rounded-xl border", court.status === "AVAILABLE" ? "border-brand-200 bg-brand-50 text-brand-600" : court.status === "IN_USE" ? "border-sky-200 bg-sky-50 text-sky-600" : "border-slate-200 bg-slate-100 text-slate-400")}>
+            <svg viewBox="0 0 56 40" fill="none" className="h-9 w-12" stroke="currentColor" strokeWidth="1.5">
+              <path d="M3 3h50v34H3zM8 3v34M48 3v34M3 20h50M17 3v34M39 3v34M17 10h22M17 30h22" />
+              <path d="M28 1v38" strokeDasharray="2 2" />
+            </svg>
+          </div>
+          <div className="min-w-0">
+            <CardTitle className="break-words text-xl">{court.name}</CardTitle>
+            <CardDescription className="mt-1 text-xs">Urutan tampil <span className="font-semibold tabular-nums text-slate-700">{court.displayOrder}</span></CardDescription>
+          </div>
+        </div>
       </CardHeader>
-      <CardContent className="space-y-3">
+      <CardContent className="flex flex-1 flex-col gap-4 p-5">
         <Field label="Nama">
           <Input
+            maxLength={60}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Urutan">
+          <Field label="Urutan" hint="Angka kecil tampil lebih dulu.">
             <Input
+              min="0"
+              step="1"
               type="number"
               value={order}
               onChange={(event) => setOrder(event.target.value)}
@@ -220,19 +237,25 @@ function CourtCard({
             >
               <option value="AVAILABLE">{courtStatusLabel.AVAILABLE}</option>
               <option value="IN_USE">{courtStatusLabel.IN_USE}</option>
-              <option value="UNAVAILABLE">{courtStatusLabel.UNAVAILABLE}</option>
+              <option value="UNAVAILABLE">
+                {courtStatusLabel.UNAVAILABLE}
+              </option>
             </select>
           </Field>
         </div>
         {status === "UNAVAILABLE" && (
-          <p className="text-xs text-amber-800">
+          <p className="flex gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+            <Info aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>
             Lapangan yang ditutup tidak muncul sebagai pilihan saat menjadwalkan
             dan pertandingan di lapangan ini tidak bisa dimulai.
+            </span>
           </p>
         )}
         <Feedback error={invalid} />
-        <div className="flex gap-2">
-          <Button size="sm" disabled={pending} onClick={() => void save()}>
+        <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-slate-100 pt-4">
+          <Button className="min-h-10 flex-1 gap-2" size="sm" disabled={pending} onClick={() => void save()}>
+            <Save aria-hidden="true" className="size-4" />
             Simpan
           </Button>
           <ConfirmAction
