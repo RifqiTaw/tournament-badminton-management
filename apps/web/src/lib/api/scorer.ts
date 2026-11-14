@@ -1,34 +1,91 @@
 import {
   scorerMatchSchema,
   scorerMatchSummarySchema,
+  scorerTournamentCourtsSchema,
+  type RelayCommandRequest,
   type ScorerMatch,
 } from '@tournament/contracts';
 
 import type { ApiClient } from './client';
 
-const revision = (expectedRevision: number) => ({ expectedRevision });
+const DEVICE_KEY = 'scorer-device-id';
+const COURT_KEY = 'scorer-court';
 
-async function mutation(api: ApiClient, path: string, body: object): Promise<ScorerMatch> {
-  return (await api.request(path, scorerMatchSchema, { method: 'POST', body, auth: true })).data;
+let memoryDeviceId: string | null = null;
+
+/**
+ * This phone's own id. Every court phone signs in with the same community account,
+ * so the server tells phones apart by this id when it locks a live match to one phone.
+ */
+export function scorerDeviceId(): string {
+  try {
+    const stored = window.localStorage.getItem(DEVICE_KEY);
+    if (stored) return stored;
+    const created = crypto.randomUUID();
+    window.localStorage.setItem(DEVICE_KEY, created);
+    return created;
+  } catch {
+    memoryDeviceId ??= crypto.randomUUID();
+    return memoryDeviceId;
+  }
 }
 
+export interface ScorerCourtChoice {
+  readonly tournamentId: string;
+  readonly courtId: string;
+}
+
+/** The court this phone was set up for, remembered between visits. */
+export function savedScorerCourt(): ScorerCourtChoice | null {
+  try {
+    const raw = window.localStorage.getItem(COURT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ScorerCourtChoice>;
+    return typeof parsed.tournamentId === 'string' && typeof parsed.courtId === 'string'
+      ? { tournamentId: parsed.tournamentId, courtId: parsed.courtId }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveScorerCourt(choice: ScorerCourtChoice | null): void {
+  try {
+    if (choice === null) window.localStorage.removeItem(COURT_KEY);
+    else window.localStorage.setItem(COURT_KEY, JSON.stringify(choice));
+  } catch {
+    // Remembering the court is a convenience; the phone can pick it again.
+  }
+}
+
+const deviceHeaders = () => ({ 'X-Scorer-Device': scorerDeviceId() });
+
+async function mutation(api: ApiClient, path: string, body: object): Promise<ScorerMatch> {
+  return (await api.request(path, scorerMatchSchema, { method: 'POST', body, auth: true, headers: deviceHeaders() })).data;
+}
+
+const revision = (expectedRevision: number) => ({ expectedRevision });
+const matchPath = (id: string) => `/scorer/matches/${encodeURIComponent(id)}`;
+
 export const scorerApi = {
-  relay: (api: ApiClient, id: string, body: import('@tournament/contracts').RelayCommandRequest) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/relay`, body),
-  assigned: (api: ApiClient, status?: string) => api.collection(
-    `/scorer/matches/assigned${status ? `?status=${encodeURIComponent(status)}` : ''}`,
+  courts: (api: ApiClient) => api.collection('/scorer/courts', scorerTournamentCourtsSchema, { auth: true }),
+  queue: (api: ApiClient, tournamentId: string, courtId: string) => api.collection(
+    `/scorer/tournaments/${encodeURIComponent(tournamentId)}/courts/${encodeURIComponent(courtId)}/queue`,
     scorerMatchSummarySchema,
     { auth: true },
   ),
-  get: async (api: ApiClient, id: string) => (await api.request(`/scorer/matches/${encodeURIComponent(id)}`, scorerMatchSchema, { auth: true })).data,
-  start: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/start`, revision(expectedRevision)),
-  startSet: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/sets`, revision(expectedRevision)),
-  point: (api: ApiClient, id: string, setNumber: number, team: 'HOME' | 'AWAY', expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/sets/${setNumber}/point`, { team, expectedRevision }),
+  get: async (api: ApiClient, id: string) => (await api.request(matchPath(id), scorerMatchSchema, { auth: true })).data,
+  claim: (api: ApiClient, id: string) => mutation(api, `${matchPath(id)}/claim`, {}),
+  relay: (api: ApiClient, id: string, body: RelayCommandRequest) => mutation(api, `${matchPath(id)}/relay`, body),
+  start: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/start`, revision(expectedRevision)),
+  startSet: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/sets`, revision(expectedRevision)),
+  point: (api: ApiClient, id: string, setNumber: number, team: 'HOME' | 'AWAY', expectedRevision: number) => mutation(api, `${matchPath(id)}/sets/${setNumber}/point`, { team, expectedRevision }),
   updateScore: async (api: ApiClient, id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number) => (
-    await api.request(`/scorer/matches/${encodeURIComponent(id)}/sets/${setNumber}`, scorerMatchSchema, { method: 'PATCH', body: { homeScore, awayScore, expectedRevision }, auth: true })
+    await api.request(`${matchPath(id)}/sets/${setNumber}`, scorerMatchSchema, { method: 'PATCH', body: { homeScore, awayScore, expectedRevision }, auth: true, headers: deviceHeaders() })
   ).data,
-  undo: (api: ApiClient, id: string, setNumber: number, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/sets/${setNumber}/undo`, revision(expectedRevision)),
-  completeSet: (api: ApiClient, id: string, setNumber: number, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/sets/${setNumber}/complete`, revision(expectedRevision)),
-  complete: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/complete`, revision(expectedRevision)),
-  walkover: (api: ApiClient, id: string, walkoverAgainstTeamId: string, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/walkover`, { walkoverAgainstTeamId, expectedRevision }),
-  retire: (api: ApiClient, id: string, retiredTeamId: string, expectedRevision: number) => mutation(api, `/scorer/matches/${encodeURIComponent(id)}/retire`, { retiredTeamId, expectedRevision }),
+  undo: (api: ApiClient, id: string, setNumber: number, expectedRevision: number) => mutation(api, `${matchPath(id)}/sets/${setNumber}/undo`, revision(expectedRevision)),
+  completeSet: (api: ApiClient, id: string, setNumber: number, expectedRevision: number) => mutation(api, `${matchPath(id)}/sets/${setNumber}/complete`, revision(expectedRevision)),
+  complete: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/complete`, revision(expectedRevision)),
+  walkover: (api: ApiClient, id: string, walkoverAgainstTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/walkover`, { walkoverAgainstTeamId, expectedRevision }),
+  retire: (api: ApiClient, id: string, retiredTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/retire`, { retiredTeamId, expectedRevision }),
 } as const;

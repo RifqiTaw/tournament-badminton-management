@@ -1,62 +1,642 @@
 "use client";
 
-import { Children, useId, useState, type ReactNode } from "react";
-import { Search } from "lucide-react";
+import { useId, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
+import { useLiveMatches } from "@/hooks/use-live-matches";
+import { matchStatusLabel } from "@/lib/labels";
+import { liveScoreFields } from "@/lib/live-score";
+import {
+  Activity,
+  CalendarClock,
+  Check,
+  CircleCheck,
+  CirclePlay,
+  CircleX,
+  LayoutGrid,
+  List,
+  Search,
+} from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
 import { EmptyState } from "@/components/ui/states";
 
-const normalize = (value: string) => value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("id-ID").trim();
+const normalize = (value: string) =>
+  value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLocaleLowerCase("id-ID")
+    .trim();
 
-export function PublicMatchFilters({ children, entries, courts, compact }: {
+const MATCH_STATUS_STYLE = {
+  SCHEDULED: {
+    icon: CalendarClock,
+    className: "border-amber-200 bg-amber-50 text-amber-900",
+  },
+  READY: {
+    icon: CirclePlay,
+    className: "border-sky-200 bg-sky-50 text-sky-800",
+  },
+  IN_PROGRESS: {
+    icon: Activity,
+    className:
+      "border-brand-700 bg-brand-700 text-white shadow-sm shadow-brand-900/15",
+  },
+  COMPLETED: {
+    icon: CircleCheck,
+    className: "border-brand-200 bg-brand-50 text-brand-800",
+  },
+  CANCELLED: {
+    icon: CircleX,
+    className: "border-rose-200 bg-rose-50 text-rose-800",
+  },
+};
+
+function MatchStatusBadge({
+  status,
+}: {
+  status: keyof typeof matchStatusLabel;
+}) {
+  const { icon: Icon, className } = MATCH_STATUS_STYLE[status];
+  return (
+    <span
+      className={`inline-flex min-h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-bold leading-4 ${className}`}
+    >
+      <Icon
+        aria-hidden="true"
+        className={`size-3.5 shrink-0 ${status === "IN_PROGRESS" ? "motion-safe:animate-pulse" : ""}`}
+      />
+      {matchStatusLabel[status]}
+    </span>
+  );
+}
+
+export function PublicMatchFilters({
+  children,
+  entries: serverEntries,
+  courts,
+  compact,
+  categories = [],
+  timezone = "UTC",
+  slug = "",
+}: {
   children: ReactNode;
-  entries: { id: string; courtId: string | null; search: string }[];
+  entries: {
+    id: string;
+    courtId: string | null;
+    search: string;
+    categoryId?: string;
+    status?: keyof typeof matchStatusLabel;
+    scheduledAt?: string | null;
+    home?: string;
+    away?: string;
+    score?: string | null;
+    result?: string | null;
+    tieLabel?: string | null;
+    round?: string;
+    homePlayers?: { name: string; club: string | null }[];
+    awayPlayers?: { name: string; club: string | null }[];
+    winner?: "home" | "away" | null;
+    /** Points per game, in order; `live` marks the game being played now. */
+    sets?: { home: number; away: number; live: boolean }[];
+    revision?: number;
+  }[];
+  categories?: { id: string; name: string }[];
+  timezone?: string;
+  slug?: string;
   courts: { id: string; name: string }[];
   compact: boolean;
 }) {
   const id = useId();
-  const [query, setQuery] = useState("");
-  const [court, setCourt] = useState("all");
-  const cards = Children.toArray(children);
-  const words = normalize(query).split(/\s+/).filter(Boolean);
-  const visible = entries.flatMap((entry, index) => {
-    const matchesCourt = court === "all" || (court === "unassigned" ? entry.courtId === null : entry.courtId === court);
-    return matchesCourt && words.every((word) => normalize(entry.search).includes(word)) ? [cards[index]] : [];
+  // Scores come straight from the browser (see useLiveMatches): a full server re-render
+  // per rally would share the web server's one API rate-limit bucket among all viewers.
+  const live = useLiveMatches({
+    ids: serverEntries.map((entry) => entry.id),
+    liveIds: serverEntries.flatMap((entry) => (entry.status === "IN_PROGRESS" ? [entry.id] : [])),
+    subscriptions: [...new Set(serverEntries.flatMap((entry) => (entry.categoryId ? [entry.categoryId] : [])))].map(
+      (categoryId) => ({ scope: "CATEGORY" as const, id: categoryId }),
+    ),
+    revisions: Object.fromEntries(serverEntries.flatMap((entry) => (entry.revision === undefined ? [] : [[entry.id, entry.revision]]))),
   });
+  // A fetched match only wins while it is newer than what the server rendered.
+  const entries = serverEntries.map((entry) => {
+    const latest = live.matches[entry.id];
+    return latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest) } : entry;
+  });
+  // Only worth saying while something is being played.
+  const liveNotice = serverEntries.some((entry) => entry.status === "IN_PROGRESS") ? (
+    <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
+  ) : null;
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [day, setDay] = useState("all");
+  const [view, setView] = useState<"list" | "grid">("grid");
+  const dayKey = (value?: string | null) =>
+    value && Number.isFinite(Date.parse(value))
+      ? new Intl.DateTimeFormat("en-CA", {
+          timeZone: timezone,
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+        }).format(new Date(value))
+      : "unscheduled";
+  const days = [
+    ...new Set(entries.map((entry) => dayKey(entry.scheduledAt))),
+  ].sort((a, b) =>
+    a === "unscheduled" ? 1 : b === "unscheduled" ? -1 : a.localeCompare(b),
+  );
+  const dayLabel = (key: string) =>
+    key === "unscheduled"
+      ? "Belum dijadwalkan"
+      : new Date(key + "T12:00:00Z").toLocaleDateString("id-ID", {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+          timeZone: "UTC",
+        });
+  const words = normalize(query).split(/\s+/).filter(Boolean);
+  const visible = entries.flatMap((entry) => {
+    const matchesStatus =
+      status === "all" ||
+      (status === "upcoming"
+        ? entry.status === "SCHEDULED" || entry.status === "READY"
+        : entry.status === status);
+    return matchesStatus &&
+      (category === "all" || entry.categoryId === category) &&
+      (day === "all" || dayKey(entry.scheduledAt) === day) &&
+      words.every((word) => normalize(entry.search).includes(word))
+      ? [entry]
+      : [];
+  });
+  const filterSelect = (
+    label: string,
+    value: string,
+    onChange: (value: string) => void,
+    options: { value: string; label: string }[],
+  ) => (
+    <label className="block min-w-0">
+      <span className="sr-only">{label}</span>
+      <select
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        className="h-10 w-full min-w-0 rounded-xl border border-slate-200 bg-slate-50 px-2 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500"
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
   if (compact) return <div className="space-y-3">{children}</div>;
 
   return (
     <div className="space-y-5">
-      <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
-        <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_220px]">
-          <div>
-            <label htmlFor={`${id}-search`} className="mb-2 block text-sm font-semibold text-slate-700">Cari pemain atau tim</label>
-            <div className="relative">
-              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" />
-              <Input id={`${id}-search`} type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Ketik nama pemain atau tim…" className="pl-9" />
-            </div>
+      {liveNotice}
+      <div className="space-y-2">
+        <div className="grid items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm lg:grid-cols-[minmax(200px,1.4fr)_minmax(0,2.5fr)_auto]">
+          <div className="relative">
+            <label htmlFor={id + "-search"} className="sr-only">
+              Cari pemain atau tim
+            </label>
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400"
+            />
+            <Input
+              id={id + "-search"}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Cari pemain, klub, kategori..."
+              className="rounded-xl border-slate-200 pl-9 shadow-none"
+            />
           </div>
-          <div>
-            <label htmlFor={`${id}-court`} className="mb-2 block text-sm font-semibold text-slate-700">Lapangan</label>
-            <Select value={court} onValueChange={setCourt}>
-              <SelectTrigger id={`${id}-court`}><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">Semua lapangan</SelectItem>
-                {courts.map((item) => <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>)}
-                <SelectItem value="unassigned">Belum ditentukan</SelectItem>
-              </SelectContent>
-            </Select>
+          <div className="grid min-w-0 grid-cols-3 gap-2">
+            {filterSelect("Hari pertandingan", day, setDay, [
+              { value: "all", label: "Semua hari" },
+              ...days.map((value) => ({ value, label: dayLabel(value) })),
+            ])}
+            {filterSelect("Kategori", category, setCategory, [
+              { value: "all", label: "Semua kategori" },
+              ...categories.map((item) => ({
+                value: item.id,
+                label: item.name,
+              })),
+            ])}
+            {filterSelect("Status pertandingan", status, setStatus, [
+              { value: "all", label: "Semua status" },
+              { value: "IN_PROGRESS", label: "Berlangsung" },
+              { value: "upcoming", label: "Akan datang" },
+              { value: "COMPLETED", label: "Selesai" },
+              { value: "CANCELLED", label: "Dibatalkan" },
+            ])}
+          </div>
+          <div
+            role="group"
+            aria-label="Tampilan pertandingan"
+            className="flex gap-1 rounded-xl border border-slate-200 bg-white p-1"
+          >
+            <Button
+              variant={view === "list" ? "default" : "ghost"}
+              size="sm"
+              aria-pressed={view === "list"}
+              onClick={() => setView("list")}
+            >
+              <List aria-hidden="true" className="mr-1 size-4" />
+              List
+            </Button>
+            <Button
+              variant={view === "grid" ? "default" : "ghost"}
+              size="sm"
+              aria-pressed={view === "grid"}
+              onClick={() => setView("grid")}
+            >
+              <LayoutGrid aria-hidden="true" className="mr-1 size-4" />
+              Grid
+            </Button>
           </div>
         </div>
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <p role="status" className="text-xs text-slate-500">Menampilkan {visible.length} dari {entries.length} pertandingan</p>
-          {query || court !== "all" ? <Button variant="ghost" size="sm" onClick={() => { setQuery(""); setCourt("all"); }}>Reset filter</Button> : null}
+        <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
+          <p role="status" className="text-xs text-slate-500">
+            Menampilkan {visible.length} dari {entries.length} pertandingan{" "}
+            <span className="hidden sm:inline"> / {timezone}</span>
+          </p>
+          {query || category !== "all" || status !== "all" || day !== "all" ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => {
+                setQuery("");
+                setCategory("all");
+                setStatus("all");
+                setDay("all");
+              }}
+            >
+              Reset filter
+            </Button>
+          ) : null}
         </div>
-        <p className="mt-2 text-xs text-slate-500">Pencarian beregu mencakup anggota skuad, bukan hanya pemain yang diturunkan.</p>
       </div>
-      {visible.length ? <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">{visible}</div> : <EmptyState title="Tidak ada pertandingan yang cocok" description="Coba nama lain, pilih lapangan berbeda, atau reset filter." />}
+      {visible.length ? (
+        days.map((key) => {
+          const rows = visible.filter(
+            (entry) => dayKey(entry.scheduledAt) === key,
+          );
+          if (!rows.length) return null;
+          const timeLabel = (value?: string | null) =>
+            value && Number.isFinite(Date.parse(value))
+              ? new Date(value).toLocaleTimeString("id-ID", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  timeZone: timezone,
+                })
+              : "Belum dijadwalkan";
+          const times = [
+            ...new Set(rows.map((entry) => timeLabel(entry.scheduledAt))),
+          ];
+          return (
+            <section key={key} aria-label={dayLabel(key)} className="space-y-5">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <h3 className="text-base font-bold text-slate-900">
+                  {dayLabel(key)}
+                </h3>
+                <span className="text-xs text-slate-500">
+                  {rows.length} pertandingan
+                </span>
+              </div>
+              <div className="space-y-7">
+                {times.map((time) => {
+                  const matches = rows.filter(
+                    (entry) => timeLabel(entry.scheduledAt) === time,
+                  );
+                  return (
+                    <section
+                      key={time}
+                      aria-label={"Pukul " + time}
+                      className="min-w-0 space-y-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <h4 className="font-bold text-slate-900">
+                          {time === "Belum dijadwalkan"
+                            ? time
+                            : "Pukul " + time}
+                        </h4>
+                        <p className="text-xs text-slate-500">
+                          {matches.length} pertandingan
+                        </p>
+                      </div>
+                      <div
+                        className={
+                          view === "grid"
+                            ? "grid auto-rows-fr items-stretch gap-4 md:grid-cols-2"
+                            : "overflow-hidden rounded-2xl border border-slate-200 bg-white divide-y divide-slate-200"
+                        }
+                      >
+                        {matches.map((entry) => {
+                          const players = (side: "home" | "away") => {
+                            const members =
+                              side === "home"
+                                ? entry.homePlayers
+                                : entry.awayPlayers;
+                            return (
+                              <div className="space-y-1.5">
+                                {members?.length ? (
+                                  members.map((player, index) => (
+                                    <div key={index}>
+                                      <p className="break-words text-sm font-medium leading-snug">
+                                        {player.name}
+                                      </p>
+                                      {player.club && (
+                                        <p className="mt-0.5 text-xs font-normal text-slate-500">
+                                          {player.club}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ))
+                                ) : (
+                                  <p className="break-words text-sm font-medium">
+                                    {side === "home" ? entry.home : entry.away}
+                                  </p>
+                                )}
+                              </div>
+                            );
+                          };
+                          const categoryName = categories.find(
+                            (item) => item.id === entry.categoryId,
+                          )?.name;
+                          const categoryLink = categoryName ? (
+                            <Link
+                              className="font-semibold hover:text-brand-700 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                              href={
+                                "/tournaments/" +
+                                slug +
+                                "/category/" +
+                                entry.categoryId
+                              }
+                            >
+                              {categoryName}
+                            </Link>
+                          ) : null;
+                          const scores = entry.score?.split(/\u2013| /);
+                          const sets = entry.sets ?? [];
+                          const setLine = sets.length ? (
+                            <p className="text-xs tabular-nums text-slate-500">
+                              {sets.map((set, setIndex) => (
+                                <span
+                                  key={setIndex}
+                                  className={
+                                    set.live
+                                      ? "font-bold text-brand-700"
+                                      : undefined
+                                  }
+                                >
+                                  {setIndex > 0 && ", "}
+                                  {set.home}-{set.away}
+                                </span>
+                              ))}
+                            </p>
+                          ) : null;
+                          const score = scores ? (
+                            <>
+                              <span>{scores[0]}</span>
+                              <span aria-hidden="true"> : </span>
+                              <span>{scores[1]}</span>
+                              {scores[2] && (
+                                <span className="ml-1 text-xs font-normal">
+                                  {scores[2]}
+                                </span>
+                              )}
+                            </>
+                          ) : null;
+                          const statusBadge = entry.status ? (
+                            <MatchStatusBadge status={entry.status} />
+                          ) : null;
+                          return (
+                            <article
+                              key={entry.id}
+                              className={
+                                view === "grid"
+                                  ? "flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-white shadow-sm motion-safe:transition-shadow hover:shadow-md " +
+                                    (entry.status === "IN_PROGRESS"
+                                      ? "border-brand-200"
+                                      : "border-slate-200")
+                                  : "p-3 sm:p-4"
+                              }
+                            >
+                              {view === "grid" ? (
+                                <>
+                                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 to-slate-50 px-4 py-2.5 text-xs">
+                                    <div className="min-w-0 text-brand-800">
+                                      {categoryLink}
+                                      <span className="ml-2 font-normal text-slate-500">
+                                        {entry.round}
+                                      </span>
+                                    </div>
+                                    {statusBadge}
+                                  </div>
+                                  <div className="grid flex-1 grid-rows-2 divide-y divide-slate-100 px-4">
+                                    {(["home", "away"] as const).map(
+                                      (side, index) => (
+                                        <div
+                                          key={side}
+                                          className="flex min-h-28 items-center justify-between gap-4 py-4"
+                                        >
+                                          <div
+                                            className={
+                                              "min-w-0 flex-1 " +
+                                              (entry.winner === side
+                                                ? "text-brand-800"
+                                                : "text-slate-800")
+                                            }
+                                          >
+                                            {players(side)}
+                                            {entry.winner === side && (
+                                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-brand-700">
+                                                <Check
+                                                  aria-hidden="true"
+                                                  className="size-3"
+                                                />
+                                                Pemenang
+                                              </span>
+                                            )}
+                                          </div>
+                                          {(scores || sets.length > 0) && (
+                                            <div className="flex shrink-0 items-center gap-1.5">
+                                              {sets.map((set, setIndex) => {
+                                                const points = set[side];
+                                                const other =
+                                                  set[
+                                                    side === "home"
+                                                      ? "away"
+                                                      : "home"
+                                                  ];
+                                                return (
+                                                  <span
+                                                    key={setIndex}
+                                                    aria-label={`Gim ${setIndex + 1}${set.live ? " (berlangsung)" : ""}: ${points} poin`}
+                                                    className={
+                                                      "flex h-8 min-w-8 items-center justify-center rounded-lg px-1.5 text-sm tabular-nums " +
+                                                      (set.live
+                                                        ? "bg-brand-700 font-bold text-white ring-2 ring-brand-200"
+                                                        : points > other
+                                                          ? "font-bold text-slate-900"
+                                                          : "text-slate-400")
+                                                    }
+                                                  >
+                                                    {points}
+                                                  </span>
+                                                );
+                                              })}
+                                              {scores && (
+                                                <span
+                                                  aria-label={
+                                                    "Skor " +
+                                                    (side === "home"
+                                                      ? entry.home
+                                                      : entry.away)
+                                                  }
+                                                  className={
+                                                    "ml-1 flex size-10 shrink-0 items-center justify-center rounded-xl text-xl font-bold tabular-nums " +
+                                                    (entry.winner === side
+                                                      ? "bg-brand-100 text-brand-800"
+                                                      : "bg-slate-50 text-slate-700")
+                                                  }
+                                                >
+                                                  {scores[index]}
+                                                </span>
+                                              )}
+                                            </div>
+                                          )}
+                                        </div>
+                                      ),
+                                    )}
+                                  </div>
+                                  <div className="min-h-12 px-4 py-2 text-xs text-slate-500">
+                                    {entry.tieLabel && <p>{entry.tieLabel}</p>}
+                                    {entry.result && (
+                                      <p className="text-brand-800">
+                                        {entry.result}
+                                      </p>
+                                    )}
+                                  </div>
+                                  <div className="mt-auto flex min-h-12 flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-4 py-2.5 text-xs">
+                                    <span className="text-slate-500">
+                                      {courts.find(
+                                        (item) => item.id === entry.courtId,
+                                      )?.name ?? "Lapangan belum ditentukan"}
+                                      {scores && (
+                                        <span className="ml-2">
+                                          / Skor {scores[2] ?? "gim"}
+                                        </span>
+                                      )}
+                                    </span>
+                                    <Link
+                                      href={
+                                        "/tournaments/" +
+                                        slug +
+                                        "/matches/" +
+                                        entry.id
+                                      }
+                                      className="rounded-md py-1 font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
+                                    >
+                                      Detail pertandingan
+                                    </Link>
+                                  </div>
+                                </>
+                              ) : (
+                                <div className="grid items-center gap-3 sm:grid-cols-[130px_minmax(0,1fr)_100px]">
+                                  <div className="rounded-lg bg-slate-100 p-2.5 text-xs">
+                                    {categoryLink}
+                                    <p className="mt-1 text-slate-500">
+                                      {entry.round}
+                                    </p>
+                                    <p className="mt-1 text-slate-500">
+                                      {courts.find(
+                                        (item) => item.id === entry.courtId,
+                                      )?.name ?? "Lapangan belum ditentukan"}
+                                    </p>
+                                  </div>
+                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+                                    <div
+                                      className={
+                                        "text-right " +
+                                        (entry.winner === "home"
+                                          ? "text-brand-800"
+                                          : "text-slate-900")
+                                      }
+                                    >
+                                      {players("home")}
+                                    </div>
+                                    <div className="space-y-1 text-center">
+                                      <p className="text-xs text-slate-400">
+                                        vs
+                                      </p>
+                                      {entry.score && (
+                                        <p className="text-lg font-bold tabular-nums text-brand-800">
+                                          {score}
+                                        </p>
+                                      )}
+                                      {setLine}
+                                      {statusBadge}
+                                    </div>
+                                    <div
+                                      className={
+                                        entry.winner === "away"
+                                          ? "text-brand-800"
+                                          : "text-slate-900"
+                                      }
+                                    >
+                                      {players("away")}
+                                    </div>
+                                  </div>
+                                  <Link
+                                    href={
+                                      "/tournaments/" +
+                                      slug +
+                                      "/matches/" +
+                                      entry.id
+                                    }
+                                    className="rounded-lg py-2 text-right text-xs font-semibold text-brand-700 hover:underline focus-visible:ring-2 focus-visible:ring-brand-500"
+                                  >
+                                    Detail pertandingan
+                                  </Link>
+                                </div>
+                              )}
+                              {view === "list" &&
+                                (entry.result || entry.tieLabel) && (
+                                  <div className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">
+                                    {entry.tieLabel && <p>{entry.tieLabel}</p>}
+                                    {entry.result && (
+                                      <p className="text-brand-800">
+                                        {entry.result}
+                                      </p>
+                                    )}
+                                  </div>
+                                )}
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  );
+                })}
+              </div>
+            </section>
+          );
+        })
+      ) : (
+        <EmptyState
+          title="Tidak ada pertandingan yang cocok"
+          description="Coba nama lain atau reset filter untuk melihat semua pertandingan."
+        />
+      )}
     </div>
   );
 }

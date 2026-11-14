@@ -282,6 +282,12 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'The court is marked unavailable and cannot take matches',
     retryable: true,
   },
+  MATCH_LOCKED_BY_DEVICE: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'Another scorer device is scoring this match',
+    retryable: false,
+  },
   TEAM_ALREADY_PLAYING: {
     status: 409,
     category: ErrorCategory.STATE_CONFLICT,

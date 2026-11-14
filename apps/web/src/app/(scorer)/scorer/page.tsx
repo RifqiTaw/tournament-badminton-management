@@ -1,5 +1,5 @@
-import { AssignedMatchesView } from "@/components/scorer/assigned-matches-view";
+import { CourtQueueView } from "@/components/scorer/court-queue-view";
 
 export default function ScorerPage() {
-  return <AssignedMatchesView />;
+  return <CourtQueueView />;
 }

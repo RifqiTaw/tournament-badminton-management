@@ -1,13 +1,13 @@
 import type { BracketView as BracketViewData, CategoryDetail, MatchDetail, MatchSummary, ScorerMatch, ScorerMatchSummary, Team, TournamentDetail } from '@tournament/contracts';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BracketView, MatchDetailView, PublicMatches, TeamCards } from '@/components/public/public-views';
-import { AssignedMatchesView } from '@/components/scorer/assigned-matches-view';
+import { CourtQueueView } from '@/components/scorer/court-queue-view';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
 import { scorerApi } from '@/lib/api/scorer';
 
-import { collection, renderAsScorer, scheduledMatch } from './scorer-support';
+import { collection, onCourtOne, renderAsScorer, renderWithProviders as render, scheduledMatch, scorerCourts } from './scorer-support';
 
 const realtime = vi.hoisted(() => ({ calls: [] as Array<{ subscription: { scope: string; id: string } | null; invalidate: () => void }> }));
 vi.mock('@/hooks/use-realtime-invalidation', () => ({
@@ -89,18 +89,24 @@ describe('scorer TEAM NORMAL rubber', () => {
     expect(realtime.calls.every((call) => call.subscription === null || call.subscription.id === 'match-1')).toBe(true);
   });
 
-  it('lists assigned rubbers under their tie with its score, lineup and unplayed state', async () => {
-    const live: ScorerMatchSummary = { ...rubberFor(), sets: undefined } as never;
-    const dead: ScorerMatchSummary = { ...rubberFor({ id: 'rubber-3', rubberNumber: 3, rubberDiscipline: 'SINGLES', roundLabel: 'Putaran 1 · Partai 3', status: 'CANCELLED', context: { tie: { ...TIE, status: 'COMPLETED', homeRubbersWon: 2 }, lineup: null } }), sets: undefined } as never;
-    vi.spyOn(scorerApi, 'assigned').mockResolvedValue(collection([live, dead]));
-    renderAsScorer(<AssignedMatchesView />);
+  it("queues a court's rubbers under their tie with the lineup, and holds one with no lineup", async () => {
+    onCourtOne();
+    const next: ScorerMatchSummary = { ...rubberFor(), sets: undefined } as never;
+    const noLineup: ScorerMatchSummary = { ...rubberFor({ id: 'rubber-3', rubberNumber: 3, rubberDiscipline: 'SINGLES', roundLabel: 'Putaran 1 · Partai 3', context: { lineup: null } }), sets: undefined } as never;
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    const queue = vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([next, noLineup]));
+    const { unmount } = renderAsScorer(<CourtQueueView />);
 
-    expect(await screen.findByText(/Putaran 1 · Partai 2 · Ganda/)).toBeInTheDocument();
-    expect(screen.getByText('Partai 3', { exact: false })).toBeInTheDocument();
-    expect(screen.getByText('Tidak dimainkan')).toBeInTheDocument();
-    expect(screen.getByText('Pemenang beregu sudah ditentukan; partai ini tidak dimainkan.')).toBeInTheDocument();
-    expect(screen.getAllByText('Skor partai beregu', { exact: false })).toHaveLength(2);
-    expect(screen.getByText(/Home 1 \/ Home 2/)).toBeInTheDocument();
+    expect(await screen.findByText('Putaran 1 · Partai 2 · Ganda')).toBeInTheDocument();
+    expect(screen.getByText('Home 1 / Home 2')).toBeInTheDocument();
+    expect(screen.getByText(/Partai 3 · Tunggal/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mulai' })).toBeEnabled();
+    unmount();
+
+    queue.mockResolvedValue(collection([noLineup]));
+    renderAsScorer(<CourtQueueView />);
+    expect(await screen.findByText(/Susunan pemain partai ini belum diisi panitia/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mulai' })).toBeDisabled();
   });
 });
 

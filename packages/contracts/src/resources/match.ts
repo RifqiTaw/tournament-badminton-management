@@ -70,6 +70,11 @@ export const matchSummarySchema = z.object({
   /** Rubbers won, on a TIE only (0 elsewhere) — deliberately separate from games won. */
   homeRubbersWon: countSchema,
   awayRubbersWon: countSchema,
+  /**
+   * Point scores per game, for list cards that show a live or final score without
+   * opening the match. Present on list responses; a TIE has none of its own.
+   */
+  sets: z.array(matchSetSchema).optional(),
 });
 export type MatchSummary = z.infer<typeof matchSummarySchema>;
 
@@ -120,12 +125,25 @@ export type ScorerMatchContext = z.infer<typeof scorerMatchContextSchema>;
 /** Read model used by the scorer's assigned-match list. */
 export const scorerMatchSummarySchema = matchSummarySchema.extend({
   context: scorerMatchContextSchema,
+  /** The court phone scoring this match, if one has claimed it. */
+  scorerDeviceId: z.string().nullable().optional(),
 });
 export type ScorerMatchSummary = z.infer<typeof scorerMatchSummarySchema>;
+
+/** `GET /scorer/courts`: tournaments a scorer can work, with their courts. */
+export const scorerTournamentCourtsSchema = z.object({
+  id: entityIdSchema,
+  name: nonEmptyTextSchema,
+  slug: nonEmptyTextSchema,
+  timezone: nonEmptyTextSchema,
+  courts: z.array(z.object({ id: entityIdSchema, name: nonEmptyTextSchema, status: z.enum(['AVAILABLE', 'IN_USE', 'UNAVAILABLE']) })),
+});
+export type ScorerTournamentCourts = z.infer<typeof scorerTournamentCourtsSchema>;
 
 /** Scorer detail plus the small, read-only display projection needed courtside. */
 export const scorerMatchSchema = matchDetailSchema.extend({
   context: scorerMatchContextSchema,
+  scorerDeviceId: z.string().nullable().optional(),
 });
 export type ScorerMatch = z.infer<typeof scorerMatchSchema>;
 

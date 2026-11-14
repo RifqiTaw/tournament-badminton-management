@@ -84,6 +84,8 @@ export const TRANSPORT_ERROR_CODES = [
   'COURT_OCCUPIED',
   /** The court is marked unavailable (closed) and cannot take matches. */
   'COURT_UNAVAILABLE',
+  /** Another scorer device has claimed this match; it must be taken over first. */
+  'MATCH_LOCKED_BY_DEVICE',
   /** A team is already in another in-progress match. */
   'TEAM_ALREADY_PLAYING',
   /** The tournament is complete and functionally immutable. */

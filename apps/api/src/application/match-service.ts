@@ -21,7 +21,7 @@ import {
   readRelayState,
   persistRelayState,
   players,
-  scorerAssignments,
+  communityMemberships,
   standingsSnapshots,
   teamRosterMembers,
   teams,
@@ -40,7 +40,7 @@ import {
   type Match,
   type MatchCommand,
 } from '@tournament/domain';
-import { and, asc, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
@@ -57,7 +57,7 @@ import {
   settleTie,
   syncRubberSides,
 } from './team-tie.js';
-import { hasCommunityAdminAccess, resolveCommunityId } from './tenant-access.js';
+import { getMembershipRole, resolveCommunityId } from './tenant-access.js';
 
 /** A tie is played through its rubbers; only these act on the tie itself. */
 const TIE_COMMANDS: ReadonlySet<MatchCommand['type']> = new Set(['reportWalkover', 'cancelMatch']);
@@ -233,32 +233,37 @@ export function createMatchService(context: ApplicationContext) {
   }
 
   async function scorerDetail(row: typeof matches.$inferSelect) {
-    return { ...await detail(row), context: await scorerContext(row) };
+    const fresh = (await context.db.select({ scorerDeviceId: matches.scorerDeviceId }).from(matches).where(eq(matches.id, row.id)))[0];
+    return { ...await detail(row), context: await scorerContext(row), scorerDeviceId: fresh?.scorerDeviceId ?? row.scorerDeviceId };
   }
 
   /**
-   * A scorer is an authenticated user with a `ScorerAssignment` for this match's
-   * tournament/category/court — never a global role (MC-7). A community ADMIN/OWNER
-   * for this match's tenant may also score it directly, matching the previous
-   * ADMIN-bypass behaviour, but that is now resolved fresh per match rather than
-   * cached on the token. Returns whether the bypass was via community admin access,
-   * so callers that also need to gate admin-only DTO fields don't re-resolve it.
+   * Any member of the community that owns the match's tournament may score it: the
+   * court phones share one community account, and which match each phone scores is
+   * settled by the device lock, not by per-match assignments. Returns whether the
+   * caller is a community ADMIN/OWNER, for callers that gate admin-only DTO fields.
    */
-  async function assertScorerAccess(principal: Principal, row: typeof matches.$inferSelect): Promise<boolean> {
+  async function assertScorerAccess(principal: Principal, row: Pick<typeof matches.$inferSelect, 'tournamentId'>): Promise<boolean> {
     const communityId = await resolveCommunityId(context.db, 'tournament', row.tournamentId);
-    const isCommunityAdmin = communityId !== undefined && await hasCommunityAdminAccess(context.db, principal.id, communityId);
-    if (isCommunityAdmin || row.assignedScorerId === principal.id) return isCommunityAdmin;
-    const scope = [
-      ...(row.courtId === null ? [] : [eq(scorerAssignments.courtId, row.courtId)]),
-      eq(scorerAssignments.categoryId, row.categoryId),
-    ];
-    const assignment = await context.db.select({ id: scorerAssignments.id }).from(scorerAssignments).where(and(
-      eq(scorerAssignments.userId, principal.id),
-      eq(scorerAssignments.tournamentId, row.tournamentId),
-      or(...scope),
-    )).limit(1);
-    if (assignment.length === 0) fail('FORBIDDEN', 'Pertandingan ini tidak ditugaskan ke Anda');
-    return false;
+    const role = communityId === undefined ? undefined : await getMembershipRole(context.db, principal.id, communityId);
+    if (role === undefined) fail('FORBIDDEN', 'Akun ini bukan anggota komunitas penyelenggara turnamen ini');
+    return role === 'OWNER' || role === 'ADMIN';
+  }
+
+  /**
+   * One phone scores a live match. A device writing to a match that another device is
+   * scoring is refused until it takes the match over explicitly.
+   */
+  function assertDeviceMayScore(row: typeof matches.$inferSelect, device: string | undefined) {
+    if (device === undefined || row.status !== 'IN_PROGRESS') return;
+    if (row.scorerDeviceId !== null && row.scorerDeviceId !== device) {
+      fail('MATCH_LOCKED_BY_DEVICE', 'Pertandingan ini sedang dicatat dari HP lain. Pilih "Ambil alih" jika HP tersebut sudah tidak dipakai.');
+    }
+  }
+
+  async function claimForDevice(transaction: Transaction, row: typeof matches.$inferSelect, device: string | undefined) {
+    if (device === undefined || row.scorerDeviceId === device) return;
+    await transaction.update(matches).set({ scorerDeviceId: device }).where(eq(matches.id, row.id));
   }
 
   async function structuralKey(transaction: Transaction, slotId: string | null) {
@@ -359,6 +364,7 @@ export function createMatchService(context: ApplicationContext) {
     setNumber?: number,
     audit?: { action: string; reason: string; requestId?: string | undefined },
     scorerView = false,
+    device?: string,
   ) {
     const current = await loadMatch(id);
     const isCommunityAdmin = await assertScorerAccess(principal, current);
@@ -375,6 +381,8 @@ export function createMatchService(context: ApplicationContext) {
       const row = await lockMatchById(transaction, id);
       if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
       if (expectedRevision !== undefined && row.revision !== expectedRevision) fail('STALE_REVISION', 'Pertandingan sudah diubah dari tempat lain. Muat ulang lalu coba lagi.', { expectedRevision, actualRevision: row.revision, currentMatch: matchSummary(row) });
+      assertDeviceMayScore(row, device);
+      await claimForDevice(transaction, row, device);
       if (parent !== undefined && isTerminalStatus(parent.status) && matchCommand.type === 'reopenMatch') {
         fail('INVALID_MATCH_TRANSITION', 'Partai ini tidak bisa dibuka kembali karena pertandingan beregunya sudah selesai');
       }
@@ -448,7 +456,7 @@ export function createMatchService(context: ApplicationContext) {
   }
 
   return {
-    async relayCommand(id: string, input: RelayCommandRequest, principal: Principal, admin = false, requestId?: string) {
+    async relayCommand(id: string, input: RelayCommandRequest, principal: Principal, admin = false, requestId?: string, device?: string) {
       const current = await loadMatch(id);
       await assertScorerAccess(principal, current);
       if (!admin && input.command.type === 'CANCEL') fail('FORBIDDEN', 'Pembatalan hanya untuk admin');
@@ -456,9 +464,9 @@ export function createMatchService(context: ApplicationContext) {
       const updated = await context.db.transaction(async (transaction) => {
         const row = await lockMatchById(transaction, id);
         if (!row) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
-        // Recheck assignment after locking: reassignment cannot race a scorer command.
-        await assertScorerAccess(principal, row);
         if (row.revision !== input.expectedRevision) fail('STALE_REVISION', 'Skor berubah. Muat ulang lalu coba lagi.', { expectedRevision: input.expectedRevision, actualRevision: row.revision });
+        assertDeviceMayScore(row, device);
+        await claimForDevice(transaction, row, device);
         if (isTerminalStatus(row.status)) fail('INVALID_MATCH_TRANSITION', 'Hasil estafet sudah terkunci; koreksi tidak boleh mengubah hasil yang diteruskan');
         const state = await readRelayState(transaction, row);
         if (!state) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini bukan estafet');
@@ -505,7 +513,17 @@ export function createMatchService(context: ApplicationContext) {
         query.parentMatchId === undefined ? ne(matches.kind, 'RUBBER') : eq(matches.parentMatchId, query.parentMatchId),
       ];
       const rows = await context.db.select().from(matches).where(and(...filters)).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber), asc(matches.rubberNumber));
-      return Promise.all(rows.map((row) => matchSummaryWithRelay(context.db, row)));
+      const summaries = await Promise.all(rows.map((row) => matchSummaryWithRelay(context.db, row)));
+      // Point scores for every listed match in one read, so list cards can show live and final scores.
+      const ids = summaries.map((summary) => summary.id);
+      const setRows = ids.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, ids)).orderBy(asc(matchSets.setNumber));
+      const setsByMatch = new Map<string, { setNumber: number; homeScore: number; awayScore: number; status: typeof setRows[number]['status']; winner: typeof setRows[number]['winner'] }[]>();
+      for (const set of setRows) {
+        const list = setsByMatch.get(set.matchId) ?? [];
+        list.push({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner });
+        setsByMatch.set(set.matchId, list);
+      }
+      return summaries.map((summary) => ({ ...summary, sets: setsByMatch.get(summary.id) ?? [] }));
     },
 
     async get(id: string, admin = false) {
@@ -519,16 +537,46 @@ export function createMatchService(context: ApplicationContext) {
       return detail(row, admin);
     },
 
-    async assigned(principal: Principal, status?: (typeof matches.$inferSelect)['status']) {
-      const direct = [eq(matches.assignedScorerId, principal.id)];
-      const assignments = await context.db.select().from(scorerAssignments).where(eq(scorerAssignments.userId, principal.id));
-      const scope = assignments.flatMap((assignment) => [
-        ...(assignment.courtId === null ? [] : [eq(matches.courtId, assignment.courtId)]),
-        ...(assignment.categoryId === null ? [] : [eq(matches.categoryId, assignment.categoryId)]),
-      ]);
-      // A scorer scores rubbers, never the tie that aggregates them.
-      const rows = await context.db.select().from(matches).where(and(or(...direct, ...scope), ne(matches.kind, 'TIE'), ...(status === undefined ? [] : [eq(matches.status, status)]))).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber), asc(matches.rubberNumber));
-      return Promise.all(rows.map(async (row) => ({ ...await matchSummaryWithRelay(context.db, row), context: await scorerContext(row) })));
+    /** Tournaments the caller can score (its communities', not finished), with their courts. */
+    async scorerCourts(principal: Principal) {
+      const rows = await context.db
+        .select({ tournamentId: tournaments.id, tournamentName: tournaments.name, slug: tournaments.slug, timezone: tournaments.timezone, courtId: courts.id, courtName: courts.name, courtStatus: courts.status })
+        .from(tournaments)
+        .innerJoin(communityMemberships, and(eq(communityMemberships.communityId, tournaments.communityId), eq(communityMemberships.userId, principal.id)))
+        .innerJoin(courts, and(eq(courts.tournamentId, tournaments.id), isNull(courts.deletedAt)))
+        .where(notInArray(tournaments.status, ['COMPLETED', 'CANCELLED']))
+        .orderBy(asc(tournaments.startDate), asc(tournaments.name), asc(courts.displayOrder), asc(courts.name));
+      const byTournament = new Map<string, { id: string; name: string; slug: string; timezone: string; courts: { id: string; name: string; status: typeof rows[number]['courtStatus'] }[] }>();
+      for (const row of rows) {
+        const entry = byTournament.get(row.tournamentId) ?? { id: row.tournamentId, name: row.tournamentName, slug: row.slug, timezone: row.timezone, courts: [] };
+        entry.courts.push({ id: row.courtId, name: row.courtName, status: row.courtStatus });
+        byTournament.set(row.tournamentId, entry);
+      }
+      return [...byTournament.values()];
+    },
+
+    /**
+     * A court's queue: its live match first, then what is still to be played there in
+     * schedule order. Ties are listed through their rubbers, which are what is scored.
+     */
+    async courtQueue(principal: Principal, tournamentId: string, courtId: string) {
+      await assertScorerAccess(principal, { tournamentId });
+      const rows = await context.db.select().from(matches).where(and(
+        eq(matches.tournamentId, tournamentId),
+        eq(matches.courtId, courtId),
+        ne(matches.kind, 'TIE'),
+        inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS']),
+      )).orderBy(sql`case when ${matches.status} = 'IN_PROGRESS' then 0 else 1 end`, sql`${matches.scheduledAt} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber));
+      return Promise.all(rows.map(async (row) => ({ ...await matchSummaryWithRelay(context.db, row), context: await scorerContext(row), scorerDeviceId: row.scorerDeviceId })));
+    },
+
+    /** Moves a match to this device, e.g. when the phone that started it died. */
+    async claim(id: string, principal: Principal, device: string) {
+      const row = await loadMatch(id);
+      await assertScorerAccess(principal, row);
+      const [updated] = await context.db.update(matches).set({ scorerDeviceId: device }).where(eq(matches.id, id)).returning();
+      await context.realtime.matchChanged(id);
+      return scorerDetail(updated ?? row);
     },
 
     async getForScorer(id: string, principal: Principal) {
@@ -537,32 +585,32 @@ export function createMatchService(context: ApplicationContext) {
       return scorerDetail(row);
     },
 
-    start(id: string, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'startMatch' }, expectedRevision, principal, undefined, undefined, true);
+    start(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'startMatch' }, expectedRevision, principal, undefined, undefined, true, device);
     },
-    startSet(id: string, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'startSet' }, expectedRevision, principal, undefined, undefined, true);
+    startSet(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'startSet' }, expectedRevision, principal, undefined, undefined, true, device);
     },
-    updateScore(id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'updateSetScore', setNumber, homeScore, awayScore }, expectedRevision, principal, setNumber, undefined, true);
+    updateScore(id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'updateSetScore', setNumber, homeScore, awayScore }, expectedRevision, principal, setNumber, undefined, true, device);
     },
-    point(id: string, setNumber: number, side: 'HOME' | 'AWAY', expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'recordPoint', side }, expectedRevision, principal, setNumber, undefined, true);
+    point(id: string, setNumber: number, side: 'HOME' | 'AWAY', expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'recordPoint', side }, expectedRevision, principal, setNumber, undefined, true, device);
     },
-    undo(id: string, setNumber: number, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'undoLastPoint' }, expectedRevision, principal, setNumber, undefined, true);
+    undo(id: string, setNumber: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'undoLastPoint' }, expectedRevision, principal, setNumber, undefined, true, device);
     },
-    completeSet(id: string, setNumber: number, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'completeSet' }, expectedRevision, principal, setNumber, undefined, true);
+    completeSet(id: string, setNumber: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'completeSet' }, expectedRevision, principal, setNumber, undefined, true, device);
     },
-    complete(id: string, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'completeMatch' }, expectedRevision, principal, undefined, undefined, true);
+    complete(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'completeMatch' }, expectedRevision, principal, undefined, undefined, true, device);
     },
-    walkover(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, undefined, true);
+    walkover(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);
     },
-    retire(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal) {
-      return command(id, { type: 'reportRetirement', retiredTeamId: teamId }, expectedRevision, principal, undefined, undefined, true);
+    retire(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
+      return command(id, { type: 'reportRetirement', retiredTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);
     },
 
     async schedule(id: string, input: ScheduleMatchRequest) {

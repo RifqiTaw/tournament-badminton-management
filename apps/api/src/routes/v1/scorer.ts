@@ -1,6 +1,5 @@
 import {
   relayCommandRequestSchema,
-  assignedMatchesQuerySchema,
   completeMatchRequestSchema,
   completeSetRequestSchema,
   entityIdSchema,
@@ -13,53 +12,72 @@ import {
   undoLastPointRequestSchema,
   updateSetScoreRequestSchema,
 } from '@tournament/contracts';
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { z } from 'zod';
 
 import type { MatchService } from '../../application/match-service.js';
+import { fail } from '../../application/errors.js';
 import { collection, success } from '../../http/responses.js';
 import { validate } from '../../middleware/validation.js';
 
 const idParams = z.object({ id: entityIdSchema });
+const queueParams = z.object({ tournamentId: entityIdSchema, courtId: entityIdSchema });
+
+/** The court phone's own id, kept in its browser; it is what locks a live match to one phone. */
+const deviceSchema = z.string().trim().min(8).max(100);
+const deviceOf = (request: Request): string | undefined => {
+  const header = request.header('x-scorer-device');
+  if (header === undefined) return undefined;
+  const parsed = deviceSchema.safeParse(header);
+  if (!parsed.success) fail('VALIDATION_FAILED', 'ID perangkat wasit tidak valid');
+  return parsed.data;
+};
 
 export function scorerRoutes(matches: MatchService) {
   const router = Router();
-  router.get('/matches/assigned', validate('query', assignedMatchesQuerySchema), async (request, response) => {
-    const query = assignedMatchesQuerySchema.parse(request.query);
-    collection(response, await matches.assigned(request.principal!, query.status));
+  router.get('/courts', async (request, response) => {
+    collection(response, await matches.scorerCourts(request.principal!));
+  });
+  router.get('/tournaments/:tournamentId/courts/:courtId/queue', validate('params', queueParams), async (request, response) => {
+    collection(response, await matches.courtQueue(request.principal!, String(request.params.tournamentId), String(request.params.courtId)));
   });
   router.get('/matches/:id', validate('params', idParams), async (request, response) => {
     success(response, await matches.getForScorer(String(request.params.id), request.principal!));
   });
+  router.post('/matches/:id/claim', validate('params', idParams), async (request, response) => {
+    const device = deviceOf(request);
+    if (device === undefined) fail('VALIDATION_FAILED', 'ID perangkat wasit wajib dikirim');
+    success(response, await matches.claim(String(request.params.id), request.principal!, device));
+  });
   router.post('/matches/:id/start', validate('params', idParams), validate('body', startMatchRequestSchema), async (request, response) => {
-    success(response, await matches.start(String(request.params.id), request.body.expectedRevision, request.principal!));
+    success(response, await matches.start(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets', validate('params', idParams), validate('body', startSetRequestSchema), async (request, response) => {
-    success(response, await matches.startSet(String(request.params.id), request.body.expectedRevision, request.principal!));
+    success(response, await matches.startSet(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.patch('/matches/:id/sets/:setNumber', validate('params', matchSetParamsSchema), validate('body', updateSetScoreRequestSchema), async (request, response) => {
-    success(response, await matches.updateScore(String(request.params.id), Number(request.params.setNumber), request.body.homeScore, request.body.awayScore, request.body.expectedRevision, request.principal!));
+    success(response, await matches.updateScore(String(request.params.id), Number(request.params.setNumber), request.body.homeScore, request.body.awayScore, request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets/:setNumber/point', validate('params', matchSetParamsSchema), validate('body', recordPointRequestSchema), async (request, response) => {
-    success(response, await matches.point(String(request.params.id), Number(request.params.setNumber), request.body.team, request.body.expectedRevision, request.principal!));
+    success(response, await matches.point(String(request.params.id), Number(request.params.setNumber), request.body.team, request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets/:setNumber/undo', validate('params', matchSetParamsSchema), validate('body', undoLastPointRequestSchema), async (request, response) => {
-    success(response, await matches.undo(String(request.params.id), Number(request.params.setNumber), request.body.expectedRevision, request.principal!));
+    success(response, await matches.undo(String(request.params.id), Number(request.params.setNumber), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets/:setNumber/complete', validate('params', matchSetParamsSchema), validate('body', completeSetRequestSchema), async (request, response) => {
-    success(response, await matches.completeSet(String(request.params.id), Number(request.params.setNumber), request.body.expectedRevision, request.principal!));
+    success(response, await matches.completeSet(String(request.params.id), Number(request.params.setNumber), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/complete', validate('params', idParams), validate('body', completeMatchRequestSchema), async (request, response) => {
-    success(response, await matches.complete(String(request.params.id), request.body.expectedRevision, request.principal!));
+    success(response, await matches.complete(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/walkover', validate('params', idParams), validate('body', reportWalkoverRequestSchema), async (request, response) => {
-    success(response, await matches.walkover(String(request.params.id), request.body.walkoverAgainstTeamId, request.body.expectedRevision, request.principal!));
+    success(response, await matches.walkover(String(request.params.id), request.body.walkoverAgainstTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/retire', validate('params', idParams), validate('body', reportRetirementRequestSchema), async (request, response) => {
-    success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!));
+    success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), async (request, response) => {
-    success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, false, request.requestId));
+    success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, false, request.requestId, deviceOf(request)));
   });
   return router;
 }
