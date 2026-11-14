@@ -29,7 +29,7 @@ export function BrandLogo({
         <Trophy className="size-5" />
       </span>
       <span className={cn("leading-tight", textClassName)}>
-        CourtControl
+        Turnamen
         <span
           className={cn(
             "block text-xs font-medium",

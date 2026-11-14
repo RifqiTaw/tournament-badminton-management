@@ -29,7 +29,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
               className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2 text-white transition-colors hover:bg-brand-800"
             >
               <LogIn className="size-4" />
-              Masuk
+              Masuk sebagai admin
             </Link>
           </nav>
         </div>
