@@ -12,7 +12,7 @@
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "npm run lint --workspaces --if-present",
-    "build": "npm run build --workspace @tournament/domain --workspace @tournament/contracts --workspace @tournament/database --workspace @tournament/api --workspace @tournament/web",
+    "build": "npm run build --workspace @tournament/domain --workspace @tournament/scheduler --workspace @tournament/contracts --workspace @tournament/database --workspace @tournament/api --workspace @tournament/web",
     "deploy:build": "node scripts/build-deploy.mjs",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",

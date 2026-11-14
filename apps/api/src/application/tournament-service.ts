@@ -40,6 +40,7 @@ import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
+import { bumpScheduleRevision, lockTournamentSchedule } from './tournament-schedule.js';
 
 /** Tournament statuses in which categories may still be added. */
 export function acceptsCategories(status: typeof tournaments.$inferSelect['status']): boolean {
@@ -145,6 +146,13 @@ export function createTournamentService(context: ApplicationContext) {
     return row;
   }
 
+  /** A court's tournament; a court never moves between tournaments. */
+  async function courtTournament(id: string) {
+    const row = (await context.db.select({ tournamentId: courts.tournamentId }).from(courts).where(and(eq(courts.id, id), isNull(courts.deletedAt))).limit(1))[0];
+    if (row === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
+    return row.tournamentId;
+  }
+
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({
       where: (table, operators) => operators.eq(table.id, id),
@@ -211,6 +219,7 @@ export function createTournamentService(context: ApplicationContext) {
       rosterSize: row.rosterSize,
       teamMatchFormat: row.teamMatchFormat,
       relayCheckpoints: row.relayCheckpoints,
+      matchDurationMinutes: row.matchDurationMinutes,
       tieRubbers: row.tieRubbers as Array<{ discipline: 'SINGLES' | 'DOUBLES' }> | null,
       confirmedTeams: confirmed[0]?.value ?? 0,
       formatSummary: { ...formatSummary(configuration), ...(row.teamMatchFormat === 'RELAY' ? { scoring: 'Estafet: ' + (row.relayCheckpoints?.join(' / ') ?? 'checkpoint belum diatur') } : {}) },
@@ -311,10 +320,15 @@ export function createTournamentService(context: ApplicationContext) {
     async updateTournament(id: string, input: UpdateTournamentRequest, actor: Principal, requestId?: string) {
       const before = await loadTournament(id);
       if (before.status === 'COMPLETED') fail('TOURNAMENT_COMPLETED', 'Turnamen yang sudah selesai tidak bisa diubah');
+      const durationChanges = input.matchDurationMinutes !== undefined && input.matchDurationMinutes !== before.matchDurationMinutes;
       const rows = await context.db.transaction(async (transaction) => {
+        // The match length is a scheduling input: it changes under the schedule lock and
+        // moves the schedule revision (bookings keep their own captured durations).
+        if (durationChanges) await lockTournamentSchedule(transaction, id);
         const changed = await transaction.update(tournaments).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournaments.id, id)).returning();
         const after = changed[0];
         if (after === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
+        if (durationChanges) await bumpScheduleRevision(transaction, id);
         await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'TOURNAMENT', entityId: id, tournamentId: id, beforeState: before, afterState: after, requestId });
         return after;
       });
@@ -445,15 +459,23 @@ export function createTournamentService(context: ApplicationContext) {
 
     async updateCategory(id: string, input: UpdateCategoryRequest, actor: Principal, requestId?: string) {
       const before = await loadCategory(id);
-      if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
+      // The match length is a scheduling estimate, not a competition rule: it stays
+      // editable after the draw. Every other field locks with the draw, as before.
+      const { matchDurationMinutes, ...competition } = input;
+      const competitionChanges = Object.keys(competition).length > 0;
+      const durationChanges = matchDurationMinutes !== undefined && matchDurationMinutes !== before.matchDurationMinutes;
+      if (competitionChanges && before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
       if (input.relayCheckpoints !== undefined && before.teamMatchFormat !== 'RELAY') fail('VALIDATION_FAILED', 'Checkpoint hanya untuk estafet');
       if (input.tieRubbers !== undefined && before.teamMatchFormat !== 'NORMAL') fail('VALIDATION_FAILED', 'Susunan partai hanya untuk kategori beregu format normal');
       const rows = await context.db.transaction(async (transaction) => {
+        if (durationChanges) await lockTournamentSchedule(transaction, before.tournamentId);
         const [locked] = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, id)).for('update');
-        if (!locked || !['DRAFT', 'REGISTRATION'].includes(locked.status)) fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci');
+        if (!locked) fail('NOT_FOUND', 'Kategori tidak ditemukan');
+        if (competitionChanges && !['DRAFT', 'REGISTRATION'].includes(locked.status)) fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci');
         const changed = await transaction.update(tournamentCategories).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id)).returning();
         const after = changed[0];
         if (after === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
+        if (durationChanges) await bumpScheduleRevision(transaction, before.tournamentId);
         await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'CATEGORY', entityId: id, tournamentId: before.tournamentId, categoryId: id, beforeState: before, afterState: after, requestId });
         return after;
       });
@@ -543,29 +565,47 @@ export function createTournamentService(context: ApplicationContext) {
       return context.db.select({ id: courts.id, name: courts.name, displayOrder: courts.displayOrder, status: courts.status }).from(courts).where(and(eq(courts.tournamentId, tournamentId), isNull(courts.deletedAt))).orderBy(asc(courts.displayOrder));
     },
 
+    // Adding, closing or removing a court changes what bookings may use, so each takes
+    // the tournament's schedule lock (serialising with every booking instead of racing
+    // it) and moves the schedule revision. Renaming or reordering a court does not.
     async createCourt(tournamentId: string, input: CreateCourtRequest) {
       await loadTournament(tournamentId);
-      const rows = await context.db.insert(courts).values({ id: context.id(), tournamentId, name: input.name, displayOrder: input.displayOrder ?? 0 }).returning();
-      const row = rows[0];
+      const row = await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, tournamentId);
+        const rows = await transaction.insert(courts).values({ id: context.id(), tournamentId, name: input.name, displayOrder: input.displayOrder ?? 0 }).returning();
+        await bumpScheduleRevision(transaction, tournamentId);
+        return rows[0];
+      });
       if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan lapangan');
       await context.realtime.tournamentChanged(tournamentId);
       return { id: row.id, name: row.name, displayOrder: row.displayOrder, status: row.status };
     },
 
     async updateCourt(id: string, input: UpdateCourtRequest) {
-      const rows = await context.db.update(courts).set({ ...input, updatedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning();
-      const row = rows[0];
+      const tournamentId = await courtTournament(id);
+      const row = await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, tournamentId);
+        const before = (await transaction.select({ status: courts.status }).from(courts).where(eq(courts.id, id)).limit(1))[0];
+        const rows = await transaction.update(courts).set({ ...input, updatedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning();
+        if (rows[0] !== undefined && before !== undefined && rows[0].status !== before.status) await bumpScheduleRevision(transaction, tournamentId);
+        return rows[0];
+      });
       if (row === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
       await context.realtime.tournamentChanged(row.tournamentId);
       return { id: row.id, name: row.name, displayOrder: row.displayOrder, status: row.status };
     },
 
     async deleteCourt(id: string) {
-      const referenced = await context.db.select({ value: count() }).from(matches).where(and(eq(matches.courtId, id), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])));
-      if ((referenced[0]?.value ?? 0) > 0) fail('COURT_OCCUPIED', 'Lapangan masih dipakai pertandingan yang belum selesai');
-      const rows = await context.db.update(courts).set({ deletedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning({ id: courts.id, tournamentId: courts.tournamentId });
-      if (rows.length === 0) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
-      await context.realtime.tournamentChanged(rows[0]!.tournamentId);
+      const tournamentId = await courtTournament(id);
+      await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, tournamentId);
+        const referenced = await transaction.select({ value: count() }).from(matches).where(and(eq(matches.courtId, id), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])));
+        if ((referenced[0]?.value ?? 0) > 0) fail('COURT_OCCUPIED', 'Lapangan masih dipakai pertandingan yang belum selesai');
+        const rows = await transaction.update(courts).set({ deletedAt: context.now().toISOString() }).where(and(eq(courts.id, id), isNull(courts.deletedAt))).returning({ id: courts.id });
+        if (rows.length === 0) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
+        await bumpScheduleRevision(transaction, tournamentId);
+      });
+      await context.realtime.tournamentChanged(tournamentId);
     },
 
     async audit(query: { tournamentId?: string; entityType?: string; entityId?: string; actorId?: string; from?: string; to?: string }) {

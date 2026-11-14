@@ -17,6 +17,7 @@
     "@tournament/contracts": "*",
     "@tournament/database": "*",
     "@tournament/domain": "*",
+    "@tournament/scheduler": "*",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
     "dotenv": "^17.2.2",

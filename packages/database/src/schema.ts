@@ -103,6 +103,8 @@ export const qualificationStatusEnum = pgEnum('qualification_status', [
   'UNDECIDED',
   'TIE_UNRESOLVED',
 ]);
+/** A draft schedule run is decided exactly once: applied or discarded (Phase S2). */
+export const scheduleRunStatusEnum = pgEnum('schedule_run_status', ['DRAFT', 'APPLIED', 'DISCARDED']);
 export const tieBreakMethodEnum = pgEnum('tie_break_method', [
   'DRAWN_LOT',
   'COMMITTEE_DECISION',
@@ -224,11 +226,29 @@ export const tournaments = pgTable(
     hasBeenReopened: boolean('has_been_reopened').notNull().default(false),
     /** Estimated length of one match: how long a scheduled match occupies its court. */
     matchDurationMinutes: integer('match_duration_minutes').notNull().default(30),
+    /**
+     * Scheduling settings (Phase S2). Minimum rest between two matches of one player.
+     * New tournaments start at 20; tournaments that existed before migration 0016 were
+     * backfilled with 0 — the rule they were scheduled under — so no historical schedule is
+     * reinterpreted until an organiser opts in.
+     */
+    minRestMinutes: integer('min_rest_minutes').notNull().default(20),
+    /** Changeover time a court needs between two bookings. */
+    scheduleBufferMinutes: integer('schedule_buffer_minutes').notNull().default(0),
+    /**
+     * Revision of the organiser-controlled scheduling inputs (bookings, locks, sessions,
+     * court closures, durations, rest). Incremented in the same transaction as each such
+     * change; a draft schedule run records the revision it was planned against.
+     */
+    scheduleRevision: integer('schedule_revision').notNull().default(0),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check('chk_tournaments_min_rest', sql`${table.minRestMinutes} >= 0 and ${table.minRestMinutes} <= 600`),
+    check('chk_tournaments_schedule_buffer', sql`${table.scheduleBufferMinutes} >= 0 and ${table.scheduleBufferMinutes} <= 600`),
+    check('chk_tournaments_schedule_revision', sql`${table.scheduleRevision} >= 0`),
     // Slugs stay globally unique, not per-community: the public tournament URL
     // (`/tournaments/:slug`) carries no community segment, so two communities cannot
     // share one without breaking that route.
@@ -273,10 +293,16 @@ export const tournamentCategories = pgTable(
      */
     tieRubbers: jsonb('tie_rubbers'),
     relayCheckpoints: integer('relay_checkpoints').array(),
+    /**
+     * Estimated length of one match in this category (Phase S2) — one rubber for a TEAM
+     * NORMAL tie, the whole relay for RELAY. Null falls back to the tournament's.
+     */
+    matchDurationMinutes: integer('match_duration_minutes'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check('chk_categories_match_duration', sql`${table.matchDurationMinutes} is null or (${table.matchDurationMinutes} >= 5 and ${table.matchDurationMinutes} <= 240)`),
     check('chk_categories_team_match_format', sql`(${table.competitionMode} = 'TEAM') = (${table.teamMatchFormat} is not null)`),
     check('chk_categories_tie_rubbers', sql`${table.tieRubbers} is null or (${table.teamMatchFormat} = 'NORMAL' and jsonb_typeof(${table.tieRubbers}) = 'array' and jsonb_array_length(${table.tieRubbers}) % 2 = 1)`),
     check('chk_categories_relay_checkpoints', sql`${table.relayCheckpoints} is null or (${table.teamMatchFormat} is not null and ${table.teamMatchFormat} = 'RELAY' and relay_checkpoints_valid(${table.relayCheckpoints}))`),
@@ -832,10 +858,22 @@ export const matches = pgTable(
     // Rubbers won, kept apart from `homeSetsWon` (games) so nothing reads one as the other.
     homeRubbersWon: smallint('home_rubbers_won').notNull().default(0),
     awayRubbersWon: smallint('away_rubbers_won').notNull().default(0),
+    /**
+     * Scheduling (Phase S2), never scoring state. The booking's length, captured when the
+     * booking was written (a tie's covers all its rubbers); null for bookings written
+     * before 0016, which fall back to the current estimate.
+     */
+    plannedDurationMinutes: integer('planned_duration_minutes'),
+    /** A pinned booking: no scheduling write, manual or automatic, may move it. */
+    scheduleLockedAt: timestamp('schedule_locked_at', { withTimezone: true, mode: 'string' }),
+    scheduleLockedBy: uuid('schedule_locked_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    unique('uniq_matches_id_tournament').on(table.id, table.tournamentId),
+    check('chk_matches_planned_duration', sql`${table.plannedDurationMinutes} is null or ${table.plannedDurationMinutes} > 0`),
+    check('chk_matches_schedule_lock', sql`${table.scheduleLockedBy} is null or ${table.scheduleLockedAt} is not null`),
     foreignKey({
       name: 'fk_matches_category_tournament',
       columns: [table.categoryId, table.tournamentId],
@@ -1122,6 +1160,126 @@ export const externalLinks = pgTable(
       sql`coalesce(${table.scopeId}, '00000000-0000-0000-0000-000000000000'::uuid)`,
     ),
     index('idx_external_links_local').on(table.localId),
+  ],
+);
+
+/**
+ * Phase S2: when matches may be played. Optional — a tournament with no sessions keeps
+ * the Phase S1 behaviour (bookings at any time); once it has any, every new booking must
+ * fit inside one. Breaks are the gaps between sessions. Non-overlap within a tournament
+ * is enforced by the application under the tournament's schedule lock (an exclusion
+ * constraint would need btree_gist, which the PostgreSQL 10+ host may not offer).
+ */
+export const tournamentSessions = pgTable(
+  'tournament_sessions',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
+    label: text('label').notNull(),
+    startsAt: timestamp('starts_at', { withTimezone: true, mode: 'string' }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true, mode: 'string' }).notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    check('chk_tournament_sessions_window', sql`${table.endsAt} > ${table.startsAt}`),
+    check('chk_tournament_sessions_label', sql`length(${table.label}) between 1 and 100`),
+    index('idx_tournament_sessions_tournament').on(table.tournamentId, table.startsAt),
+  ],
+);
+
+/**
+ * Phase S2: a time a court cannot be used (maintenance, a temporary closure). Separate
+ * from `courts.status`, which stays the "closed now" switch. Creating one never moves a
+ * booking; bookings it overlaps are reported, and new bookings into it are refused.
+ */
+export const courtUnavailability = pgTable(
+  'court_unavailability',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull(),
+    courtId: uuid('court_id').notNull(),
+    startsAt: timestamp('starts_at', { withTimezone: true, mode: 'string' }).notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true, mode: 'string' }).notNull(),
+    reason: text('reason').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'fk_court_unavailability_court_tournament',
+      columns: [table.courtId, table.tournamentId],
+      foreignColumns: [courts.id, courts.tournamentId],
+    }).onDelete('cascade'),
+    check('chk_court_unavailability_window', sql`${table.endsAt} > ${table.startsAt}`),
+    check('chk_court_unavailability_reason', sql`length(${table.reason}) between 1 and 200`),
+    index('idx_court_unavailability_court').on(table.courtId, table.startsAt),
+    index('idx_court_unavailability_tournament').on(table.tournamentId),
+  ],
+);
+
+/**
+ * Phase S2: one candidate schedule produced by a solver (Phase S3) — never the schedule
+ * itself. Its assignments live in `schedule_run_assignments` and touch `matches` only
+ * when the run is applied (Phase S4). Solver, seed, parameters, input hash and the base
+ * schedule revision make a run reproducible; once APPLIED or DISCARDED a run and its
+ * assignments are immutable (guarded by triggers in migration 0016).
+ */
+export const scheduleRuns = pgTable(
+  'schedule_runs',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
+    status: scheduleRunStatusEnum('status').notNull().default('DRAFT'),
+    solver: text('solver').notNull(),
+    seed: bigint('seed', { mode: 'number' }),
+    parameters: jsonb('parameters').notNull(),
+    inputHash: text('input_hash').notNull(),
+    baseScheduleRevision: integer('base_schedule_revision').notNull(),
+    metrics: jsonb('metrics').notNull(),
+    violations: jsonb('violations').notNull(),
+    createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+    appliedAt: timestamp('applied_at', { withTimezone: true, mode: 'string' }),
+    appliedBy: uuid('applied_by').references(() => users.id, { onDelete: 'set null' }),
+    discardedAt: timestamp('discarded_at', { withTimezone: true, mode: 'string' }),
+  },
+  (table) => [
+    unique('uniq_schedule_runs_id_tournament').on(table.id, table.tournamentId),
+    check('chk_schedule_runs_applied', sql`(${table.status} = 'APPLIED') = (${table.appliedAt} is not null)`),
+    check('chk_schedule_runs_discarded', sql`(${table.status} = 'DISCARDED') = (${table.discardedAt} is not null)`),
+    check('chk_schedule_runs_revision', sql`${table.baseScheduleRevision} >= 0`),
+    check('chk_schedule_runs_documents', sql`jsonb_typeof(${table.parameters}) = 'object' and jsonb_typeof(${table.metrics}) = 'object' and jsonb_typeof(${table.violations}) = 'array'`),
+    index('idx_schedule_runs_tournament').on(table.tournamentId, table.createdAt),
+  ],
+);
+
+/**
+ * One fixture's place in a draft run: a complete booking (court, start, duration), or
+ * none at all when the solver could not place it. Composite foreign keys keep the run,
+ * the match and the court in one tournament.
+ */
+export const scheduleRunAssignments = pgTable(
+  'schedule_run_assignments',
+  {
+    id: uuid('id').primaryKey(),
+    runId: uuid('run_id').notNull(),
+    tournamentId: uuid('tournament_id').notNull(),
+    matchId: uuid('match_id').notNull(),
+    courtId: uuid('court_id'),
+    scheduledAt: timestamp('scheduled_at', { withTimezone: true, mode: 'string' }),
+    plannedDurationMinutes: integer('planned_duration_minutes'),
+    /** The match was schedule-locked when the run was planned: carried over unchanged. */
+    locked: boolean('locked').notNull().default(false),
+  },
+  (table) => [
+    foreignKey({ name: 'fk_run_assignments_run_tournament', columns: [table.runId, table.tournamentId], foreignColumns: [scheduleRuns.id, scheduleRuns.tournamentId] }).onDelete('cascade'),
+    foreignKey({ name: 'fk_run_assignments_match_tournament', columns: [table.matchId, table.tournamentId], foreignColumns: [matches.id, matches.tournamentId] }).onDelete('cascade'),
+    foreignKey({ name: 'fk_run_assignments_court_tournament', columns: [table.courtId, table.tournamentId], foreignColumns: [courts.id, courts.tournamentId] }).onDelete('restrict'),
+    unique('uniq_run_assignments_match').on(table.runId, table.matchId),
+    check('chk_run_assignments_booking', sql`(${table.courtId} is null and ${table.scheduledAt} is null and ${table.plannedDurationMinutes} is null) or (${table.courtId} is not null and ${table.scheduledAt} is not null and ${table.plannedDurationMinutes} > 0)`),
+    index('idx_run_assignments_match').on(table.matchId),
   ],
 );
 

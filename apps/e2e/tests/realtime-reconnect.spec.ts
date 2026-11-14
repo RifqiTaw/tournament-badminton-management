@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 import { apiLogin, matchesForCategory, stagesForCategory } from '../api-client.js';
 import { freshUser } from '../fixtures.js';
-import { activateGroupStageWithRandomDraw, confirmDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, selectDirectoryPlayer } from '../helpers.js';
+import { activateGroupStageWithRandomDraw, confirmDialog, confirmOutcomeDialog, createCommunity, createMasterPlayer, inviteMember, register, registerAndAcceptInvite, selectDirectoryPlayer } from '../helpers.js';
 
 /**
  * Focused concurrency/failure coverage that the API integration suite cannot exercise
@@ -126,9 +126,7 @@ test('scorer client recovers authoritative state after a Socket.IO disconnect', 
     // authoritative regardless of any one client's socket state — the community's
     // OWNER (also authorized on scorer routes) can still resolve the match over plain HTTP.
     await adminPage.goto(`/scorer/matches/${matchId}`);
-    await adminPage.getByRole('button', { name: 'Catat walkover', exact: true }).click();
-    const dialog = adminPage.getByRole('dialog');
-    await dialog.getByRole('button', { name: 'Konfirmasi hasil', exact: true }).click();
+    await confirmOutcomeDialog(adminPage, 'Catat walkover');
     await expect(adminPage.getByRole('heading', { name: 'Hasil akhir' })).toBeVisible();
   });
 

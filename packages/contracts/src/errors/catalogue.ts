@@ -288,6 +288,48 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'A team is already in another in-progress match',
     retryable: true,
   },
+  SCHEDULE_CONFLICT: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule change breaks a match-order, rest, session or court-availability rule',
+    retryable: false,
+  },
+  SCHEDULE_LOCKED: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The booking is schedule-locked; unlock it before moving it',
+    retryable: false,
+  },
+  SCHEDULE_RUN_APPLIED: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule run has already been applied',
+    retryable: false,
+  },
+  SCHEDULE_RUN_DISCARDED: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule run has been discarded',
+    retryable: false,
+  },
+  SCHEDULE_RUN_PARTIAL: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule run leaves fixtures unscheduled and is not applied',
+    retryable: false,
+  },
+  SCHEDULE_RUN_STALE: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule changed after the run was planned; generate a new run',
+    retryable: false,
+  },
+  SCHEDULE_RUN_NEEDS_CONFIRMATION: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The schedule run has advisories that must be acknowledged before it is applied',
+    retryable: false,
+  },
   TOURNAMENT_COMPLETED: {
     status: 409,
     category: ErrorCategory.STATE_CONFLICT,

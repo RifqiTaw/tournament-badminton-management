@@ -264,12 +264,137 @@ Registering, selecting, affiliating or saving a private profile never grants ste
 |---|---|---|
 | `GET` | `/admin/matches` | filters: `?tournamentId=&categoryId=&status=&courtId=&date=` |
 | `GET` | `/admin/matches/:id` | full detail including sets; point events are not stored in V1 |
-| `PATCH` | `/admin/matches/:id/schedule` | `{ courtId, scheduledAt }` |
+| `PATCH` | `/admin/matches/:id/schedule` | `{ courtId?, scheduledAt?, expectedScheduleRevision? }` — validated by `@tournament/scheduler`; captures `plannedDurationMinutes`; `SCHEDULE_LOCKED` while pinned |
 | `POST` | `/admin/matches/:id/assign-scorer` | `{ userId }` |
 | `POST` | `/admin/matches/:id/cancel` | `{ reason }` |
 | `POST` | `/admin/matches/:id/correct` | `{ sets, resultType, winnerTeamId, reason }` — **reason required** |
 | `POST` | `/admin/matches/:id/reopen` | `{ reason }` — back to `IN_PROGRESS` |
-| `POST` | `/admin/categories/:id/schedule/auto` | bulk auto-assign courts and times |
+| `POST` | `/admin/categories/:id/schedule/auto` | bulk auto-assign courts and times; whole plan validated, refused atomically; skips pinned matches; `expectedScheduleRevision?` |
+| `POST` / `DELETE` | `/admin/matches/:id/schedule-lock` | pin / unpin a complete booking of a not-yet-started fixture; body `{ expectedScheduleRevision? }` may be omitted |
+
+### 5.8a Scheduling inputs and draft runs (Phases S2–S5)
+
+Admin-only; nothing here appears in the public API. Every mutation takes the tournament's schedule
+lock, accepts an optional `expectedScheduleRevision` (`409 STALE_REVISION` when it no longer matches),
+increments `scheduleRevision`, writes an audit row, and answers with the refreshed settings.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` / `PATCH` | `/admin/tournaments/:id/scheduling` | settings (`minRestMinutes`, `bufferMinutes`), revision, per-category durations, sessions, court closures with the bookings they hit, bookings outside sessions |
+| `POST` | `/admin/tournaments/:id/sessions` | `{ label, startsAt, endsAt }`; sessions may touch, never overlap |
+| `PATCH` / `DELETE` | `/admin/sessions/:id` | |
+| `POST` | `/admin/courts/:id/unavailability` | `{ startsAt, endsAt, reason }`; never moves a booking, reports the ones it hits |
+| `DELETE` | `/admin/court-unavailability/:id` | |
+| `POST` | `/admin/tournaments/:id/schedule-runs` | generate a DRAFT run with the solver (Phase S3, below) |
+| `GET` | `/admin/tournaments/:id/schedule-runs` | draft schedule runs, newest first |
+| `GET` | `/admin/schedule-runs/:id` | one run with its assignments and `current` (still at its base revision) |
+| `GET` | `/admin/tournaments/:id/schedule-board` | the planner board (Phase S5): every non-rubber fixture with booking, effective `durationMinutes` (captured or estimated), `rubbers`, lock, `movable`/`lockable`, team labels; courts; tournament `timezone`; `scheduleRevision`; newest run. Read-only, one snapshot |
+| `GET` | `/admin/schedule-runs/:id/preview` | the run beside the live schedule (Phase S4, below) |
+| `POST` | `/admin/schedule-runs/:id/validate` / `apply` / `discard` | Phase S4, below |
+
+A category's `matchDurationMinutes` (via `PATCH /admin/categories/:id`) stays editable after the
+draw; the tournament's via `PATCH /admin/tournaments/:id`.
+
+**Generating a draft run (Phase S3).** `POST /admin/tournaments/:id/schedule-runs` (idempotency
+key honoured) plans a DRAFT run with the scheduling solver and answers `201` with the run, in the
+same shape as `GET /admin/schedule-runs/:id`. Nothing public changes, and `scheduleRevision` does
+not move.
+
+**Body.** Every field is optional:
+
+| Field | Default | Notes |
+|---|---|---|
+| `seed` | 1 | uint32 |
+| `startAt` | now | |
+| `endAt` | end of the last session | required without sessions: the solver never invents working hours |
+| `categoryIds` | every category | |
+| `courtIds` | every live, available court | |
+| `keepExistingBookings` | `false` | |
+| `provisionalParticipants` | `AVOID` | or `IGNORE` |
+| `granularityMinutes` | 5 | 1–60 |
+| `maxIterations` | 1500 | 0–3000; with a fixed server cap of 60 000 slot searches, this bounds CPU time (≈2.5 s for 256 fixtures, ≈1.4 s for 128 at the cap, on a development laptop) |
+| `weights` | see the scheduler README | `makespan`, `resourceIdle`, `participantWait`, `utilizationImbalance`, `lateness`, `changedAssignments`; each 0–1000 |
+| `expectedScheduleRevision` | none | |
+
+**How a request is processed.**
+1. The scheduling snapshot is read in one `REPEATABLE READ` read-only transaction.
+2. The solver runs with no transaction open.
+3. The run is stored under the schedule lock, but only if the revision **and** the planning-input hash still match the snapshot. A match finished or cancelled meanwhile changes the hash without moving the revision. Otherwise the answer is `409 STALE_REVISION` and nothing is stored.
+
+**Assignments.** The run holds one assignment per planned fixture:
+- a placed fixture has a court, a time and `plannedDurationMinutes`;
+- an unplaced fixture has all three null;
+- locked and in-progress bookings are carried over exactly, flagged `locked`.
+
+**`metrics`** (typed as `generatedScheduleRunMetricsSchema`):
+- `status` (`COMPLETE`/`PARTIAL`), `valid` and `optimality: NOT_PROVEN`;
+- `inputFingerprint` and `participantCoverage`;
+- `quality` (greedy and final metrics), `capacity` and `statistics` (including `elapsedMs`);
+- `unscheduled`: per fixture, reasons with `code`, `certainty` (`PROVEN`/`HEURISTIC`) and an Indonesian `message`.
+
+**`violations`** (`scheduleRunFindingSchema[]`): validator findings, each with `severity`:
+- `ERROR`: never expected;
+- `WARNING`: a possible knockout-winner clash;
+- `BASELINE`: a conflict already in the live schedule.
+
+**Errors.**
+- `400 VALIDATION_FAILED`: no sessions and no `endAt`, or no courts.
+- `404`: a foreign category or court.
+- `403`: another community.
+
+**Reviewing and applying a run (Phase S4).** All four endpoints take `tenant('scheduleRun')`. An unknown run answers `404`; a run of another community answers `403`.
+
+| Method | Path | Notes |
+|---|---|---|
+| `GET` | `/admin/schedule-runs/:id/preview` | the run summary plus `fixtures[]` (per fixture: `classification`, `current` and `proposed` booking, `locked`, Indonesian `explanation`, `findingCodes`), `counts` per classification, and `validation` (as below); read-only |
+| `POST` | `/admin/schedule-runs/:id/validate` | `scheduleRunValidationSchema` (see below); writes nothing |
+| `POST` | `/admin/schedule-runs/:id/apply` | body `{ expectedScheduleRevision (required), acknowledgeWarnings? }`; idempotency key honoured; answers `{ run, previousScheduleRevision, scheduleRevision, changedMatchIds, warnings, participantCoverage }` |
+| `POST` | `/admin/schedule-runs/:id/discard` | body optional; DRAFT → DISCARDED |
+
+**Validation response.** `scheduleRunValidationSchema` contains:
+- `eligible` and `stale`;
+- `blockers[]`, each `{ code, reason, message, matchIds }`, where `code` is what an apply would answer;
+- `conflicts` and `warnings`, plus `needsConfirmation`;
+- `participantCoverage` and `unresolvedMatchIds`;
+- `lockedConflictMatchIds` and `missingMatchIds`;
+- `summary`.
+
+It is advisory: apply re-checks everything under the schedule lock.
+
+**Classifications.**
+
+| Classification | Meaning |
+|---|---|
+| `NEWLY_SCHEDULED` | had no booking; the run gives it one |
+| `RESCHEDULED` | court, time or duration differs |
+| `UNCHANGED` | the booking stays as it is |
+| `PRESERVED_LOCKED` | locked or in progress, kept |
+| `UNSCHEDULED` | the solver could not place it |
+| `CONFLICTED` | the fixture is closed, started, newly locked differently, or its proposal breaks a live hard constraint |
+
+**Apply errors.** Apply refuses, rolling back everything, with:
+
+| Status | Code | When |
+|---|---|---|
+| `400` | `VALIDATION_FAILED` | no `expectedScheduleRevision` |
+| `409` | `SCHEDULE_RUN_APPLIED` | already applied; a retry changes nothing |
+| `409` | `SCHEDULE_RUN_DISCARDED` | the run was discarded |
+| `409` | `STALE_REVISION` | the expected revision is not current |
+| `409` | `SCHEDULE_RUN_PARTIAL` | the run leaves fixtures unplaced; partial apply is not offered |
+| `409` | `SCHEDULE_RUN_STALE` | the revision or planning-input hash moved since generation, a planned fixture closed or started, a fixture is missing, or a duration changed |
+| `409` | `SCHEDULE_LOCKED` | a fixture was locked differently since generation |
+| `409` | `COURT_OCCUPIED` / `TEAM_ALREADY_PLAYING` / `SCHEDULE_CONFLICT` / `COURT_UNAVAILABLE` | the live hard re-validation fails |
+| `409` | `SCHEDULE_RUN_NEEDS_CONFIRMATION` | possible knockout-winner clashes not acknowledged |
+
+`details.blockers` lists every reason.
+
+**Success.**
+- The schedule revision moves once, and only if a booking changed.
+- One `APPLY_SCHEDULE_RUN` audit row holds every before/after booking.
+- After commit, these events are published: `tournament.changed`, `category.changed` per affected category, and `match.changed` per written fixture and rubber when there are at most 50.
+- The public schedule shows applied bookings only; drafts are never served.
+
+**Discard.** Discarding an applied or discarded run answers `SCHEDULE_RUN_APPLIED` or `SCHEDULE_RUN_DISCARDED`.
 
 ### 5.9 Courts, Scorer Assignments, Audit
 

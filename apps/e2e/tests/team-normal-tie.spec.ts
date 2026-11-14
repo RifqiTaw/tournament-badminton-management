@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { apiGet, apiLogin, apiSend, publicBudgetRemaining } from '../api-client.js';
 import { freshUser } from '../fixtures.js';
+import { confirmSetResult } from '../helpers.js';
 
 /**
  * TEAM NORMAL end to end (Phase 12.6): admin → scorer → public, through the real Indonesian
@@ -53,9 +54,7 @@ async function playRubberForHome(page: Page, rubberId: string): Promise<void> {
   const point = page.getByRole('button', { name: `Poin untuk ${homeName}`, exact: true });
   await expect(point).toBeVisible();
   for (let tap = 0; tap < 3; tap += 1) await point.click();
-  await page.getByRole('button', { name: 'Selesaikan gim', exact: true }).click();
-  await page.getByRole('dialog').getByRole('button', { name: 'Ya, lanjutkan', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Hasil akhir' })).toBeVisible({ timeout: 15_000 });
+  await confirmSetResult(page);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -180,9 +179,7 @@ test('admin fields a lineup from the squad roster; scorer and public follow the 
     const point = scorer.getByRole('button', { name: `Poin untuk ${homeName}`, exact: true });
     await expect(point).toBeVisible();
     for (let tap = 0; tap < 3; tap += 1) await point.click();
-    await scorer.getByRole('button', { name: 'Selesaikan gim', exact: true }).click();
-    await scorer.getByRole('dialog').getByRole('button', { name: 'Ya, lanjutkan', exact: true }).click();
-    await expect(scorer.getByRole('heading', { name: 'Hasil akhir' })).toBeVisible({ timeout: 15_000 });
+    await confirmSetResult(scorer);
 
     await expect(scoreboard(2, 0)).toBeVisible({ timeout: 15_000 });
     await expect(viewer.getByRole('main').getByText(`Pemenang: ${homeName}.`)).toBeVisible();

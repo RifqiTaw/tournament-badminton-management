@@ -8,7 +8,7 @@ import { expect, it } from 'vitest';
 import { testDatabaseUrl } from '../../src/config.js';
 import { createDatabase } from '../../src/connection.js';
 import { runMigrations } from '../../src/migrate.js';
-import { communities, groups, matches, matchSets, relayStates, stages, tournamentCategories, tournaments, users } from '../../src/schema.js';
+import { communities, groups, matches, matchSets, relayStates, stages, tournamentCategories, users } from '../../src/schema.js';
 
 it('migrates from empty through 0014, then preserves existing fixtures and sets through 0015', async () => {
   const name = `relay_migration_${randomUUID().replaceAll('-', '')}`;
@@ -36,19 +36,23 @@ it('migrates from empty through 0014, then preserves existing fixtures and sets 
     const matchId = randomUUID();
     await database.db.insert(users).values({ id: userId, email: 'relay-migration@example.test', fullName: 'Test', passwordHash: 'test' });
     await database.db.insert(communities).values({ id: communityId, name: 'Test', slug: 'test', createdBy: userId });
-    await database.db.insert(tournaments).values({ id: tournamentId, communityId, name: 'Test', slug: 'test', drawSeed: 1, createdBy: userId });
+    // Raw SQL for tables that later migrations extend: the current Drizzle schema names
+    // columns this 0014-level database does not have yet.
+    await database.client`insert into tournaments (id, community_id, name, slug, draw_seed, created_by) values (${tournamentId}, ${communityId}, 'Test', 'test', 1, ${userId})`;
     // Use SQL before 0015: current Drizzle schema already includes the new column.
     await database.client`insert into tournament_categories (id, tournament_id, name, code, discipline, format) values (${categoryId}, ${tournamentId}, 'Individual', 'I', 'DOUBLES', 'GROUP_KNOCKOUT')`;
     await database.client`insert into tournament_categories (id, tournament_id, name, code, discipline, competition_mode, roster_size, team_match_format, format) values (${randomUUID()}, ${tournamentId}, 'Normal', 'N', 'DOUBLES', 'TEAM', 4, 'NORMAL', 'GROUP_KNOCKOUT')`;
     await database.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
     await database.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
-    await database.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Group', matchNumber: 1, scoringRulesSnapshot: {}, revision: 7 });
+    await database.client`insert into matches (id, tournament_id, category_id, stage_id, group_id, round_number, round_label, match_number, scoring_rules_snapshot, revision) values (${matchId}, ${tournamentId}, ${categoryId}, ${stageId}, ${groupId}, 1, 'Group', 1, '{}'::jsonb, 7)`;
     await database.db.insert(matchSets).values({ id: randomUUID(), matchId, setNumber: 1, homeScore: 8, awayScore: 6 });
-    const before = await database.db.select().from(matches);
+    const matchColumns = () => database!.client`select id, tournament_id, category_id, kind, status, revision, home_sets_won, away_sets_won, scheduled_at, court_id from matches order by id`;
+    const before = await matchColumns();
     const setsBefore = await database.db.select().from(matchSets);
     await runMigrations(url.toString());
     await runMigrations(url.toString()); // normal migrator reruns are harmless
-    expect(await database.db.select().from(matches)).toEqual(before);
+    expect(await matchColumns()).toEqual(before);
+    expect((await database.db.select().from(matches))[0]).toMatchObject({ revision: 7, kind: 'SINGLE' });
     expect(await database.db.select().from(matchSets)).toEqual(setsBefore);
     expect(await database.db.select().from(relayStates)).toEqual([]);
     expect((await database.db.select().from(tournamentCategories)).every((row) => row.relayCheckpoints === null)).toBe(true);

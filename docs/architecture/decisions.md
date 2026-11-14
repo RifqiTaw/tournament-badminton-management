@@ -32,6 +32,11 @@
 | [ADR-020](#adr-020) | UUID v7 identifiers | Accepted |
 | [ADR-021](#adr-021) | Single Socket.IO instance for V1 | Accepted (revisit) |
 | [ADR-022](#adr-022) | No public write access, no self-service accounts | Accepted |
+| [ADR-023](#adr-023) | Generic scheduler package; one schedule lock per tournament | Accepted (Phase S1) |
+| [ADR-024](#adr-024) | Persisted scheduling inputs, a schedule revision, and drafts beside the schedule | Accepted (Phase S2) |
+| [ADR-025](#adr-025) | A deterministic heuristic solver in TypeScript, producing drafts only | Accepted (Phase S3) |
+| [ADR-026](#adr-026) | Applying a draft run: re-derived, all-or-nothing, never trusted | Accepted (Phase S4) |
+| [ADR-027](#adr-027) | The scheduling planner: one board read, venue time, no optimistic writes | Accepted (Phase S5) |
 
 ---
 
@@ -419,6 +424,209 @@ receive it (`PENDING` exists precisely for that flow).
 
 ---
 
+<a id="adr-023"></a>
+## ADR-023 — Generic scheduler package; one schedule lock per tournament
+
+**Context.** Booking courts and times was checked per team, outside any transaction, and the
+category auto-scheduler skipped team checks entirely. A player entered in two categories is two
+different teams, so their clashes were invisible; knockout order and tie length were not checked.
+A future standalone scheduling product needs the same rules without the tournament model.
+
+**Decision.** Hard scheduling constraints live in `packages/scheduler`: a pure, deterministic,
+dependency-free validator over a generic model (resources, participants, items with half-open
+intervals, dependencies). It may not import any workspace package (lint-enforced). The API owns a
+thin adapter (`apps/api/src/application/tournament-schedule.ts`) that maps matches, courts,
+players and bracket wiring onto that model and maps violations back to API errors. Every write of
+`matches.courtId`/`matches.scheduledAt`, plus closing or deleting a court, takes one transaction
+advisory lock `schedule:{tournamentId}` first, then reads, validates, writes and audits inside the
+same transaction; realtime publishes after commit.
+
+**Alternatives.** Putting the rules in `packages/domain` — couples a reusable scheduler to
+badminton. A database exclusion constraint on court and time — needs `btree_gist`, whose
+availability on the PostgreSQL 10+ shared host is unknown, and cannot express player or knockout
+rules anyway. Row locks only — the conflicting row may not exist yet (a new booking), so there is
+nothing to lock.
+
+**Consequences.** Concurrent conflicting bookings serialise; the loser gets a controlled 409.
+Scheduling writes in one tournament are serialised (bookings are rare and fast). The validator
+reports violations involving changed items only, so pre-existing problems never block unrelated
+edits. The later solver (Phase S3) reuses the same validator as its authority.
+
+---
+
+<a id="adr-024"></a>
+## ADR-024 — Persisted scheduling inputs, a schedule revision, and drafts beside the schedule
+
+**Context.** A solver (S3) and a draft/apply workflow (S4) need the rules a schedule is planned
+against to be data, the planner's input to be identifiable, and candidate schedules to exist
+without touching the real one.
+
+**Decision.** Migration 0016 (additive): `tournaments.min_rest_minutes` / `schedule_buffer_minutes`
+/ `schedule_revision`; `tournament_categories.match_duration_minutes`; on `matches`,
+`planned_duration_minutes` (captured when a booking is written) and `schedule_locked_at/_by`;
+tables `tournament_sessions`, `court_unavailability`, `schedule_runs`, `schedule_run_assignments`.
+`schedule_revision` counts changes to organiser-controlled scheduling inputs and is incremented in
+the same transaction as each (bookings, locks, sessions, closures, courts added/closed/removed,
+durations, rest, buffer, fixture generation and regeneration) — **not** by score recording. Draft runs
+are separate rows tied to a match and court of the same tournament by composite foreign keys; they
+never write `matches` and are never served publicly. A run is decided once (DRAFT → APPLIED |
+DISCARDED), enforced by the application and by triggers; decided runs are immutable records.
+Sessions are optional; overlap is prevented under the schedule lock (no `btree_gist`).
+
+**Alternatives.** Draft columns on `matches` — would leak into public queries and mix proposed with
+real. Bumping the revision on every result — drafts would go stale with every rally during a live
+tournament, making them useless; instead S4's apply must re-validate as well as compare revisions.
+Default session hours — invented policy; refused.
+
+**Consequences.** Legacy bookings (no snapshot) use the current estimate; existing tournaments keep
+0 rest until an organiser opts in. Knockout advancement can make a draft's participant assumptions
+outdated without moving the revision; the apply step must re-validate, never trust a draft alone.
+
+---
+
+<a id="adr-025"></a>
+## ADR-025 — A deterministic heuristic solver in TypeScript, producing drafts only
+
+**Context.** Organisers need a schedule proposed for them, not only checked. This has to work
+for:
+- multi-day sessions, closures, rest, changeover and locks;
+- participants shared across categories;
+- TEAM rosters;
+- knockout dependencies, where the participants of later rounds are not known yet.
+
+The app deploys as a cPanel Passenger Node bundle on PostgreSQL 10, so the solver can have no
+native code, no Python and no extra service.
+
+**Decision.** The solver lives in `@tournament/scheduler` as a pure, zero-dependency function:
+`generateSchedule(input, options)`.
+
+How it works:
+- **Construction:** a greedy earliest-feasible-slot pass, taking items in dependency order.
+- **Improvement:** bounded, seeded local search with four moves: relocate, swap, chain shift and ruin-and-recreate.
+- **Feasibility search:** every placement goes through it. The search sweeps forbidden start intervals boundary to boundary, so no move can break a hard constraint.
+- **Objective:** lexicographic. Unscheduled items come first; then a weighted, documented, minute-based soft cost.
+- **Final check:** the existing validator is the final authority.
+- **Determinism:** identical across input orders, hosts and timezones. Input is sorted by id, the generator is seeded mulberry32, budgets count evaluations, and instants avoid `Date`.
+- **Unscheduled items:** each is explained, labelled `PROVEN` (true of every schedule of the input, at the configured granularity) or `HEURISTIC` (true of the plan found).
+- **Optimality:** never claimed.
+
+How the API uses it:
+- `POST /admin/tournaments/:id/schedule-runs` reads the scheduling snapshot in one `REPEATABLE READ` read-only transaction.
+- It solves outside any transaction.
+- It persists a DRAFT run under the schedule lock, only if the revision and the planning-input hash are unchanged; otherwise it returns `STALE_REVISION`.
+- Drafts never write `matches`. Applying a draft is Phase S4.
+
+**Alternatives.**
+- **An exact solver** (CP-SAT/OR-Tools, MILP), in Python or as a service. Rejected: it adds infrastructure the hosting cannot run. It also gives no guarantee within a request-sized time limit at hundreds of items.
+- **WebAssembly or native solvers.** Rejected: native builds and a heavier deploy.
+- **Running in a worker thread.** Not needed yet: the default budget keeps 128 matches near 0.6 s and 256 near 1.3 s on a development laptop. It can be added behind the same function if larger events need it.
+- **Simulated annealing with a temperature schedule.** Deferred. Hill-climbing with plateau moves already improves soft cost by 20–30 % on the benchmarks and is easier to reason about.
+
+**Consequences.**
+- Plans are good, not proven optimal. A heuristic "unscheduled" reason is a description, not a proof.
+- A generation request blocks one event loop while it runs. At the API caps (`maxIterations` ≤ 3000, 60 000 slot searches) that is up to about 2.5 s for 256 fixtures; the default is about 1.3 s.
+- Drafts can go stale through results and advancement that do not move the revision. Generation refuses that at persist time, and S4's apply must re-validate as well.
+- Weights are an organiser-visible policy: the defaults favour finishing early and short waits.
+
+---
+
+<a id="adr-026"></a>
+## ADR-026 — Applying a draft run: re-derived, all-or-nothing, never trusted
+
+**Context.** A draft run is made from a snapshot. Between generation and apply the tournament keeps
+moving:
+- organisers book, lock, close courts and edit sessions, which move the revision;
+- matches start, finish and advance winners, which do not move the revision.
+
+Several admins may act at once. Applying must never overwrite newer state, never half-apply, and
+never block scoring.
+
+**Decision.** The workflow has four endpoints:
+- `GET /admin/schedule-runs/:id/preview`
+- `POST /admin/schedule-runs/:id/validate`
+- `POST /admin/schedule-runs/:id/apply`
+- `POST /admin/schedule-runs/:id/discard`
+
+**One evaluation for all of them.** A single pure evaluation (`schedule-run-review.ts`) compares a run with the live schedule:
+- **Classification:** each fixture is `NEWLY_SCHEDULED`, `RESCHEDULED`, `UNCHANGED`, `PRESERVED_LOCKED`, `UNSCHEDULED` or `CONFLICTED`.
+- **Blockers:** an ordered list of reasons the run cannot be applied. An apply answers with the first.
+- **Re-validation:** the complete proposal is checked against hard constraints rebuilt from the live tables.
+
+Preview and validate run it in one `REPEATABLE READ` read-only snapshot, with no locks. They are explicitly advisory.
+
+**Apply** is one transaction:
+1. Take the tournament's schedule lock, then lock the run row.
+2. Require DRAFT.
+3. Require the organiser's `expectedScheduleRevision`.
+4. Row-lock every fixture in the run, in id order.
+5. Rebuild the live state and re-evaluate the run. Staleness is refused through **both** the base revision **and** the planning-input hash: the hash also covers results, statuses and advancement.
+6. Refuse PARTIAL runs.
+7. Require `acknowledgeWarnings` when a possible knockout-winner clash exists.
+8. Write the changed bookings, with each tie's rubbers following it.
+9. Increment the revision once, and only if something changed.
+10. Mark the run APPLIED and write one audit row with every before/after booking.
+11. Commit.
+12. Publish realtime events: one for the tournament, one per category, and per match up to 50.
+
+Discard takes the same two locks, so an apply and a discard of one run serialise and the second is refused.
+
+New 409 codes: `SCHEDULE_RUN_APPLIED`, `SCHEDULE_RUN_DISCARDED`, `SCHEDULE_RUN_PARTIAL`, `SCHEDULE_RUN_STALE` and `SCHEDULE_RUN_NEEDS_CONFIRMATION`.
+
+**Alternatives.**
+- **Trust the revision alone:** rejected, because scoring and advancement change participants without moving it.
+- **Write rows one by one, validating each:** rejected, because swaps would trip over intermediate states. The whole proposal is validated first, and there is no database uniqueness on planned bookings that an intermediate state could violate.
+- **Apply the placed subset of a PARTIAL run:** not implemented. Its semantics (what happens to the unplaced fixtures' current bookings, and how the organiser confirms it) need an explicit decision first.
+- **Bump the revision on results so drafts go stale through it:** rejected in ADR-024.
+- **A transactional outbox for events:** not available. Events are best-effort after commit, as everywhere else.
+
+**Consequences.**
+- During a live tournament, any finished or started match makes outstanding drafts stale; the organiser regenerates.
+- Scoring is never blocked by a draft. It only waits for the milliseconds an apply holds the row locks of fixtures being written, and an in-progress fixture is never in an apply's write set.
+- One audit row per apply, rather than per match, keeps large applies cheap. Per-match history shows the change through the match's own revision and the run's audit row.
+
+---
+
+<a id="adr-027"></a>
+## ADR-027 — The scheduling planner: one board read, venue time, no optimistic writes
+
+**Context.** Organisers need one screen to configure, generate, review and apply schedules. It must
+be correct while other admins and scorers keep changing the tournament.
+
+**Decision.** `/admin/tournaments/:id/scheduling` is a client page on the existing admin shell and
+components. It has three tabs: board, settings, and automatic plans.
+
+**Reads.**
+- **Board:** one read-only endpoint, `GET /admin/tournaments/:id/schedule-board`, returns every fixture's booking, effective length, lock and movability, with team names, courts and the tournament timezone, from one snapshot. It reuses the S2 loader and adds no scheduling logic.
+- **Settings and runs:** read from the S2–S4 endpoints.
+
+**Time.** Every time is shown and entered in the tournament's IANA zone, using a small `Intl` helper (`schedule-time.ts`), never the browser's.
+
+**Writes.**
+- Writes are never optimistic: each one sends the revision on screen, then reloads.
+- `STALE_REVISION` reloads the data and keeps what the admin typed.
+- The apply dialog re-reads the run's preview when it opens and sends that fresh revision. An older validation never enables apply.
+
+**Freshness.** Realtime `tournament.changed` events, window focus and every write trigger a silent reload, with no skeleton flash. A revision jump the admin did not cause shows a banner.
+
+**The grid.**
+- Courts are columns and venue time is rows, one day at a time.
+- Each card is as tall as its own booking.
+- Cards are buttons, in time order per court.
+- A table view is the default on small screens.
+- There is no drag-and-drop: manual changes open the existing match editor.
+
+**Alternatives.**
+- **Assembling the board from the match list plus per-match detail calls:** rejected. That is N requests, gives no single snapshot, and the list carries neither booking length nor lock.
+- **Browser-timezone formatting:** rejected, because it misstates venue times for remote organisers.
+- **Drag-and-drop:** deferred. It needs per-drop validation UX and is not required to plan.
+- **Virtualizing the grid:** not needed; 300 bookings render in about 0.3 s in jsdom.
+
+**Consequences.**
+- One extra read endpoint to keep in step with the loader.
+- The planner is as current as the last reload. Realtime is best-effort, so focus and every write also reload.
+
+---
+
 ## Deferred / Open Questions
 
 These are **not** decided for V1 and are tracked deliberately:
@@ -426,7 +634,7 @@ These are **not** decided for V1 and are tracked deliberately:
 | # | Question | Current position |
 |---|---|---|
 | D-1 | Multi-tenancy / organisations | Single-organisation. `Tournament` has no `organisationId`; adding one later is a migration |
-| D-2 | Detailed court scheduling (rest time, conflict optimisation) | V1 assigns courts round-robin; an optimiser is a later concern |
+| D-2 | Detailed court scheduling (rest time, conflict optimisation) | Hard constraints validated since Phase S1 ([ADR-023](#adr-023)); rest, buffer, sessions, closures, locks and draft runs persisted since S2 ([ADR-024](#adr-024)); a deterministic solver generates draft runs since S3 ([ADR-025](#adr-025)); drafts are previewed, validated and applied atomically since S4 ([ADR-026](#adr-026)), through the admin planner since S5 ([ADR-027](#adr-027)); the S1 category auto-scheduler still deals courts round-robin. Live rescheduling (S6+) is a later phase |
 | D-3 | `VOID_ALL_RESULTS` withdrawal policy | Defined, not implemented ([ADR-015](#adr-015)) |
 | D-4 | Preliminary round bracket sizing | Enum reserved, not implemented ([ADR-008](#adr-008)) |
 | D-5 | Offline scoring with local queue and sync | Out of scope; would need a conflict model beyond revisions |

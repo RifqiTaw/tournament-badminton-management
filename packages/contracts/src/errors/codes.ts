@@ -86,6 +86,23 @@ export const TRANSPORT_ERROR_CODES = [
   'COURT_UNAVAILABLE',
   /** A team is already in another in-progress match. */
   'TEAM_ALREADY_PLAYING',
+  /**
+   * A schedule change breaks an ordering or rest rule: a knockout match booked before
+   * the matches that decide its players have a time, or before they finish.
+   */
+  'SCHEDULE_CONFLICT',
+  /** The match's booking is schedule-locked: unlock it before moving it (Phase S2). */
+  'SCHEDULE_LOCKED',
+  /** The schedule run was already applied; an applied run is a record (Phase S4). */
+  'SCHEDULE_RUN_APPLIED',
+  /** The schedule run was discarded and can no longer be applied (Phase S4). */
+  'SCHEDULE_RUN_DISCARDED',
+  /** The schedule run leaves fixtures unscheduled; partial runs are not applied (Phase S4). */
+  'SCHEDULE_RUN_PARTIAL',
+  /** The run was planned from scheduling inputs that have since changed: generate a new one (Phase S4). */
+  'SCHEDULE_RUN_STALE',
+  /** The run has advisories (possible knockout-winner clashes) that must be acknowledged to apply it (Phase S4). */
+  'SCHEDULE_RUN_NEEDS_CONFIRMATION',
   /** The tournament is complete and functionally immutable. */
   'TOURNAMENT_COMPLETED',
   /** An audited action was attempted without a written reason. */

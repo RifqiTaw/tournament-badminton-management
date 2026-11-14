@@ -10,6 +10,7 @@ import { createCommunityService } from './application/community-service.js';
 import { createMatchService } from './application/match-service.js';
 import { createPlayerDirectoryService } from './application/player-directory-service.js';
 import { createRegistrationService } from './application/registration-service.js';
+import { createSchedulingService } from './application/scheduling-service.js';
 import { createStageService } from './application/stage-service.js';
 import { createStandingsService } from './application/standings-service.js';
 import { createTmsSyncService } from './application/tms-sync-service.js';
@@ -53,6 +54,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   const matches = createMatchService(context);
   const users = createUserService(context);
   const directory = createPlayerDirectoryService(context);
+  const scheduling = createSchedulingService(context);
   const tmsClient = options.tmsClient !== undefined
     ? options.tmsClient
     : context.config.TMS_API_BASE_URL && context.config.TMS_API_PASSKEY
@@ -78,7 +80,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   // a blanket role gate: there is no global ADMIN or SCORER role any more (MC-6/MC-7),
   // only a caller's membership role in the specific community that owns whatever
   // resource the route names.
-  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms));
+  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, scheduling));
   app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches));
   app.use('/api/v1/communities', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), communityRoutes(context, communities));
   app.use('/api/v1/invitations', rateLimit({ limit: 60 }), invitationRoutes(auth, communities));

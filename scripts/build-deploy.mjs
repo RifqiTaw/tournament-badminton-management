@@ -28,7 +28,7 @@ execSync('npm run build', { cwd: root, stdio: 'inherit', env: { ...process.env, 
 rmSync(out, { recursive: true, force: true });
 
 const apiDir = path.join(out, 'tournament-api');
-const apiDependencies = runtimeDependencies('apps/api', 'packages/database', 'packages/domain', 'packages/contracts');
+const apiDependencies = runtimeDependencies('apps/api', 'packages/database', 'packages/domain', 'packages/scheduler', 'packages/contracts');
 await build({
   entryPoints: [path.join(root, 'apps/api/dist/server.js')],
   outfile: path.join(apiDir, 'apps/api/dist/server.js'),

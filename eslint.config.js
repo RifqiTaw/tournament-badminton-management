@@ -94,6 +94,54 @@ export default tseslint.config(
   },
   {
     /**
+     * packages/scheduler is a generic, reusable library: the same purity rules as the
+     * domain engine, and no knowledge of any other workspace package — not even the
+     * tournament domain. Applications adapt their entities to it, never the reverse.
+     */
+    files: ['packages/scheduler/src/**/*.ts'],
+    languageOptions: {
+      globals: {},
+    },
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: FORBIDDEN_DOMAIN_IMPORTS.map((name) => ({
+            name,
+            message: 'packages/scheduler must have zero runtime dependencies and no infrastructure imports.',
+          })),
+          patterns: [
+            {
+              group: ['@tournament/*', '**/apps/**', '**/packages/**'],
+              message: 'The scheduler core is generic: it may not depend on any application or workspace package.',
+            },
+          ],
+        },
+      ],
+      'no-restricted-globals': [
+        'error',
+        { name: 'Date', message: 'Instants are parsed explicitly (parseInstant) so the host timezone cannot leak in.' },
+        { name: 'process', message: 'The scheduler may not read the environment.' },
+        { name: 'console', message: 'The scheduler may not perform I/O.' },
+      ],
+      'no-restricted-properties': [
+        'error',
+        { object: 'Math', property: 'random', message: 'The scheduler must be deterministic.' },
+      ],
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/consistent-type-imports': 'error',
+      'no-console': 'error',
+    },
+  },
+  {
+    files: ['packages/scheduler/tests/**/*.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'error',
+      '@typescript-eslint/no-non-null-assertion': 'off',
+    },
+  },
+  {
+    /**
      * packages/contracts is the wire contract. Zod is its only runtime dependency;
      * the engine is type-only, and no database or framework package may appear at all.
      */

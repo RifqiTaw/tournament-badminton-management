@@ -48,7 +48,7 @@ BEGIN
   RETURN NEW;
 END $$;
 --> statement-breakpoint
-CREATE TRIGGER guard_relay_state BEFORE INSERT OR UPDATE ON relay_states FOR EACH ROW EXECUTE FUNCTION guard_relay_state();
+CREATE TRIGGER guard_relay_state BEFORE INSERT OR UPDATE ON relay_states FOR EACH ROW EXECUTE PROCEDURE guard_relay_state();
 --> statement-breakpoint
 CREATE FUNCTION guard_relay_match_set() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -58,4 +58,4 @@ BEGIN
   RETURN NEW;
 END $$;
 --> statement-breakpoint
-CREATE TRIGGER guard_relay_match_set BEFORE INSERT OR UPDATE ON match_sets FOR EACH ROW EXECUTE FUNCTION guard_relay_match_set();
+CREATE TRIGGER guard_relay_match_set BEFORE INSERT OR UPDATE ON match_sets FOR EACH ROW EXECUTE PROCEDURE guard_relay_match_set();

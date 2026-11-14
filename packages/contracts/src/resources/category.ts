@@ -14,6 +14,7 @@ import {
   tournamentFormatSchema,
 } from '../enums.js';
 import { tournamentConfigurationSchema } from './configuration.js';
+import { matchDurationMinutesSchema } from './tournament.js';
 
 /**
  * Tournament category resources (api-design.md §5.2).
@@ -74,6 +75,11 @@ export const categoryDetailSchema = categorySummarySchema.extend({
   /** The rubbers of every NORMAL tie, in order of play; null until configured. */
   tieRubbers: z.array(tieRubberDefinitionSchema).nullable(),
   relayCheckpoints: relayConfigurationSchema.shape.checkpoints.nullable().optional(),
+  /**
+   * Phase S2: estimated length of one match in this category (one rubber of a TEAM tie,
+   * a whole relay); null uses the tournament's. Optional for older clients.
+   */
+  matchDurationMinutes: matchDurationMinutesSchema.nullable().optional(),
 });
 export type CategoryDetail = z.infer<typeof categoryDetailSchema>;
 
@@ -151,6 +157,11 @@ export const updateCategoryRequestSchema = z
     /** Only on a TEAM NORMAL category, and only before the draw. */
     tieRubbers: tieRubbersSchema.optional(),
     relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
+    /**
+     * Phase S2: a scheduling estimate, not a competition rule — editable after the draw too
+     * (every other field locks with the draw). Null returns to the tournament's estimate.
+     */
+    matchDurationMinutes: matchDurationMinutesSchema.nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Isi minimal satu data',

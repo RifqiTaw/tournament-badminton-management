@@ -131,6 +131,13 @@ export type ScorerMatch = z.infer<typeof scorerMatchSchema>;
 
 export const adminMatchDetailSchema = matchDetailSchema.extend({
   assignedScorerId: entityIdSchema.nullable(),
+  /**
+   * Phase S2 scheduling metadata — admin-only, never scoring state. The booking's length as
+   * captured when it was written (null for bookings made before Phase S2), and its lock.
+   */
+  plannedDurationMinutes: positiveIntSchema.nullable().optional(),
+  scheduleLockedAt: isoDateTimeSchema.nullable().optional(),
+  scheduleLockedBy: entityIdSchema.nullable().optional(),
 });
 export type AdminMatchDetail = z.infer<typeof adminMatchDetailSchema>;
 
@@ -221,8 +228,10 @@ export const scheduleMatchRequestSchema = z
   .object({
     courtId: entityIdSchema.nullable().optional(),
     scheduledAt: isoDateTimeSchema.nullable().optional(),
+    /** Phase S2: refused with STALE_REVISION unless the tournament's scheduling inputs are still at this revision. */
+    expectedScheduleRevision: revisionSchema.optional(),
   })
-  .refine((body) => Object.keys(body).length > 0, {
+  .refine((body) => body.courtId !== undefined || body.scheduledAt !== undefined, {
     message: 'Isi minimal satu data',
   });
 export type ScheduleMatchRequest = z.infer<typeof scheduleMatchRequestSchema>;
@@ -307,6 +316,8 @@ export const autoScheduleRequestSchema = z.object({
   matchDurationMinutes: positiveIntSchema.max(600),
   bufferMinutes: countSchema.max(600).default(0),
   courtIds: z.array(entityIdSchema).min(1),
+  /** Phase S2: see `scheduleMatchRequestSchema`. */
+  expectedScheduleRevision: revisionSchema.optional(),
 });
 export type AutoScheduleRequest = z.infer<typeof autoScheduleRequestSchema>;
 

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  auditLog,
   bracketRounds,
   bracketSlots,
   brackets,
@@ -16,6 +17,7 @@ import {
   matches,
   matchSets,
   relaySegments,
+  scheduleRuns,
   playerAffiliations,
   players,
   playerStewardships,
@@ -23,6 +25,7 @@ import {
   registrations,
   stages,
   teamMembers,
+  teamRosterMembers,
   teams,
   testDatabaseUrl,
   tournamentCategories,
@@ -30,15 +33,30 @@ import {
   tournaments,
   users,
 } from '@tournament/database';
-import { bracketViewSchema, matchDetailSchema, type MatchDetail, type RelayCommandRequest } from '@tournament/contracts';
+import {
+  bracketViewSchema,
+  generatedScheduleRunMetricsSchema,
+  liveReplanMetricsSchema,
+  liveStatusSchema,
+  matchDetailSchema,
+  scheduleRunApplyResultSchema,
+  scheduleBoardSchema,
+  scheduleRunPreviewSchema,
+  scheduleRunValidationSchema,
+  type MatchDetail,
+  type RelayCommandRequest,
+} from '@tournament/contracts';
 import { DEFAULT_EXAMPLE_CONFIGURATION } from '@tournament/domain';
+import { validateSchedule } from '@tournament/scheduler';
 import argon2 from 'argon2';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
-import { createApplicationContext } from '../../src/application/context.js';
+import { createApplicationContext, type Principal } from '../../src/application/context.js';
+import { assertScheduleRunTransition, createSchedulingService } from '../../src/application/scheduling-service.js';
+import { loadTournamentSchedule } from '../../src/application/tournament-schedule.js';
 import type { ApiConfig } from '../../src/config.js';
 import { tmsEventSchema, type TmsClient } from '../../src/integrations/tms-client.js';
 
@@ -2437,5 +2455,1530 @@ describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
     let second = await details(f.auth, semis[1]!.id); second = await play(f.auth, second, lineup(second)); second = await play(f.auth, second, { type: 'POINT', side: 'HOME' }); second = await play(f.auth, second, { type: 'RETIRE', side: 'HOME' });
     expect(second).toMatchObject({ resultType: 'RETIREMENT', winnerTeamId: second.awayTeamId, relay: { homeScore: 1, awayScore: 0 } });
     expect((await command(f.auth, second, lineup(second))).status).toBe(409);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Phase S1: every schedule write goes through @tournament/scheduler, inside the
+// tournament's schedule lock.
+// ---------------------------------------------------------------------------
+
+describe('scheduling safety (Phase S1)', { timeout: 60_000 }, () => {
+  /** 02:00Z is 09.00 in the tournament's Asia/Jakarta timezone. */
+  const at = (hhmm: string) => `2026-11-04T${hhmm}:00.000Z`;
+
+  async function schedulingWorld() {
+    const owner = await seedMember('OWNER', `sched-${randomUUID()}@example.test`);
+    const headers = bearer((await login(owner.email, owner.password)).token);
+    const tournamentId = randomUUID();
+    // Phase S1's rules: no rest between a player's matches. Phase S2 tournaments default to
+    // 20 minutes; the S2 tests below cover that.
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: owner.communityId, slug: `jadwal-${tournamentId}`, name: 'Jadwal Open', drawSeed: 1, matchDurationMinutes: 30, minRestMinutes: 0 });
+    const court = { one: randomUUID(), two: randomUUID(), closed: randomUUID() };
+    await connection.db.insert(courts).values([
+      { id: court.one, tournamentId, name: 'Lapangan 1' },
+      { id: court.two, tournamentId, name: 'Lapangan 2' },
+      { id: court.closed, tournamentId, name: 'Lapangan 3', status: 'UNAVAILABLE' },
+    ]);
+    let matchNumber = 0;
+
+    async function category(code: string, discipline: 'SINGLES' | 'DOUBLES', squad?: { rosterSize: number }) {
+      const ids = { categoryId: randomUUID(), stageId: randomUUID(), groupId: randomUUID() };
+      await connection.db.insert(tournamentCategories).values({
+        id: ids.categoryId, tournamentId, name: code, code, discipline, format: 'GROUP_KNOCKOUT',
+        ...(squad === undefined ? {} : { competitionMode: 'TEAM' as const, teamMatchFormat: 'NORMAL' as const, rosterSize: squad.rosterSize }),
+      });
+      await connection.db.insert(stages).values({ id: ids.stageId, categoryId: ids.categoryId, sequence: 1, name: 'Fase Grup', type: 'GROUP' });
+      await connection.db.insert(groups).values({ id: ids.groupId, stageId: ids.stageId, categoryId: ids.categoryId, name: 'Grup A', displayOrder: 0 });
+      return ids;
+    }
+    async function player(fullName: string) {
+      const id = randomUUID();
+      await connection.db.insert(players).values({ id, originCommunityId: owner.communityId, fullName });
+      return id;
+    }
+    async function team(where: { categoryId: string }, displayName: string, playerIds: string[], roster = false) {
+      const id = randomUUID();
+      await connection.db.insert(teams).values({ id, categoryId: where.categoryId, displayName });
+      const rows = playerIds.map((playerId, index) => ({ id: randomUUID(), teamId: id, categoryId: where.categoryId, playerId, position: index + 1 }));
+      if (rows.length > 0) await (roster ? connection.db.insert(teamRosterMembers).values(rows) : connection.db.insert(teamMembers).values(rows));
+      return id;
+    }
+    async function fixture(where: { categoryId: string; stageId: string; groupId: string }, homeTeamId: string, awayTeamId: string, roundNumber = 1) {
+      const id = randomUUID();
+      await connection.db.insert(matches).values({ id, tournamentId, ...where, roundNumber, roundLabel: `Putaran ${roundNumber}`, matchNumber: ++matchNumber, homeTeamId, awayTeamId, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+      return id;
+    }
+    /** A TEAM NORMAL tie with `rubbers` rubbers, laid out as the draw lays one out. */
+    async function tie(where: { categoryId: string; stageId: string; groupId: string }, homeTeamId: string, awayTeamId: string, rubbers = 3) {
+      const id = await fixture(where, homeTeamId, awayTeamId);
+      await connection.db.update(matches).set({ kind: 'TIE' }).where(eq(matches.id, id));
+      const rubberIds = Array.from({ length: rubbers }, () => randomUUID());
+      await connection.db.insert(matches).values(rubberIds.map((rubberId, index) => ({
+        id: rubberId, tournamentId, categoryId: where.categoryId, stageId: where.stageId, kind: 'RUBBER' as const, parentMatchId: id,
+        rubberNumber: index + 1, rubberDiscipline: 'SINGLES' as const, roundNumber: 1, roundLabel: `Putaran 1 · Partai ${index + 1}`,
+        matchNumber, homeTeamId, awayTeamId, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
+      })));
+      return { id, rubberIds };
+    }
+    const schedule = (matchId: string, body: { courtId?: string | null; scheduledAt?: string | null; expectedScheduleRevision?: number }, auth = headers) =>
+      request(app).patch(`/api/v1/admin/matches/${matchId}/schedule`).set(auth).send(body);
+    const auditOf = (entityId: string) => connection.db.select().from(auditLog).where(eq(auditLog.entityId, entityId));
+    const rowOf = async (matchId: string) => (await connection.db.select().from(matches).where(eq(matches.id, matchId)))[0]!;
+    return { owner, headers, tournamentId, court, category, player, team, fixture, tie, schedule, auditOf, rowOf };
+  }
+
+  async function eightTeamKnockout(world: Awaited<ReturnType<typeof schedulingWorld>>) {
+    const configuration = {
+      ...DEFAULT_EXAMPLE_CONFIGURATION,
+      format: 'SINGLE_ELIMINATION' as const,
+      groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, enabled: false },
+      knockout: { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, seedingStrategy: 'STANDARD_SEEDED' as const },
+    };
+    const created = await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/categories`).set(world.headers).send({ name: 'Tunggal Putra', code: 'TP', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION', minTeams: 2, configuration });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const categoryId = created.body.data.id as string;
+    await connection.db.insert(teams).values(Array.from({ length: 8 }, (_, index) => ({ id: randomUUID(), categoryId, displayName: `Unggulan ${index + 1}`, seed: index + 1 })));
+    await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/publish`).set(world.headers).send({}).expect(200);
+    const knockout = ((await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set(world.headers).send({})).body.data as Array<{ id: string; type: string }>).find((stage) => stage.type === 'KNOCKOUT')!;
+    await request(app).post(`/api/v1/admin/stages/${knockout.id}/activate`).set(world.headers).send({}).expect(200);
+    const generated = await request(app).post(`/api/v1/admin/stages/${knockout.id}/bracket/generate`).set(world.headers).send({});
+    expect(generated.status, JSON.stringify(generated.body)).toBe(200);
+    const rows = (generated.body.data.matches as Array<{ id: string; roundNumber: number; matchNumber: number }>).sort((a, b) => a.matchNumber - b.matchNumber);
+    return {
+      categoryId,
+      quarterFinals: rows.filter((row) => row.roundNumber === 1).map((row) => row.id),
+      semiFinals: rows.filter((row) => row.roundNumber === 2).map((row) => row.id),
+      final: rows.find((row) => row.roundNumber === 3)!.id,
+    };
+  }
+
+  const autoSchedule = (world: { headers: Record<string, string> }, categoryId: string, courtIds: string[]) =>
+    request(app).post(`/api/v1/admin/categories/${categoryId}/schedule/auto`).set(world.headers).send({ startAt: at('02:00'), matchDurationMinutes: 30, bufferMinutes: 0, courtIds });
+
+  it('refuses the old auto-schedule layout that puts a team of a three-team group on two courts at once, writing nothing', async () => {
+    const world = await schedulingWorld();
+    const singles = await world.category('TS', 'SINGLES');
+    const [a, b, c] = await Promise.all(['A', 'B', 'C'].map(async (name) => world.team(singles, `Tim ${name}`, [await world.player(`Pemain ${name}`)])));
+    // The circle method's order for three teams: one match a round, every pair sharing a team.
+    const ids = [await world.fixture(singles, a!, b!, 1), await world.fixture(singles, a!, c!, 2), await world.fixture(singles, b!, c!, 3)];
+
+    const refused = await autoSchedule(world, singles.categoryId, [world.court.one, world.court.two]);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('TEAM_ALREADY_PLAYING');
+    expect(refused.body.error.message).toContain('Jadwal otomatis tidak disimpan');
+    expect(refused.body.error.details.violations).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'PARTICIPANT_OVERLAP', matchIds: [ids[0], ids[1]].sort() })]));
+    for (const id of ids) {
+      expect(await world.rowOf(id)).toMatchObject({ courtId: null, scheduledAt: null, revision: 0 });
+      expect(await world.auditOf(id)).toEqual([]);
+    }
+
+    // One court lays them out one after another: valid, written, and audited per match.
+    const accepted = await autoSchedule(world, singles.categoryId, [world.court.one]);
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+    expect(accepted.body.data.map((match: { scheduledAt: string }) => match.scheduledAt)).toEqual([at('02:00'), at('02:30'), at('03:00')]);
+    for (const id of ids) expect((await world.auditOf(id)).map((entry) => entry.action)).toEqual(['AUTO_SCHEDULE']);
+  });
+
+  it('keeps an eight-team knockout in order: feeders first, and never a round on top of the one before it', async () => {
+    const world = await schedulingWorld();
+    const extra = [randomUUID(), randomUUID()];
+    await connection.db.insert(courts).values(extra.map((id, index) => ({ id, tournamentId: world.tournamentId, name: `Lapangan ${index + 4}` })));
+    const bracket = await eightTeamKnockout(world);
+
+    // Four courts: the final lands in the same slot as the semi-finals.
+    const crowded = await autoSchedule(world, bracket.categoryId, [world.court.one, world.court.two, ...extra]);
+    expect(crowded.status).toBe(409);
+    expect(crowded.body.error.code).toBe('SCHEDULE_CONFLICT');
+    expect(crowded.body.error.details.violations).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'DEPENDENCY_ORDER', matchIds: expect.arrayContaining([bracket.final]) })]));
+    expect((await world.rowOf(bracket.final)).scheduledAt).toBeNull();
+
+    // The final cannot get a time before the semi-finals have one.
+    const early = await world.schedule(bracket.final, { courtId: world.court.one, scheduledAt: at('06:00') });
+    expect(early.status).toBe(409);
+    expect(early.body.error).toMatchObject({ code: 'SCHEDULE_CONFLICT', message: expect.stringContaining('baru bisa diberi jam setelah pertandingan') });
+
+    // Two courts: quarter-finals 09.00/09.30, semi-finals 10.00, final 10.30 — valid.
+    const laidOut = await autoSchedule(world, bracket.categoryId, [world.court.one, world.court.two]);
+    expect(laidOut.status, JSON.stringify(laidOut.body)).toBe(200);
+    expect((await world.rowOf(bracket.final)).courtId).toBe(world.court.one);
+
+    // Moving the final into the semi-finals' half hour — on a free court, so the order
+    // rule is all that stands in the way — is refused, naming the earliest start.
+    const overlapping = await world.schedule(bracket.final, { courtId: extra[0]!, scheduledAt: at('03:15') });
+    expect(overlapping.status).toBe(409);
+    expect(overlapping.body.error).toMatchObject({ code: 'SCHEDULE_CONFLICT', message: expect.stringContaining('paling cepat pukul 10.30') });
+    // So is taking a semi-final's time away while the final waits on it.
+    const cleared = await world.schedule(bracket.semiFinals[0]!, { scheduledAt: null });
+    expect(cleared.status).toBe(409);
+    expect(cleared.body.error.message).toContain('tidak bisa dikosongkan');
+    // A finished feeder no longer constrains the final.
+    for (const id of [...bracket.quarterFinals, ...bracket.semiFinals]) {
+      const match = await world.rowOf(id);
+      await request(app).post(`/api/v1/scorer/matches/${id}/walkover`).set(world.headers).send({ walkoverAgainstTeamId: match.awayTeamId ?? match.homeTeamId, expectedRevision: match.revision }).expect(200);
+    }
+    expect((await world.schedule(bracket.final, { scheduledAt: at('02:00') })).status).toBe(200);
+  });
+
+  it('finds a player in singles and doubles at once, though the two entries are different teams', async () => {
+    const world = await schedulingWorld();
+    const [ms, md] = [await world.category('MS', 'SINGLES'), await world.category('MD', 'DOUBLES')];
+    const [budi, andi, citra, dodi, eko] = await Promise.all(['Budi', 'Andi', 'Citra', 'Dodi', 'Eko'].map((name) => world.player(name)));
+    const singles = await world.fixture(ms, await world.team(ms, 'Budi', [budi!]), await world.team(ms, 'Andi', [andi!]));
+    const doubles = await world.fixture(md, await world.team(md, 'Budi/Citra', [budi!, citra!]), await world.team(md, 'Dodi/Eko', [dodi!, eko!]));
+
+    await world.schedule(singles, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    const clash = await world.schedule(doubles, { courtId: world.court.two, scheduledAt: at('02:15') });
+    expect(clash.status).toBe(409);
+    expect(clash.body.error).toMatchObject({ code: 'TEAM_ALREADY_PLAYING', message: expect.stringContaining('Pemain Budi sudah dijadwalkan di pertandingan #1 (MS)') });
+    expect(clash.body.error.details.violations[0]).toMatchObject({ code: 'PARTICIPANT_OVERLAP', playerIds: [budi] });
+    expect((await world.rowOf(doubles)).scheduledAt).toBeNull();
+    // Back to back is fine: intervals are half-open.
+    expect((await world.schedule(doubles, { courtId: world.court.two, scheduledAt: at('02:30') })).status).toBe(200);
+  });
+
+  it('finds doubles partners who are booked together in another category', async () => {
+    const world = await schedulingWorld();
+    const [md, xd] = [await world.category('MD', 'DOUBLES'), await world.category('XD', 'DOUBLES')];
+    const [gita, hadi, indra, joko, kiki, lina] = await Promise.all(['Gita', 'Hadi', 'Indra', 'Joko', 'Kiki', 'Lina'].map((name) => world.player(name)));
+    const menDoubles = await world.fixture(md, await world.team(md, 'Hadi/Indra', [hadi!, indra!]), await world.team(md, 'Joko/Kiki', [joko!, kiki!]));
+    const mixed = await world.fixture(xd, await world.team(xd, 'Hadi/Gita', [hadi!, gita!]), await world.team(xd, 'Indra/Lina', [indra!, lina!]));
+
+    await world.schedule(menDoubles, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    const clash = await world.schedule(mixed, { courtId: world.court.two, scheduledAt: at('02:00') });
+    expect(clash.status).toBe(409);
+    // Both partners are named in the one violation for this pair of matches.
+    expect(clash.body.error.details.violations).toHaveLength(1);
+    expect([...clash.body.error.details.violations[0].playerIds].sort()).toEqual([hadi, indra].sort());
+  });
+
+  it('reserves a TEAM tie for all its rubbers and its whole squad roster, and its rubbers follow it', async () => {
+    const world = await schedulingWorld();
+    const squads = await world.category('BRG', 'DOUBLES', { rosterSize: 4 });
+    const singles = await world.category('MS', 'SINGLES');
+    const roster = await Promise.all(Array.from({ length: 8 }, (_, index) => world.player(`Skuad ${index}`)));
+    const home = await world.team(squads, 'Skuad Merah', roster.slice(0, 4), true);
+    const away = await world.team(squads, 'Skuad Biru', roster.slice(4), true);
+    const tie = await world.tie(squads, home, away, 3);
+    // A squad member also entered in singles.
+    const single = await world.fixture(singles, await world.team(singles, 'Skuad 0', [roster[0]!]), await world.team(singles, 'Lawan', [await world.player('Lawan')]));
+
+    await world.schedule(tie.id, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    // Three rubbers of 30 minutes: the court is taken until 10.30, not 09.30.
+    const sameCourt = await world.schedule(single, { courtId: world.court.one, scheduledAt: at('03:00') });
+    expect(sameCourt.status).toBe(409);
+    expect(sameCourt.body.error.message).toContain('Pertandingan beregu itu diperkirakan 90 menit (3 partai berurutan)');
+    // And the squad member is not free until then either, on any court.
+    const otherCourt = await world.schedule(single, { courtId: world.court.two, scheduledAt: at('03:00') });
+    expect(otherCourt.status).toBe(409);
+    expect(otherCourt.body.error).toMatchObject({ code: 'TEAM_ALREADY_PLAYING', message: expect.stringContaining('Pemain Skuad 0') });
+    expect((await world.schedule(single, { courtId: world.court.one, scheduledAt: at('03:30') })).status).toBe(200);
+
+    // Rubbers inherit the tie's booking and cannot be booked on their own.
+    for (const rubberId of tie.rubberIds) expect(await world.rowOf(rubberId)).toMatchObject({ courtId: world.court.one });
+    expect((await world.schedule(tie.rubberIds[0]!, { scheduledAt: at('05:00') })).status).toBe(409);
+  });
+
+  it('schedules a relay match like any fixture, and freezes it once a segment is under way', async () => {
+    const f = await relayFixture();
+    const [relay] = await fixtures(f);
+    const court = await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan Estafet' });
+    const booked = await request(app).patch(`/api/v1/admin/matches/${relay!.id}/schedule`).set(f.auth).send({ courtId: court.id, scheduledAt: at('02:00') });
+    expect(booked.status, JSON.stringify(booked.body)).toBe(200);
+    const detail = await details(f.auth, relay!.id);
+    expect(detail).toMatchObject({ courtId: court.id, scheduledAt: at('02:00'), status: 'SCHEDULED' });
+    expect(detail.relay).not.toBeNull();
+
+    await play(f.auth, detail, lineup(detail));
+    const moved = await request(app).patch(`/api/v1/admin/matches/${relay!.id}/schedule`).set(f.auth).send({ scheduledAt: at('04:00') });
+    expect(moved.status).toBe(409);
+    expect(moved.body.error.code).toBe('INVALID_MATCH_TRANSITION');
+  });
+
+  it('refuses to move an in-progress, completed or cancelled match, and leaves no audit trail for it', async () => {
+    const world = await schedulingWorld();
+    const singles = await world.category('MS', 'SINGLES');
+    const teamIds = await Promise.all(['A', 'B', 'C', 'D'].map(async (name) => world.team(singles, name, [await world.player(name)])));
+    const live = await world.fixture(singles, teamIds[0]!, teamIds[1]!);
+    const done = await world.fixture(singles, teamIds[2]!, teamIds[3]!);
+    await world.schedule(live, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    await request(app).post(`/api/v1/scorer/matches/${live}/start`).set(world.headers).send({ expectedRevision: 1 }).expect(200);
+    await request(app).post(`/api/v1/scorer/matches/${done}/walkover`).set(world.headers).send({ walkoverAgainstTeamId: teamIds[3], expectedRevision: 0 }).expect(200);
+
+    for (const [id, message] of [[live, 'sedang berlangsung'], [done, 'sudah selesai atau dibatalkan']] as const) {
+      const before = await world.rowOf(id);
+      const audits = (await world.auditOf(id)).length;
+      const refused = await world.schedule(id, { courtId: world.court.two, scheduledAt: at('05:00') });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toMatchObject({ code: 'INVALID_MATCH_TRANSITION', message: expect.stringContaining(message) });
+      const after = await world.rowOf(id);
+      expect([after.courtId, after.scheduledAt, after.revision]).toEqual([before.courtId, before.scheduledAt, before.revision]);
+      expect(await world.auditOf(id)).toHaveLength(audits);
+    }
+    // An unscheduled match can still be started: scheduling never blocks play.
+    const unscheduled = await world.fixture(singles, teamIds[2]!, teamIds[0]!);
+    await request(app).post(`/api/v1/scorer/matches/${live}/walkover`).set(world.headers).send({ walkoverAgainstTeamId: teamIds[1], expectedRevision: (await world.rowOf(live)).revision }).expect(200);
+    await request(app).post(`/api/v1/scorer/matches/${unscheduled}/start`).set(world.headers).send({ expectedRevision: 0 }).expect(200);
+  });
+
+  it('only books courts of the match\'s own tournament, and keeps other communities out entirely', async () => {
+    const world = await schedulingWorld();
+    const singles = await world.category('MS', 'SINGLES');
+    const match = await world.fixture(singles, await world.team(singles, 'A', [await world.player('A')]), await world.team(singles, 'B', [await world.player('B')]));
+    // A court of another tournament in the same community.
+    const otherTournament = randomUUID();
+    const foreignCourt = randomUUID();
+    await connection.db.insert(tournaments).values({ id: otherTournament, communityId: world.owner.communityId, slug: `lain-${otherTournament}`, name: 'Turnamen Lain', drawSeed: 1 });
+    await connection.db.insert(courts).values({ id: foreignCourt, tournamentId: otherTournament, name: 'Lapangan Lain' });
+    const foreign = await world.schedule(match, { courtId: foreignCourt, scheduledAt: at('02:00') });
+    expect(foreign.status).toBe(404);
+    expect(foreign.body.error).toMatchObject({ code: 'NOT_FOUND', message: 'Lapangan tidak ditemukan di turnamen ini.' });
+    const closed = await world.schedule(match, { courtId: world.court.closed });
+    expect(closed.body.error).toMatchObject({ code: 'COURT_UNAVAILABLE', message: expect.stringContaining('Lapangan 3 sedang ditutup') });
+
+    // An admin of another community can neither book the match nor auto-schedule the category.
+    const outsider = await seedMember('ADMIN', `outsider-${randomUUID()}@example.test`);
+    const outsiderAuth = bearer((await login(outsider.email, outsider.password)).token);
+    expect((await world.schedule(match, { courtId: world.court.one, scheduledAt: at('02:00') }, outsiderAuth)).status).toBe(403);
+    expect((await request(app).post(`/api/v1/admin/categories/${singles.categoryId}/schedule/auto`).set(outsiderAuth).send({ startAt: at('02:00'), matchDurationMinutes: 30, bufferMinutes: 0, courtIds: [world.court.one] })).status).toBe(403);
+    expect(await world.rowOf(match)).toMatchObject({ courtId: null, scheduledAt: null });
+    expect(await world.auditOf(match)).toEqual([]);
+  });
+
+  it('audits a booking with who, what, before and after, inside the same transaction', async () => {
+    const world = await schedulingWorld();
+    const singles = await world.category('MS', 'SINGLES');
+    const match = await world.fixture(singles, await world.team(singles, 'A', [await world.player('A')]), await world.team(singles, 'B', [await world.player('B')]));
+    await world.schedule(match, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    await world.schedule(match, { scheduledAt: at('04:00') }).expect(200);
+    const entries = (await world.auditOf(match)).sort((left, right) => left.occurredAt.localeCompare(right.occurredAt));
+    expect(entries).toHaveLength(2);
+    expect(entries[1]).toMatchObject({
+      action: 'SCHEDULE', entityType: 'MATCH', entityId: match, tournamentId: world.tournamentId, categoryId: singles.categoryId,
+      actorId: world.owner.id, actorRole: 'OWNER',
+      beforeState: { courtId: world.court.one, scheduledAt: at('02:00') },
+      afterState: expect.objectContaining({ courtId: world.court.one, scheduledAt: at('04:00'), participantCoverage: 'COMPLETE' }),
+    });
+    expect(entries[1]!.requestId).toEqual(expect.any(String));
+  });
+
+  it('publishes realtime changes only after commit, and nothing for a refused booking', async () => {
+    const world = await schedulingWorld();
+    const singles = await world.category('MS', 'SINGLES');
+    const teamIds = await Promise.all(['A', 'B', 'C'].map(async (name) => world.team(singles, name, [await world.player(name)])));
+    const first = await world.fixture(singles, teamIds[0]!, teamIds[1]!);
+    const second = await world.fixture(singles, teamIds[0]!, teamIds[2]!);
+    const seen: Array<{ matchId: string; scheduledAt: string | null }> = [];
+    const recorder = {
+      tournamentChanged: async () => undefined,
+      categoryChanged: async () => undefined,
+      // Read through the pool, outside the request's transaction: only committed data is visible.
+      matchChanged: async (matchId: string) => { seen.push({ matchId, scheduledAt: (await world.rowOf(matchId)).scheduledAt }); },
+    };
+    const observed = createApp(createApplicationContext(config, connection.db, connection, recorder));
+    await request(observed).patch(`/api/v1/admin/matches/${first}/schedule`).set(world.headers).send({ courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.matchId).toBe(first);
+    expect(seen[0]!.scheduledAt).not.toBeNull();
+    const refused = await request(observed).patch(`/api/v1/admin/matches/${second}/schedule`).set(world.headers).send({ courtId: world.court.two, scheduledAt: at('02:00') });
+    expect(refused.status).toBe(409);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('lets exactly one of two admins win a race for the same court or player, and audits only the winner', async () => {
+    const world = await schedulingWorld();
+    const colleague = await seedUser(`colleague-${randomUUID()}@example.test`);
+    await grantMembership(world.owner.communityId, colleague.id, 'ADMIN');
+    const colleagueAuth = bearer((await login(colleague.email, colleague.password)).token);
+    const singles = await world.category('MS', 'SINGLES');
+    const doubles = await world.category('MD', 'DOUBLES');
+
+    for (let round = 0; round < 3; round += 1) {
+      const teamIds = await Promise.all([0, 1, 2, 3].map(async (index) => world.team(singles, `R${round}-${index}`, [await world.player(`R${round} Pemain ${index}`)])));
+      const left = await world.fixture(singles, teamIds[0]!, teamIds[1]!);
+      const right = await world.fixture(singles, teamIds[2]!, teamIds[3]!);
+      const slot = at(`0${2 + round}:00`);
+      const results = await Promise.all([
+        world.schedule(left, { courtId: world.court.one, scheduledAt: slot }),
+        world.schedule(right, { courtId: world.court.one, scheduledAt: slot }, colleagueAuth),
+      ]);
+      expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+      expect(results.find((response) => response.status === 409)!.body.error.code).toBe('COURT_OCCUPIED');
+      const booked = await connection.db.select().from(matches).where(and(eq(matches.courtId, world.court.one), eq(matches.scheduledAt, slot)));
+      expect(booked).toHaveLength(1);
+      expect((await world.auditOf(left)).length + (await world.auditOf(right)).length).toBe(1);
+    }
+
+    // The same race for one player across two categories, on two different courts.
+    const shared = await world.player('Pemain Bersama');
+    const single = await world.fixture(singles, await world.team(singles, 'Bersama', [shared]), await world.team(singles, 'Lawan 1', [await world.player('Lawan 1')]));
+    const pair = await world.fixture(doubles, await world.team(doubles, 'Bersama/Teman', [shared, await world.player('Teman')]), await world.team(doubles, 'Lawan 2', [await world.player('Lawan 2a'), await world.player('Lawan 2b')]));
+    const results = await Promise.all([
+      world.schedule(single, { courtId: world.court.one, scheduledAt: at('08:00') }),
+      world.schedule(pair, { courtId: world.court.two, scheduledAt: at('08:00') }, colleagueAuth),
+    ]);
+    expect(results.map((response) => response.status).sort()).toEqual([200, 409]);
+    expect(results.find((response) => response.status === 409)!.body.error.code).toBe('TEAM_ALREADY_PLAYING');
+    expect([(await world.rowOf(single)).scheduledAt, (await world.rowOf(pair)).scheduledAt].filter((value) => value !== null)).toHaveLength(1);
+    expect((await world.auditOf(single)).length + (await world.auditOf(pair)).length).toBe(1);
+  });
+
+  // -------------------------------------------------------------------------
+  // Phase S2: persisted scheduling inputs, locks, drafts and the schedule revision.
+  // -------------------------------------------------------------------------
+  describe('Phase S2: scheduling inputs', () => {
+    type World = Awaited<ReturnType<typeof schedulingWorld>>;
+    const scheduling = (world: World) => request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(world.headers);
+    const revisionOf = async (tournamentId: string) => (await connection.db.select({ revision: tournaments.scheduleRevision }).from(tournaments).where(eq(tournaments.id, tournamentId)))[0]!.revision;
+    async function singlesPair(world: World, names: [string, string], category?: { categoryId: string; stageId: string; groupId: string }) {
+      const where = category ?? await world.category(`C${randomUUID().slice(0, 4).toUpperCase()}`, 'SINGLES');
+      const ids = await Promise.all(names.map((name) => world.player(name)));
+      return { where, playerIds: ids, match: await world.fixture(where, await world.team(where, names[0], [ids[0]!]), await world.team(where, names[1], [ids[1]!])) };
+    }
+
+    it('persists rest and buffer settings, enforces them, and moves the revision only when they change', async () => {
+      const world = await schedulingWorld();
+      // A tournament created through the API starts with the Phase S2 defaults.
+      const created = await request(app).post('/api/v1/admin/tournaments').set(world.headers).send({ name: 'Baru', slug: `baru-${randomUUID()}`, communityId: world.owner.communityId });
+      const fresh = await request(app).get(`/api/v1/admin/tournaments/${created.body.data.id as string}/scheduling`).set(world.headers);
+      expect(fresh.body.data).toMatchObject({ minRestMinutes: 20, bufferMinutes: 0, scheduleRevision: 0, sessions: [], courtUnavailability: [] });
+
+      const ms = await world.category('MS', 'SINGLES');
+      const md = await world.category('MD', 'DOUBLES');
+      const budi = await world.player('Budi');
+      const first = await world.fixture(ms, await world.team(ms, 'Budi', [budi]), await world.team(ms, 'Andi', [await world.player('Andi')]));
+      // Budi again, in doubles: rest is per player, across categories.
+      const second = await world.fixture(md, await world.team(md, 'Budi/Fajar', [budi, await world.player('Fajar')]), await world.team(md, 'Citra/Gita', [await world.player('Citra'), await world.player('Gita')]));
+      await world.schedule(first, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+
+      const before = await revisionOf(world.tournamentId);
+      const stale = await request(app).patch(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(world.headers).send({ minRestMinutes: 20, expectedScheduleRevision: before + 5 });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error.code).toBe('STALE_REVISION');
+      expect((await request(app).patch(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(world.headers).send({ minRestMinutes: 601 })).status).toBe(400);
+      const updated = await request(app).patch(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(world.headers).send({ minRestMinutes: 20, bufferMinutes: 10, expectedScheduleRevision: before });
+      expect(updated.status, JSON.stringify(updated.body)).toBe(200);
+      expect(updated.body.data).toMatchObject({ minRestMinutes: 20, bufferMinutes: 10, scheduleRevision: before + 1 });
+      expect((await world.auditOf(world.tournamentId)).map((entry) => entry.action)).toContain('UPDATE_SCHEDULING_SETTINGS');
+
+      // Budi needs 20 minutes after 09.30; the court needs 10 minutes after any match.
+      const rested = await world.schedule(second, { courtId: world.court.two, scheduledAt: at('02:40') });
+      expect(rested.status).toBe(409);
+      expect(rested.body.error).toMatchObject({ code: 'SCHEDULE_CONFLICT', message: expect.stringContaining('butuh istirahat minimal 20 menit') });
+      const other = await singlesPair(world, ['Dodi', 'Eko'], ms);
+      const changeover = await world.schedule(other.match, { courtId: world.court.one, scheduledAt: at('02:35') });
+      expect(changeover.body.error).toMatchObject({ code: 'COURT_OCCUPIED', message: expect.stringContaining('butuh jeda 10 menit') });
+      expect((await world.schedule(other.match, { courtId: world.court.one, scheduledAt: at('02:40') })).status).toBe(200);
+      expect((await world.schedule(second, { courtId: world.court.two, scheduledAt: at('02:50') })).status).toBe(200);
+    });
+
+    it('captures each booking\'s duration from its category, falling back to the tournament, and keeps it', async () => {
+      const world = await schedulingWorld();
+      // Category reads include the effective configuration, so give this tournament one.
+      await connection.db.insert(tournamentConfigurations).values({
+        id: randomUUID(), tournamentId: world.tournamentId, categoryId: null, version: 1,
+        format: DEFAULT_EXAMPLE_CONFIGURATION.format, groupStage: DEFAULT_EXAMPLE_CONFIGURATION.groupStage,
+        qualification: DEFAULT_EXAMPLE_CONFIGURATION.qualification, knockout: DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+        scoring: DEFAULT_EXAMPLE_CONFIGURATION.scoring, standings: DEFAULT_EXAMPLE_CONFIGURATION.standings, draw: DEFAULT_EXAMPLE_CONFIGURATION.draw,
+      });
+      const md = await world.category('MD', 'DOUBLES');
+      const first = await singlesPair(world, ['A', 'B'], md);
+      const fallback = await singlesPair(world, ['C', 'D']);
+      // The category's estimate is a scheduling input: editable after the draw, unlike its name.
+      await connection.db.update(tournamentCategories).set({ status: 'GROUP_STAGE' }).where(eq(tournamentCategories.id, md.categoryId));
+      expect((await request(app).patch(`/api/v1/admin/categories/${md.categoryId}`).set(world.headers).send({ name: 'Ganda' })).body.error.code).toBe('CONFIGURATION_LOCKED');
+      const revision = await revisionOf(world.tournamentId);
+      const changed = await request(app).patch(`/api/v1/admin/categories/${md.categoryId}`).set(world.headers).send({ matchDurationMinutes: 45 });
+      expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+      expect(changed.body.data.matchDurationMinutes).toBe(45);
+      expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+
+      await world.schedule(first.match, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+      await world.schedule(fallback.match, { courtId: world.court.two, scheduledAt: at('02:00') }).expect(200);
+      expect((await request(app).get(`/api/v1/admin/matches/${first.match}`).set(world.headers)).body.data.plannedDurationMinutes).toBe(45);
+      expect((await world.rowOf(fallback.match)).plannedDurationMinutes).toBe(30);
+
+      // A longer estimate later never stretches a booking already made…
+      await request(app).patch(`/api/v1/admin/categories/${md.categoryId}`).set(world.headers).send({ matchDurationMinutes: 90 }).expect(200);
+      expect((await world.rowOf(first.match)).plannedDurationMinutes).toBe(45);
+      const next = await singlesPair(world, ['E', 'F'], md);
+      expect((await world.schedule(next.match, { courtId: world.court.one, scheduledAt: at('02:45') })).status).toBe(200);
+      // …while the new booking captures the new one (90 minutes: until 11.15).
+      expect((await world.rowOf(next.match)).plannedDurationMinutes).toBe(90);
+      const after = await singlesPair(world, ['G', 'H'], md);
+      expect((await world.schedule(after.match, { courtId: world.court.one, scheduledAt: at('04:00') })).body.error.code).toBe('COURT_OCCUPIED');
+    });
+
+    it('reads a booking made before Phase S2 with the documented fallback: the current estimate', async () => {
+      const world = await schedulingWorld();
+      const legacy = await singlesPair(world, ['A', 'B']);
+      // Written the way a pre-0016 booking looks: court and time, no duration snapshot.
+      await connection.db.update(matches).set({ courtId: world.court.one, scheduledAt: at('02:00') }).where(eq(matches.id, legacy.match));
+      const newcomer = await singlesPair(world, ['C', 'D']);
+      expect((await world.schedule(newcomer.match, { courtId: world.court.one, scheduledAt: at('02:20') })).body.error.code).toBe('COURT_OCCUPIED');
+      expect((await world.schedule(newcomer.match, { courtId: world.court.one, scheduledAt: at('02:30') })).status).toBe(200);
+      expect((await world.rowOf(legacy.match)).plannedDurationMinutes).toBeNull();
+      expect((await request(app).get(`/api/v1/admin/matches/${legacy.match}`).set(world.headers)).body.data.plannedDurationMinutes).toBeNull();
+    });
+
+    it('keeps sessions apart, refuses bookings outside them, and reports older bookings left outside', async () => {
+      const world = await schedulingWorld();
+      const early = await singlesPair(world, ['A', 'B']);
+      await world.schedule(early.match, { courtId: world.court.one, scheduledAt: at('00:00') }).expect(200);
+      const sessions = `/api/v1/admin/tournaments/${world.tournamentId}/sessions`;
+      // Day one: 08.00–12.00 and 13.00–17.00 WIB (a lunch break); day two: 08.00–12.00.
+      await request(app).post(sessions).set(world.headers).send({ label: 'Hari 1 pagi', startsAt: '2026-11-04T01:00:00Z', endsAt: '2026-11-04T05:00:00Z' }).expect(201);
+      await request(app).post(sessions).set(world.headers).send({ label: 'Hari 1 sore', startsAt: '2026-11-04T06:00:00Z', endsAt: '2026-11-04T10:00:00Z' }).expect(201);
+      const dayTwo = await request(app).post(sessions).set(world.headers).send({ label: 'Hari 2 pagi', startsAt: '2026-11-05T01:00:00Z', endsAt: '2026-11-05T05:00:00Z' });
+      expect(dayTwo.status).toBe(201);
+      expect(dayTwo.body.data.sessions.map((session: { label: string }) => session.label)).toEqual(['Hari 1 pagi', 'Hari 1 sore', 'Hari 2 pagi']);
+      // The 07.00 booking was made before any session existed: reported, never moved.
+      expect(dayTwo.body.data.bookingsOutsideSessions).toEqual([expect.objectContaining({ matchId: early.match })]);
+      expect((await world.rowOf(early.match)).scheduledAt).not.toBeNull();
+
+      const overlapping = await request(app).post(sessions).set(world.headers).send({ label: 'Tumpang', startsAt: '2026-11-04T04:30:00Z', endsAt: '2026-11-04T06:30:00Z' });
+      expect(overlapping.status).toBe(409);
+      expect(overlapping.body.error).toMatchObject({ code: 'SCHEDULE_CONFLICT', message: expect.stringContaining('bertabrakan dengan sesi') });
+      expect((await request(app).post(sessions).set(world.headers).send({ label: 'Mundur', startsAt: '2026-11-04T05:00:00Z', endsAt: '2026-11-04T04:00:00Z' })).status).toBe(400);
+
+      const match = await singlesPair(world, ['C', 'D']);
+      const inBreak = await world.schedule(match.match, { courtId: world.court.two, scheduledAt: at('05:15') });
+      expect(inBreak.body.error).toMatchObject({ code: 'SCHEDULE_CONFLICT', message: expect.stringContaining('di luar sesi turnamen') });
+      expect((await world.schedule(match.match, { courtId: world.court.two, scheduledAt: '2026-11-05T02:00:00.000Z' })).status).toBe(200);
+
+      // Editing and removing sessions follow the same rules and each moves the revision.
+      const revision = await revisionOf(world.tournamentId);
+      const lunch = dayTwo.body.data.sessions.find((session: { label: string }) => session.label === 'Hari 1 sore').id as string;
+      expect((await request(app).patch(`/api/v1/admin/sessions/${lunch}`).set(world.headers).send({ startsAt: '2026-11-04T04:00:00Z' })).status).toBe(409);
+      const moved = await request(app).patch(`/api/v1/admin/sessions/${lunch}`).set(world.headers).send({ startsAt: '2026-11-04T05:00:00Z', expectedScheduleRevision: revision });
+      expect(moved.status, JSON.stringify(moved.body)).toBe(200);
+      const removed = await request(app).delete(`/api/v1/admin/sessions/${lunch}`).set(world.headers);
+      expect(removed.status).toBe(200);
+      expect(removed.body.data.sessions).toHaveLength(2);
+      expect(await revisionOf(world.tournamentId)).toBe(revision + 2);
+    });
+
+    it('records court closures, reports bookings they hit without moving them, and refuses new bookings into them', async () => {
+      const world = await schedulingWorld();
+      const booked = await singlesPair(world, ['A', 'B']);
+      await world.schedule(booked.match, { courtId: world.court.one, scheduledAt: at('05:00') }).expect(200);
+      const closure = await request(app).post(`/api/v1/admin/courts/${world.court.one}/unavailability`).set(world.headers).send({ startsAt: '2026-11-04T05:00:00Z', endsAt: '2026-11-04T06:00:00Z', reason: 'Perbaikan lampu' });
+      expect(closure.status, JSON.stringify(closure.body)).toBe(201);
+      const window = closure.body.data.courtUnavailability[0];
+      expect(window).toMatchObject({ courtId: world.court.one, reason: 'Perbaikan lampu', createdBy: world.owner.id, conflicts: [expect.objectContaining({ matchId: booked.match })] });
+      expect((await world.rowOf(booked.match)).scheduledAt).not.toBeNull();
+
+      const another = await singlesPair(world, ['C', 'D']);
+      const refused = await world.schedule(another.match, { courtId: world.court.one, scheduledAt: at('05:30') });
+      expect(refused.status).toBe(409);
+      expect(refused.body.error).toMatchObject({ code: 'COURT_UNAVAILABLE', message: expect.stringContaining('Perbaikan lampu') });
+      // The court's own status is untouched: other times are fine.
+      expect((await world.schedule(another.match, { courtId: world.court.one, scheduledAt: at('06:00') })).status).toBe(200);
+      expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/courts`).set(world.headers)).body.data.find((court: { id: string }) => court.id === world.court.one).status).toBe('AVAILABLE');
+
+      expect((await request(app).delete(`/api/v1/admin/court-unavailability/${window.id as string}`).set(world.headers)).status).toBe(200);
+      expect((await world.schedule(another.match, { courtId: world.court.one, scheduledAt: at('05:30') })).status).toBe(200);
+      // A removed court cannot be closed.
+      await request(app).delete(`/api/v1/admin/courts/${world.court.two}`).set(world.headers).expect(200);
+      expect((await request(app).post(`/api/v1/admin/courts/${world.court.two}/unavailability`).set(world.headers).send({ startsAt: '2026-11-04T05:00:00Z', endsAt: '2026-11-04T06:00:00Z', reason: 'x' })).status).toBe(404);
+    });
+
+    it('pins a booking against every scheduling write until it is unlocked, and keeps scoring untouched', async () => {
+      const world = await schedulingWorld();
+      const ms = await world.category('MS', 'SINGLES');
+      const pinned = await singlesPair(world, ['A', 'B'], ms);
+      const free = await singlesPair(world, ['C', 'D'], ms);
+      const lock = (id: string, auth = world.headers) => request(app).post(`/api/v1/admin/matches/${id}/schedule-lock`).set(auth).send({});
+      const unlock = (id: string) => request(app).delete(`/api/v1/admin/matches/${id}/schedule-lock`).set(world.headers);
+
+      expect((await lock(pinned.match)).body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('lapangan dan jam') });
+      await world.schedule(pinned.match, { courtId: world.court.one, scheduledAt: at('03:00') }).expect(200);
+      const revision = await revisionOf(world.tournamentId);
+      const matchRevision = (await world.rowOf(pinned.match)).revision;
+      const locked = await lock(pinned.match);
+      expect(locked.status, JSON.stringify(locked.body)).toBe(200);
+      expect(locked.body.data).toMatchObject({ matchId: pinned.match, scheduleLockedBy: world.owner.id, scheduleRevision: revision + 1 });
+      expect((await world.rowOf(pinned.match)).revision).toBe(matchRevision); // scoring revision untouched
+      expect((await lock(pinned.match)).body.data.scheduleRevision).toBe(revision + 1); // already locked: no change
+
+      const moved = await world.schedule(pinned.match, { scheduledAt: at('04:00') });
+      expect(moved.status).toBe(409);
+      expect(moved.body.error).toMatchObject({ code: 'SCHEDULE_LOCKED', message: expect.stringContaining('dikunci') });
+      // Auto-schedule leaves the pinned match where it is and plans around it.
+      const auto = await request(app).post(`/api/v1/admin/categories/${ms.categoryId}/schedule/auto`).set(world.headers).send({ startAt: at('03:00'), matchDurationMinutes: 30, bufferMinutes: 0, courtIds: [world.court.one] });
+      expect(auto.status).toBe(409);
+      expect(auto.body.error.code).toBe('COURT_OCCUPIED');
+      const around = await request(app).post(`/api/v1/admin/categories/${ms.categoryId}/schedule/auto`).set(world.headers).send({ startAt: at('03:30'), matchDurationMinutes: 30, bufferMinutes: 0, courtIds: [world.court.one] });
+      expect(around.status, JSON.stringify(around.body)).toBe(200);
+      expect(await world.rowOf(pinned.match)).toMatchObject({ courtId: world.court.one, scheduledAt: expect.stringContaining('03:00:00') });
+      expect((await world.rowOf(free.match)).scheduledAt).toEqual(expect.stringContaining('03:30:00'));
+
+      const outsider = await seedMember('ADMIN', `lock-outsider-${randomUUID()}@example.test`);
+      expect((await lock(free.match, bearer((await login(outsider.email, outsider.password)).token))).status).toBe(403);
+      expect((await unlock(pinned.match)).body.data.scheduleLockedAt).toBeNull();
+      expect((await world.schedule(pinned.match, { scheduledAt: at('04:00') })).status).toBe(200);
+      expect((await world.auditOf(pinned.match)).map((entry) => entry.action)).toEqual(expect.arrayContaining(['SCHEDULE_LOCK', 'SCHEDULE_UNLOCK']));
+
+      // Live matches cannot be locked: what is on court is already immutable.
+      await request(app).post(`/api/v1/scorer/matches/${free.match}/start`).set(world.headers).send({ expectedRevision: (await world.rowOf(free.match)).revision }).expect(200);
+      expect((await lock(free.match)).body.error.code).toBe('INVALID_MATCH_TRANSITION');
+    });
+
+    it('moves the schedule revision for scheduling inputs only, and refuses stale concurrent edits', async () => {
+      const world = await schedulingWorld();
+      const first = await singlesPair(world, ['A', 'B']);
+      const second = await singlesPair(world, ['C', 'D']);
+      const start = await revisionOf(world.tournamentId);
+      await world.schedule(first.match, { courtId: world.court.one, scheduledAt: at('02:00') }).expect(200);
+      expect(await revisionOf(world.tournamentId)).toBe(start + 1);
+      await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/courts`).set(world.headers).send({ name: 'Lapangan 9' }).expect(201);
+      await request(app).patch(`/api/v1/admin/tournaments/${world.tournamentId}`).set(world.headers).send({ matchDurationMinutes: 40 }).expect(200);
+      await request(app).patch(`/api/v1/admin/courts/${world.court.two}`).set(world.headers).send({ status: 'UNAVAILABLE' }).expect(200);
+      expect(await revisionOf(world.tournamentId)).toBe(start + 4);
+      // Renaming a court, or scoring a match, is not a scheduling input.
+      await request(app).patch(`/api/v1/admin/courts/${world.court.one}`).set(world.headers).send({ name: 'Lapangan Utama' }).expect(200);
+      await request(app).post(`/api/v1/scorer/matches/${first.match}/start`).set(world.headers).send({}).expect(200);
+      await request(app).post(`/api/v1/scorer/matches/${first.match}/sets/1/point`).set(world.headers).send({ team: 'HOME' }).expect(200);
+      expect(await revisionOf(world.tournamentId)).toBe(start + 4);
+
+      // Two admins edit against the same revision: the second is told it is stale.
+      const colleague = await seedUser(`rev-colleague-${randomUUID()}@example.test`);
+      await grantMembership(world.owner.communityId, colleague.id, 'ADMIN');
+      const colleagueAuth = bearer((await login(colleague.email, colleague.password)).token);
+      const expected = await revisionOf(world.tournamentId);
+      const results = await Promise.all([
+        world.schedule(second.match, { courtId: world.court.one, scheduledAt: at('06:00'), expectedScheduleRevision: expected }),
+        request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/sessions`).set(colleagueAuth).send({ label: 'Sesi', startsAt: at('01:00'), endsAt: at('10:00'), expectedScheduleRevision: expected }),
+      ]);
+      const statuses = results.map((response) => response.status);
+      expect(statuses.filter((status) => status === 200 || status === 201)).toHaveLength(1);
+      expect(results.filter((response) => response.status === 409).map((response) => response.body.error.code)).toEqual(['STALE_REVISION']);
+      expect(await revisionOf(world.tournamentId)).toBe(expected + 1);
+    });
+
+    it('keeps draft runs out of matches and the public schedule, freezes decided runs, and fences them by tenant', async () => {
+      const world = await schedulingWorld();
+      const draft = await singlesPair(world, ['A', 'B']);
+      await connection.db.update(tournaments).set({ publishedAt: new Date().toISOString(), slug: `draf-${world.tournamentId}` }).where(eq(tournaments.id, world.tournamentId));
+      const service = createSchedulingService(createApplicationContext(config, connection.db, connection));
+      const actor: Principal = { id: world.owner.id, email: world.owner.email };
+      const run = await service.createRun(world.tournamentId, {
+        solver: 'manual-test@1', seed: 42, parameters: { courts: 1 }, metrics: { makespanMinutes: 30 }, violations: [],
+        assignments: [{ matchId: draft.match, courtId: world.court.one, scheduledAt: at('02:00'), plannedDurationMinutes: 30 }],
+      }, actor);
+      expect(run).toMatchObject({ status: 'DRAFT', baseScheduleRevision: await revisionOf(world.tournamentId), current: true, inputHash: expect.stringMatching(/^[0-9a-f]{64}$/) });
+
+      // The draft lives beside the schedule, never in it.
+      expect(await world.rowOf(draft.match)).toMatchObject({ courtId: null, scheduledAt: null });
+      const publicSchedule = await request(app).get(`/api/v1/public/tournaments/draf-${world.tournamentId}/schedule`);
+      expect(publicSchedule.status).toBe(200);
+      expect(publicSchedule.body.data.find((match: { id: string }) => match.id === draft.match)).toMatchObject({ courtId: null, scheduledAt: null });
+      const read = await request(app).get(`/api/v1/admin/schedule-runs/${run.id}`).set(world.headers);
+      expect(read.status).toBe(200);
+      expect(read.body.data.assignments).toEqual([{ matchId: draft.match, courtId: world.court.one, scheduledAt: at('02:00'), plannedDurationMinutes: 30, locked: false }]);
+      expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-runs`).set(world.headers)).body.data).toHaveLength(1);
+
+      // Reproducible input: the same state hashes the same; a scheduling change makes the run stale.
+      const again = await service.createRun(world.tournamentId, { solver: 'manual-test@1', seed: 42, parameters: {}, metrics: {}, violations: [], assignments: [] }, actor);
+      expect(again.inputHash).toBe(run.inputHash);
+      await world.schedule(draft.match, { courtId: world.court.two, scheduledAt: at('04:00') }).expect(200);
+      expect((await request(app).get(`/api/v1/admin/schedule-runs/${run.id}`).set(world.headers)).body.data.current).toBe(false);
+
+      // Decided once.
+      expect((await service.discardRun(run.id, actor)).status).toBe('DISCARDED');
+      await expect(service.discardRun(run.id, actor)).rejects.toMatchObject({ code: 'SCHEDULE_RUN_DISCARDED' });
+      expect(() => assertScheduleRunTransition('APPLIED', 'DRAFT')).toThrow();
+      expect(() => assertScheduleRunTransition('DISCARDED', 'APPLIED')).toThrow();
+      expect(() => assertScheduleRunTransition('DRAFT', 'APPLIED')).not.toThrow();
+
+      // Only open fixtures of this tournament, and a pinned one exactly as it stands.
+      await expect(service.createRun(world.tournamentId, { solver: 's', seed: null, parameters: {}, metrics: {}, violations: [], assignments: [{ matchId: randomUUID(), courtId: null, scheduledAt: null, plannedDurationMinutes: null }] }, actor)).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+      await request(app).post(`/api/v1/admin/matches/${draft.match}/schedule-lock`).set(world.headers).send({}).expect(200);
+      await expect(service.createRun(world.tournamentId, { solver: 's', seed: null, parameters: {}, metrics: {}, violations: [], assignments: [{ matchId: draft.match, courtId: world.court.one, scheduledAt: at('02:00'), plannedDurationMinutes: 30 }] }, actor)).rejects.toMatchObject({ code: 'SCHEDULE_LOCKED' });
+
+      // Another community sees none of it.
+      const outsider = await seedMember('ADMIN', `runs-outsider-${randomUUID()}@example.test`);
+      const outsiderAuth = bearer((await login(outsider.email, outsider.password)).token);
+      expect((await request(app).get(`/api/v1/admin/schedule-runs/${run.id}`).set(outsiderAuth)).status).toBe(403);
+      expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-runs`).set(outsiderAuth)).status).toBe(403);
+      expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(outsiderAuth)).status).toBe(403);
+      expect((await request(app).patch(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(outsiderAuth).send({ minRestMinutes: 0 })).status).toBe(403);
+      expect((await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/sessions`).set(outsiderAuth).send({ label: 'x', startsAt: at('01:00'), endsAt: at('02:00') })).status).toBe(403);
+      expect((await request(app).post(`/api/v1/admin/courts/${world.court.one}/unavailability`).set(outsiderAuth).send({ startsAt: at('01:00'), endsAt: at('02:00'), reason: 'x' })).status).toBe(403);
+      const settings = await scheduling(world);
+      const sessionId = (await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/sessions`).set(world.headers).send({ label: 'Sesi', startsAt: at('01:00'), endsAt: at('10:00') })).body.data.sessions[0].id as string;
+      expect(settings.status).toBe(200);
+      expect((await request(app).delete(`/api/v1/admin/sessions/${sessionId}`).set(outsiderAuth)).status).toBe(403);
+    });
+  });
+
+  describe('Phase S3: generated draft runs', () => {
+    type World = Awaited<ReturnType<typeof schedulingWorld>>;
+    type RunAssignment = { matchId: string; courtId: string | null; scheduledAt: string | null; plannedDurationMinutes: number | null; locked: boolean };
+    const revisionOf = async (tournamentId: string) => (await connection.db.select({ revision: tournaments.scheduleRevision }).from(tournaments).where(eq(tournaments.id, tournamentId)))[0]!.revision;
+    const generate = (world: { tournamentId: string; headers: Record<string, string> }, body: Record<string, unknown> = {}) =>
+      request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-runs`).set(world.headers).send({ startAt: at('00:00'), ...body });
+    const session = async (world: { tournamentId: string; headers: Record<string, string> }, label: string, startsAt: string, endsAt: string) =>
+      request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/sessions`).set(world.headers).send({ label, startsAt, endsAt }).expect(201);
+    const assignmentOf = (assignments: RunAssignment[], matchId: string) => assignments.find((assignment) => assignment.matchId === matchId)!;
+    const span = (assignment: RunAssignment) => ({ start: Date.parse(assignment.scheduledAt!), end: Date.parse(assignment.scheduledAt!) + assignment.plannedDurationMinutes! * 60_000 });
+
+    /** Two categories sharing a player, a TEAM tie and an unrelated singles match. */
+    async function multiCategory(world: World) {
+      await connection.db.update(tournaments).set({ minRestMinutes: 20, scheduleBufferMinutes: 5 }).where(eq(tournaments.id, world.tournamentId));
+      const ms = await world.category('MS', 'SINGLES');
+      const md = await world.category('MD', 'DOUBLES');
+      const bt = await world.category('BT', 'DOUBLES', { rosterSize: 3 });
+      const budi = await world.player('Budi');
+      const p = async (name: string) => world.player(name);
+      const singles = await world.fixture(ms, await world.team(ms, 'Budi', [budi]), await world.team(ms, 'Andi', [await p('Andi')]));
+      const doubles = await world.fixture(md, await world.team(md, 'Budi/Fajar', [budi, await p('Fajar')]), await world.team(md, 'Citra/Gita', [await p('Citra'), await p('Gita')]));
+      const squadA = await Promise.all(['A1', 'A2', 'A3'].map(p));
+      const squadB = await Promise.all(['B1', 'B2', 'B3'].map(p));
+      const tie = await world.tie(bt, await world.team(bt, 'Skuad A', squadA, true), await world.team(bt, 'Skuad B', squadB, true));
+      // A1 also plays singles: the tie's whole roster is busy for all three rubbers.
+      const rosterSingles = await world.fixture(ms, await world.team(ms, 'A1', [squadA[0]!]), await world.team(ms, 'Eko', [await p('Eko')]), 2);
+      return { singles, doubles, tie, rosterSingles, open: [singles, doubles, tie.id, rosterSingles] };
+    }
+
+    it('plans every open fixture into a valid DRAFT, never touching matches, the public schedule or the revision', async () => {
+      const world = await schedulingWorld();
+      const fixture = await multiCategory(world);
+      await session(world, 'Pagi', at('01:00'), at('05:00'));
+      await connection.db.update(tournaments).set({ publishedAt: new Date().toISOString(), slug: `s3-${world.tournamentId}` }).where(eq(tournaments.id, world.tournamentId));
+      const revision = await revisionOf(world.tournamentId);
+
+      const response = await generate(world);
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+      const run = response.body.data;
+      expect(run).toMatchObject({ status: 'DRAFT', solver: 'greedy-local-search@1.1.0', seed: 1, baseScheduleRevision: revision, current: true });
+      const metrics = generatedScheduleRunMetricsSchema.parse(run.metrics);
+      expect(metrics).toMatchObject({ status: 'COMPLETE', valid: true, optimality: 'NOT_PROVEN', unscheduled: [] });
+      expect(metrics.quality.final.placedItems).toBe(4);
+      expect(run.violations.filter((entry: { severity: string }) => entry.severity === 'ERROR')).toEqual([]);
+
+      // One entry per open fixture (rubbers ride on their tie), all inside the session.
+      const assignments = run.assignments as RunAssignment[];
+      expect(assignments.map((assignment) => assignment.matchId).sort()).toEqual([...fixture.open].sort());
+      for (const assignment of assignments) {
+        expect(assignment.courtId).not.toBeNull();
+        expect(span(assignment).start).toBeGreaterThanOrEqual(Date.parse(at('01:00')));
+        expect(span(assignment).end).toBeLessThanOrEqual(Date.parse(at('05:00')));
+      }
+      expect(assignmentOf(assignments, fixture.tie.id).plannedDurationMinutes).toBe(90);
+      // Budi plays twice: 20 minutes' rest between. A1 is busy for the whole tie.
+      const [first, second] = [span(assignmentOf(assignments, fixture.singles)), span(assignmentOf(assignments, fixture.doubles))].sort((left, right) => left.start - right.start);
+      expect(second!.start - first!.end).toBeGreaterThanOrEqual(20 * 60_000);
+      const tieSpan = span(assignmentOf(assignments, fixture.tie.id));
+      const rosterSpan = span(assignmentOf(assignments, fixture.rosterSingles));
+      expect(rosterSpan.start >= tieSpan.end + 20 * 60_000 || rosterSpan.end + 20 * 60_000 <= tieSpan.start).toBe(true);
+
+      // Nothing real moved.
+      for (const matchId of [...fixture.open, ...fixture.tie.rubberIds]) expect(await world.rowOf(matchId)).toMatchObject({ courtId: null, scheduledAt: null, revision: 0 });
+      expect(await revisionOf(world.tournamentId)).toBe(revision);
+      const publicSchedule = await request(app).get(`/api/v1/public/tournaments/s3-${world.tournamentId}/schedule`);
+      expect(publicSchedule.status).toBe(200);
+      for (const entry of publicSchedule.body.data as Array<{ courtId: string | null; scheduledAt: string | null }>) expect(entry).toMatchObject({ courtId: null, scheduledAt: null });
+      expect((await world.auditOf(run.id)).map((entry) => entry.action)).toEqual(['CREATE_SCHEDULE_RUN']);
+
+      // Deterministic: the same inputs and seed give the same plan.
+      const again = (await generate(world)).body.data;
+      expect(again.inputHash).toBe(run.inputHash);
+      expect(again.assignments).toEqual(run.assignments);
+      expect(again.metrics.inputFingerprint).toBe(run.metrics.inputFingerprint);
+    });
+
+    it('orders knockout rounds with rest between them and marks unknown participants as provisional', async () => {
+      const world = await schedulingWorld();
+      await connection.db.update(tournaments).set({ minRestMinutes: 15 }).where(eq(tournaments.id, world.tournamentId));
+      const bracket = await eightTeamKnockout(world);
+      await session(world, 'Hari 1', at('01:00'), at('10:00'));
+      const response = await generate(world);
+      expect(response.status, JSON.stringify(response.body)).toBe(201);
+      const assignments = response.body.data.assignments as RunAssignment[];
+      expect(response.body.data.metrics).toMatchObject({ status: 'COMPLETE', participantCoverage: 'PARTIAL' });
+      for (const semi of bracket.semiFinals) {
+        // Each semi-final waits for (at least) the two quarter-finals that feed it, plus rest.
+        const rested = bracket.quarterFinals.filter((quarter) => span(assignmentOf(assignments, semi)).start - span(assignmentOf(assignments, quarter)).end >= 15 * 60_000);
+        expect(rested.length).toBeGreaterThanOrEqual(2);
+        expect(span(assignmentOf(assignments, bracket.final)).start - span(assignmentOf(assignments, semi)).end).toBeGreaterThanOrEqual(15 * 60_000);
+      }
+    });
+
+    it('keeps locked and in-progress bookings exactly, plans around them, and can keep every existing booking', async () => {
+      const world = await schedulingWorld();
+      const fixture = await multiCategory(world);
+      await session(world, 'Pagi', at('01:00'), at('05:00'));
+      await world.schedule(fixture.singles, { courtId: world.court.one, scheduledAt: at('01:00') }).expect(200);
+      await request(app).post(`/api/v1/scorer/matches/${fixture.singles}/start`).set(world.headers).send({ expectedRevision: 1 }).expect(200);
+      await world.schedule(fixture.tie.id, { courtId: world.court.two, scheduledAt: at('03:00') }).expect(200);
+      await request(app).post(`/api/v1/admin/matches/${fixture.tie.id}/schedule-lock`).set(world.headers).send({}).expect(200);
+      // A legacy booking that breaks A1's rest after the tie (written before the rules applied).
+      await connection.db.update(matches).set({ courtId: world.court.one, scheduledAt: at('04:30') }).where(eq(matches.id, fixture.rosterSingles));
+
+      const replanned = (await generate(world)).body.data;
+      const assignments = replanned.assignments as RunAssignment[];
+      expect(assignmentOf(assignments, fixture.singles)).toMatchObject({ courtId: world.court.one, scheduledAt: at('01:00'), locked: true });
+      expect(assignmentOf(assignments, fixture.tie.id)).toMatchObject({ courtId: world.court.two, scheduledAt: at('03:00'), plannedDurationMinutes: 90, locked: true });
+      // Budi is mid-match until 01:30 and rests 20 minutes: his doubles cannot start before 01:50.
+      expect(span(assignmentOf(assignments, fixture.doubles)).start).toBeGreaterThanOrEqual(Date.parse(at('01:50')));
+      // The roster member's singles is replanned away from the tie (03:00–04:30, plus rest).
+      const rosterSpan = span(assignmentOf(assignments, fixture.rosterSingles));
+      expect(rosterSpan.end + 20 * 60_000 <= Date.parse(at('03:00')) || rosterSpan.start >= Date.parse(at('04:50'))).toBe(true);
+      expect(replanned.metrics.valid).toBe(true);
+
+      const kept = (await generate(world, { keepExistingBookings: true })).body.data;
+      // Kept as it is: the existing rest conflict is reported as a baseline finding, never silently fixed.
+      expect(assignmentOf(kept.assignments, fixture.rosterSingles)).toMatchObject({ courtId: world.court.one, scheduledAt: at('04:30'), locked: false });
+      expect(kept.violations.some((entry: { severity: string; code: string }) => entry.severity === 'BASELINE' && entry.code === 'PARTICIPANT_REST')).toBe(true);
+      expect(kept.metrics.valid).toBe(true);
+    });
+
+    it('explains fixtures it cannot place, in Indonesian, and says which reasons are proven', async () => {
+      const world = await schedulingWorld();
+      const fixture = await multiCategory(world);
+      // 60 minutes is shorter than the 90-minute tie.
+      await session(world, 'Singkat', at('01:00'), at('02:00'));
+      const run = (await generate(world)).body.data;
+      expect(run.metrics.status).toBe('PARTIAL');
+      expect(assignmentOf(run.assignments, fixture.tie.id)).toMatchObject({ courtId: null, scheduledAt: null, plannedDurationMinutes: null });
+      const tie = (run.metrics.unscheduled as Array<{ matchId: string; reasons: Array<{ code: string; certainty: string; message: string }> }>).find((entry) => entry.matchId === fixture.tie.id)!;
+      expect(tie.reasons).toEqual([{ code: 'DURATION_EXCEEDS_WINDOWS', certainty: 'PROVEN', message: expect.stringContaining('lebih panjang dari setiap sesi') }]);
+    });
+
+    it('refuses to store a plan when the schedule changed while it was being made', async () => {
+      const world = await schedulingWorld();
+      const fixture = await multiCategory(world);
+      await session(world, 'Pagi', at('01:00'), at('05:00'));
+      const actor: Principal = { id: world.owner.id, email: world.owner.email };
+      const racing = createSchedulingService(createApplicationContext(config, connection.db, connection), {
+        afterSolve: async () => {
+          await world.schedule(fixture.singles, { courtId: world.court.one, scheduledAt: at('04:00') }).expect(200);
+        },
+      });
+      await expect(racing.generateRun(world.tournamentId, { startAt: at('00:00') }, actor)).rejects.toMatchObject({ code: 'STALE_REVISION' });
+      expect(await connection.db.select().from(scheduleRuns).where(eq(scheduleRuns.tournamentId, world.tournamentId))).toEqual([]);
+      // A match cancelled meanwhile does not move the revision but still changes the inputs.
+      const scoring = createSchedulingService(createApplicationContext(config, connection.db, connection), {
+        afterSolve: async () => {
+          await connection.db.update(matches).set({ status: 'CANCELLED' }).where(eq(matches.id, fixture.doubles));
+        },
+      });
+      await expect(scoring.generateRun(world.tournamentId, { startAt: at('00:00') }, actor)).rejects.toMatchObject({ code: 'STALE_REVISION' });
+      // An explicit expected revision is checked up front too.
+      const stale = await generate(world, { expectedScheduleRevision: (await revisionOf(world.tournamentId)) + 1 });
+      expect(stale.status).toBe(409);
+      expect(stale.body.error.code).toBe('STALE_REVISION');
+    });
+
+    it('fences generation by tenant and refuses inputs it cannot plan with', async () => {
+      const world = await schedulingWorld();
+      await multiCategory(world);
+      const outsider = await seedMember('ADMIN', `s3-outsider-${randomUUID()}@example.test`);
+      const outsiderAuth = bearer((await login(outsider.email, outsider.password)).token);
+      expect((await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-runs`).set(outsiderAuth).send({ startAt: at('00:00'), endAt: at('10:00') })).status).toBe(403);
+
+      // No sessions and no end: the solver never invents working hours.
+      const noHours = await generate(world);
+      expect(noHours.status).toBe(400);
+      expect(noHours.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('belum punya sesi') });
+      // With an explicit end it plans in [startAt, endAt).
+      expect((await generate(world, { endAt: at('06:00') })).status).toBe(201);
+
+      const other = await schedulingWorld();
+      const foreign = await other.category('XX', 'SINGLES');
+      expect((await generate(world, { endAt: at('06:00'), categoryIds: [foreign.categoryId] })).status).toBe(404);
+      expect((await generate(world, { endAt: at('06:00'), courtIds: [other.court.one] })).status).toBe(404);
+      expect((await generate(world, { endAt: at('06:00'), maxIterations: 999_999 })).status).toBe(400);
+      expect((await generate(world, { startAt: at('06:00'), endAt: at('05:00') })).status).toBe(400);
+    });
+
+    it('plans a relay match as one fixture of one match length', async () => {
+      const f = await relayFixture();
+      const [relay] = await fixtures(f);
+      await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan Estafet' });
+      await f.send(`tournaments/${f.tournamentId}/sessions`, { label: 'Pagi', startsAt: at('01:00'), endsAt: at('05:00') });
+      const settings = (await request(app).get(`/api/v1/admin/tournaments/${f.tournamentId}/scheduling`).set(f.auth)).body.data;
+      const run = (await generate({ tournamentId: f.tournamentId, headers: f.auth })).body.data;
+      expect(run.metrics.status).toBe('COMPLETE');
+      expect(assignmentOf(run.assignments, relay!.id)).toMatchObject({ plannedDurationMinutes: settings.categories[0].effectiveMatchDurationMinutes, scheduledAt: at('01:00') });
+    });
+
+    describe('Phase S4: preview, validate, apply and discard', () => {
+      type Fixture = Awaited<ReturnType<typeof multiCategory>>;
+      const runPath = (runId: string, action = '') => `/api/v1/admin/schedule-runs/${runId}${action}`;
+      const actorOf = (world: World): Principal => ({ id: world.owner.id, email: world.owner.email });
+      const applyHttp = async (world: { tournamentId: string; headers: Record<string, string> }, runId: string, extra: Record<string, unknown> = {}) =>
+        request(app).post(runPath(runId, '/apply')).set(world.headers).send({ expectedScheduleRevision: await revisionOf(world.tournamentId), ...extra });
+      const bookingOf = async (world: World, matchId: string) => {
+        const row = await world.rowOf(matchId);
+        return { courtId: row.courtId, scheduledAt: row.scheduledAt === null ? null : new Date(row.scheduledAt).toISOString(), plannedDurationMinutes: row.plannedDurationMinutes };
+      };
+      const bookingsOf = async (world: World, ids: readonly string[]) => Promise.all(ids.map((id) => bookingOf(world, id)));
+      const applyAudits = async (runId: string) => connection.db.select().from(auditLog).where(and(eq(auditLog.entityId, runId), eq(auditLog.action, 'APPLY_SCHEDULE_RUN')));
+      const runStatus = async (runId: string) => (await connection.db.select({ status: scheduleRuns.status }).from(scheduleRuns).where(eq(scheduleRuns.id, runId)))[0]!.status;
+      /** The whole live schedule, checked by the validator: no double booking, no rest breach. */
+      const liveScheduleValid = async (tournamentId: string) => {
+        const schedule = await connection.db.transaction((transaction) => loadTournamentSchedule(transaction, tournamentId));
+        return validateSchedule({ items: schedule.baseline, resources: schedule.resources, dependencies: schedule.dependencies, constraints: schedule.constraints });
+      };
+      async function plannedWorld() {
+        // Each world logs a new organiser in; a fresh app keeps the login rate limit (5) out of the way.
+        app = createApp(createApplicationContext(config, connection.db, connection));
+        const world = await schedulingWorld();
+        const fixture = await multiCategory(world);
+        await session(world, 'Pagi', at('01:00'), at('05:00'));
+        return { world, fixture };
+      }
+      async function generated(world: World, body: Record<string, unknown> = {}) {
+        const response = await generate(world, body);
+        expect(response.status, JSON.stringify(response.body)).toBe(201);
+        return response.body.data as { id: string; assignments: RunAssignment[]; metrics: { status: string } };
+      }
+      /** A hand-made run (Phase S2 service) laid out over the four fixtures; `doubles` may be overridden. */
+      async function handMade(world: World, fixture: Fixture, doubles: { courtId: string; scheduledAt: string }) {
+        const service = createSchedulingService(createApplicationContext(config, connection.db, connection));
+        return service.createRun(world.tournamentId, {
+          solver: 'hand@1', seed: null, parameters: {}, metrics: {}, violations: [],
+          assignments: [
+            { matchId: fixture.singles, courtId: world.court.one, scheduledAt: at('01:00'), plannedDurationMinutes: 30 },
+            { matchId: fixture.doubles, ...doubles, plannedDurationMinutes: 30 },
+            { matchId: fixture.tie.id, courtId: world.court.two, scheduledAt: at('02:30'), plannedDurationMinutes: 90 },
+            { matchId: fixture.rosterSingles, courtId: world.court.two, scheduledAt: at('04:30'), plannedDurationMinutes: 30 },
+          ],
+        }, actorOf(world));
+      }
+
+      it('previews a draft fixture by fixture, then applies it atomically: one revision, one audit row, events only after commit', async () => {
+        const { world, fixture } = await plannedWorld();
+        await connection.db.update(tournaments).set({ publishedAt: new Date().toISOString(), slug: `s4-${world.tournamentId}` }).where(eq(tournaments.id, world.tournamentId));
+        // Today: singles booked late on court 2; the roster member's singles booked and locked early.
+        await world.schedule(fixture.singles, { courtId: world.court.two, scheduledAt: at('04:30') }).expect(200);
+        await world.schedule(fixture.rosterSingles, { courtId: world.court.one, scheduledAt: at('01:00') }).expect(200);
+        await request(app).post(`/api/v1/admin/matches/${fixture.rosterSingles}/schedule-lock`).set(world.headers).send({}).expect(200);
+        const run = await generated(world);
+        const before = await bookingsOf(world, fixture.open);
+
+        const preview = await request(app).get(runPath(run.id, '/preview')).set(world.headers);
+        expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+        expect(scheduleRunPreviewSchema.safeParse(preview.body.data).success).toBe(true);
+        const byMatch = new Map((preview.body.data.fixtures as Array<{ matchId: string; classification: string; explanation: string; current: unknown; proposed: unknown }>).map((entry) => [entry.matchId, entry]));
+        expect(byMatch.get(fixture.rosterSingles)).toMatchObject({ classification: 'PRESERVED_LOCKED', explanation: expect.stringContaining('dipertahankan') });
+        expect(byMatch.get(fixture.singles)).toMatchObject({ classification: 'RESCHEDULED', explanation: expect.stringContaining('Dipindah dari Lapangan 2') });
+        expect(byMatch.get(fixture.doubles)).toMatchObject({ classification: 'NEWLY_SCHEDULED', current: null });
+        expect(byMatch.get(fixture.tie.id)).toMatchObject({ classification: 'NEWLY_SCHEDULED', proposed: expect.objectContaining({ plannedDurationMinutes: 90 }) });
+        expect(preview.body.data.counts).toMatchObject({ NEWLY_SCHEDULED: 2, RESCHEDULED: 1, PRESERVED_LOCKED: 1, UNSCHEDULED: 0, CONFLICTED: 0 });
+        expect(preview.body.data.validation).toMatchObject({ eligible: true, stale: false, blockers: [], summary: expect.stringContaining('bisa diterapkan') });
+        const validated = await request(app).post(runPath(run.id, '/validate')).set(world.headers).send({});
+        expect(validated.status).toBe(200);
+        expect(scheduleRunValidationSchema.parse(validated.body.data)).toMatchObject({ eligible: true, needsConfirmation: false });
+        // Reviewing changes nothing, and the public schedule shows only real bookings.
+        expect(await bookingsOf(world, fixture.open)).toEqual(before);
+        const publicBefore = await request(app).get(`/api/v1/public/tournaments/s4-${world.tournamentId}/schedule`);
+        expect(publicBefore.body.data.find((entry: { id: string }) => entry.id === fixture.singles)).toMatchObject({ courtId: world.court.two, scheduledAt: at('04:30') });
+
+        // Apply with a publisher that records what is committed when each event fires.
+        const seen: Array<{ kind: string; id: string; committed: string }> = [];
+        const recorder = {
+          tournamentChanged: async (id: string) => { seen.push({ kind: 'tournament', id, committed: await runStatus(run.id) }); },
+          categoryChanged: async (id: string) => { seen.push({ kind: 'category', id, committed: await runStatus(run.id) }); },
+          matchChanged: async (id: string) => { seen.push({ kind: 'match', id, committed: await runStatus(run.id) }); },
+        };
+        const service = createSchedulingService(createApplicationContext(config, connection.db, connection, recorder));
+        const revision = await revisionOf(world.tournamentId);
+        const applied = await service.applyRun(run.id, { expectedScheduleRevision: revision }, actorOf(world));
+        expect(scheduleRunApplyResultSchema.parse(applied)).toMatchObject({ previousScheduleRevision: revision, scheduleRevision: revision + 1, run: { status: 'APPLIED', appliedBy: world.owner.id } });
+        expect([...applied.changedMatchIds].sort()).toEqual([fixture.singles, fixture.doubles, fixture.tie.id].sort());
+        expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+        for (const assignment of run.assignments) {
+          expect(await bookingOf(world, assignment.matchId)).toEqual({ courtId: assignment.courtId, scheduledAt: assignment.scheduledAt, plannedDurationMinutes: assignment.plannedDurationMinutes });
+        }
+        const tieBooking = assignmentOf(run.assignments, fixture.tie.id);
+        for (const rubberId of fixture.tie.rubberIds) expect(await world.rowOf(rubberId)).toMatchObject({ courtId: tieBooking.courtId });
+        expect(await bookingOf(world, fixture.rosterSingles)).toEqual(before[fixture.open.indexOf(fixture.rosterSingles)]);
+        const audits = await applyAudits(run.id);
+        expect(audits).toHaveLength(1);
+        expect(audits[0]!).toMatchObject({ actorId: world.owner.id, actorRole: 'OWNER', tournamentId: world.tournamentId });
+        expect(audits[0]!.afterState).toMatchObject({ status: 'APPLIED', previousScheduleRevision: revision, scheduleRevision: revision + 1, changedCount: 3, solver: 'greedy-local-search@1.1.0', seed: 1 });
+        // Events: after commit (the run already reads APPLIED), one per tournament and category, then per match.
+        expect(seen.length).toBeGreaterThan(0);
+        expect(seen.every((event) => event.committed === 'APPLIED')).toBe(true);
+        expect(seen.filter((event) => event.kind === 'tournament')).toHaveLength(1);
+        expect(seen.filter((event) => event.kind === 'match').map((event) => event.id)).toEqual(expect.arrayContaining([fixture.singles, fixture.doubles, fixture.tie.id, ...fixture.tie.rubberIds]));
+        const publicAfter = await request(app).get(`/api/v1/public/tournaments/s4-${world.tournamentId}/schedule`);
+        expect(publicAfter.body.data.find((entry: { id: string }) => entry.id === fixture.singles)).toMatchObject({ courtId: assignmentOf(run.assignments, fixture.singles).courtId });
+        expect((await liveScheduleValid(world.tournamentId)).valid).toBe(true);
+
+        // Retrying changes nothing: no second revision, audit row or event.
+        const events = seen.length;
+        await expect(service.applyRun(run.id, { expectedScheduleRevision: revision + 1 }, actorOf(world))).rejects.toMatchObject({ code: 'SCHEDULE_RUN_APPLIED' });
+        const retried = await applyHttp(world, run.id);
+        expect(retried.status).toBe(409);
+        expect(retried.body.error.code).toBe('SCHEDULE_RUN_APPLIED');
+        expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+        expect(await applyAudits(run.id)).toHaveLength(1);
+        expect(seen).toHaveLength(events);
+        // Applied runs stay readable, and cannot be discarded.
+        expect((await request(app).get(runPath(run.id)).set(world.headers)).body.data.status).toBe('APPLIED');
+        expect((await request(app).get(runPath(run.id, '/preview')).set(world.headers)).body.data.validation.blockers[0].reason).toBe('RUN_APPLIED');
+        expect((await request(app).post(runPath(run.id, '/discard')).set(world.headers).send({})).body.error.code).toBe('SCHEDULE_RUN_APPLIED');
+      });
+
+      it('refuses a partial run, explains it, and lets it be discarded exactly once', async () => {
+        const world = await schedulingWorld();
+        const fixture = await multiCategory(world);
+        await session(world, 'Singkat', at('01:00'), at('02:00'));
+        const run = await generated(world);
+        expect(run.metrics.status).toBe('PARTIAL');
+        const preview = (await request(app).get(runPath(run.id, '/preview')).set(world.headers)).body.data;
+        expect(preview.fixtures.find((entry: { matchId: string }) => entry.matchId === fixture.tie.id)).toMatchObject({ classification: 'UNSCHEDULED', explanation: expect.stringContaining('lebih panjang dari setiap sesi') });
+        // The tie is longer than the session; Budi's doubles cannot fit after his rest either.
+        expect(preview.validation).toMatchObject({ eligible: false, blockers: [expect.objectContaining({ reason: 'PARTIAL', code: 'SCHEDULE_RUN_PARTIAL', matchIds: expect.arrayContaining([fixture.tie.id]) })] });
+        const revision = await revisionOf(world.tournamentId);
+        const refused = await applyHttp(world, run.id);
+        expect(refused.status).toBe(409);
+        expect(refused.body.error.code).toBe('SCHEDULE_RUN_PARTIAL');
+        for (const id of fixture.open) expect(await bookingOf(world, id)).toMatchObject({ courtId: null, scheduledAt: null });
+        expect(await revisionOf(world.tournamentId)).toBe(revision);
+
+        const discarded = await request(app).post(runPath(run.id, '/discard')).set(world.headers).send();
+        expect(discarded.status, JSON.stringify(discarded.body)).toBe(200);
+        expect(discarded.body.data.status).toBe('DISCARDED');
+        expect((await applyHttp(world, run.id)).body.error.code).toBe('SCHEDULE_RUN_DISCARDED');
+        expect((await request(app).post(runPath(run.id, '/discard')).set(world.headers).send({})).body.error.code).toBe('SCHEDULE_RUN_DISCARDED');
+        expect(await revisionOf(world.tournamentId)).toBe(revision);
+      });
+
+      it('re-validates every proposed booking against the live constraints, whatever the run claims', async () => {
+        const world = await schedulingWorld();
+        const fixture = await multiCategory(world);
+        const cases: Array<[string, { courtId: string; scheduledAt: string }, string, string]> = [
+          ['court overlap with the tie', { courtId: world.court.two, scheduledAt: at('03:00') }, 'COURT_OCCUPIED', 'RESOURCE_OVERLAP'],
+          ['Budi on two courts at once', { courtId: world.court.two, scheduledAt: at('01:10') }, 'TEAM_ALREADY_PLAYING', 'PARTICIPANT_OVERLAP'],
+          ['Budi without his 20 minutes of rest', { courtId: world.court.two, scheduledAt: at('01:40') }, 'SCHEDULE_CONFLICT', 'PARTICIPANT_REST'],
+        ];
+        for (const [label, doubles, apiCode, finding] of cases) {
+          const run = await handMade(world, fixture, doubles);
+          const validation = (await request(app).post(runPath(run.id, '/validate')).set(world.headers).send({})).body.data;
+          expect(validation.eligible, label).toBe(false);
+          expect(validation.conflicts.map((entry: { code: string }) => entry.code), label).toContain(finding);
+          const preview = (await request(app).get(runPath(run.id, '/preview')).set(world.headers)).body.data;
+          expect(preview.fixtures.find((entry: { matchId: string }) => entry.matchId === fixture.doubles).classification, label).toBe('CONFLICTED');
+          const refused = await applyHttp(world, run.id);
+          expect(refused.status, label).toBe(409);
+          expect(refused.body.error.code, label).toBe(apiCode);
+          expect(refused.body.error.details.blockers[0].reason, label).toBe('HARD_CONFLICT');
+          expect(await runStatus(run.id)).toBe('DRAFT');
+          for (const id of fixture.open) expect(await bookingOf(world, id), label).toMatchObject({ courtId: null, scheduledAt: null });
+        }
+        // The same layout without the clash applies.
+        const good = await handMade(world, fixture, { courtId: world.court.one, scheduledAt: at('02:00') });
+        expect((await request(app).post(runPath(good.id, '/validate')).set(world.headers).send({})).body.data.eligible).toBe(true);
+        expect((await applyHttp(world, good.id)).status).toBe(200);
+        expect(await bookingOf(world, fixture.doubles)).toEqual({ courtId: world.court.one, scheduledAt: at('02:00'), plannedDurationMinutes: 30 });
+      });
+
+      it('re-checks knockout order, and refuses a draft once advancement changes who plays', async () => {
+        const world = await schedulingWorld();
+        const bracket = await eightTeamKnockout(world);
+        await session(world, 'Hari 1', at('01:00'), at('10:00'));
+        const service = createSchedulingService(createApplicationContext(config, connection.db, connection));
+        const slot = (index: number) => ({ courtId: index % 2 === 0 ? world.court.one : world.court.two, plannedDurationMinutes: 30 });
+        const outOfOrder = await service.createRun(world.tournamentId, {
+          solver: 'hand@1', seed: null, parameters: {}, metrics: {}, violations: [],
+          assignments: [
+            ...bracket.quarterFinals.map((matchId, index) => ({ matchId, ...slot(index), scheduledAt: at(index < 2 ? '01:00' : '01:30') })),
+            ...bracket.semiFinals.map((matchId, index) => ({ matchId, ...slot(index), scheduledAt: at('03:00') })),
+            { matchId: bracket.final, courtId: world.court.one, scheduledAt: at('02:00'), plannedDurationMinutes: 30 },
+          ],
+        }, actorOf(world));
+        const refused = await applyHttp(world, outOfOrder.id);
+        expect(refused.body.error.code).toBe('SCHEDULE_CONFLICT');
+        expect(refused.body.error.details.conflicts.map((entry: { code: string }) => entry.code)).toContain('DEPENDENCY_ORDER');
+
+        const run = await generated(world);
+        expect((await request(app).post(runPath(run.id, '/validate')).set(world.headers).send({})).body.data).toMatchObject({ eligible: true, participantCoverage: 'PARTIAL' });
+        // Advancement fills a semi-final without moving the schedule revision.
+        const quarter = await world.rowOf(bracket.quarterFinals[0]!);
+        const revision = await revisionOf(world.tournamentId);
+        await connection.db.update(matches).set({ homeTeamId: quarter.homeTeamId }).where(eq(matches.id, bracket.semiFinals[0]!));
+        expect(await revisionOf(world.tournamentId)).toBe(revision);
+        const validation = (await request(app).post(runPath(run.id, '/validate')).set(world.headers).send({})).body.data;
+        expect(validation).toMatchObject({ eligible: false, stale: true, blockers: [expect.objectContaining({ reason: 'INPUT_CHANGED', code: 'SCHEDULE_RUN_STALE' })] });
+        const stale = await applyHttp(world, run.id);
+        expect(stale.status).toBe(409);
+        expect(stale.body.error).toMatchObject({ code: 'SCHEDULE_RUN_STALE', message: expect.stringContaining('Buat ulang') });
+        for (const id of [...bracket.quarterFinals, ...bracket.semiFinals, bracket.final]) expect(await bookingOf(world, id)).toMatchObject({ courtId: null });
+      });
+
+      it('keeps unknown knockout winners provisional: possible clashes need an explicit acknowledgement', async () => {
+        const world = await schedulingWorld();
+        const bracket = await eightTeamKnockout(world);
+        // A quarter-finalist also plays singles in another event, at the time of the final.
+        const quarter = await world.rowOf(bracket.quarterFinals[0]!);
+        const dual = await world.player('Dua Nomor');
+        await connection.db.insert(teamMembers).values({ id: randomUUID(), teamId: quarter.homeTeamId!, categoryId: quarter.categoryId, playerId: dual, position: 1 });
+        const other = await world.category('XS', 'SINGLES');
+        const otherMatch = await world.fixture(other, await world.team(other, 'Dua Nomor', [dual]), await world.team(other, 'Lawan', [await world.player('Lawan')]));
+        const service = createSchedulingService(createApplicationContext(config, connection.db, connection));
+        const run = await service.createRun(world.tournamentId, {
+          solver: 'hand@1', seed: null, parameters: {}, metrics: {}, violations: [],
+          assignments: [
+            ...bracket.quarterFinals.map((matchId, index) => ({ matchId, courtId: index % 2 === 0 ? world.court.one : world.court.two, scheduledAt: at(index < 2 ? '01:00' : '01:30'), plannedDurationMinutes: 30 })),
+            ...bracket.semiFinals.map((matchId, index) => ({ matchId, courtId: index === 0 ? world.court.one : world.court.two, scheduledAt: at('02:00'), plannedDurationMinutes: 30 })),
+            { matchId: bracket.final, courtId: world.court.one, scheduledAt: at('03:00'), plannedDurationMinutes: 30 },
+            { matchId: otherMatch, courtId: world.court.two, scheduledAt: at('03:00'), plannedDurationMinutes: 30 },
+          ],
+        }, actorOf(world));
+        const validation = (await request(app).post(runPath(run.id, '/validate')).set(world.headers).send({})).body.data;
+        expect(validation).toMatchObject({ eligible: true, needsConfirmation: true, participantCoverage: 'PARTIAL' });
+        expect(validation.unresolvedMatchIds).toEqual(expect.arrayContaining([bracket.final, ...bracket.semiFinals]));
+        expect(validation.warnings.map((warning: { code: string }) => warning.code)).toContain('POTENTIAL_PARTICIPANT_CONFLICT');
+        const unconfirmed = await applyHttp(world, run.id);
+        expect(unconfirmed.status).toBe(409);
+        expect(unconfirmed.body.error.code).toBe('SCHEDULE_RUN_NEEDS_CONFIRMATION');
+        expect(await bookingOf(world, bracket.final)).toMatchObject({ courtId: null });
+        const confirmed = await applyHttp(world, run.id, { acknowledgeWarnings: true });
+        expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(200);
+        // Applied, but still not claimed safe: the advisories and partial coverage come back with it.
+        expect(confirmed.body.data).toMatchObject({ participantCoverage: 'PARTIAL', warnings: expect.arrayContaining([expect.objectContaining({ code: 'POTENTIAL_PARTICIPANT_CONFLICT' })]) });
+        expect(await bookingOf(world, bracket.final)).toEqual({ courtId: world.court.one, scheduledAt: at('03:00'), plannedDurationMinutes: 30 });
+      });
+
+      it('refuses drafts made stale by closures, sessions, durations, locks, started or completed matches', async () => {
+        type Mutation = (world: World, fixture: Fixture) => Promise<void>;
+        const mutations: Array<[string, Mutation, string, string]> = [
+          ['court closure', async (world) => { await request(app).post(`/api/v1/admin/courts/${world.court.one}/unavailability`).set(world.headers).send({ startsAt: at('01:00'), endsAt: at('02:00'), reason: 'Lantai basah' }).expect(201); }, 'SCHEDULE_RUN_STALE', 'REVISION_MOVED'],
+          ['changed session', async (world) => {
+            const sessions = (await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/scheduling`).set(world.headers)).body.data.sessions as Array<{ id: string }>;
+            await request(app).patch(`/api/v1/admin/sessions/${sessions[0]!.id}`).set(world.headers).send({ endsAt: at('06:00') }).expect(200);
+          }, 'SCHEDULE_RUN_STALE', 'REVISION_MOVED'],
+          ['changed duration (written without a revision)', async (world, fixture) => {
+            const categoryId = (await world.rowOf(fixture.doubles)).categoryId;
+            await connection.db.update(tournamentCategories).set({ matchDurationMinutes: 45 }).where(eq(tournamentCategories.id, categoryId));
+          }, 'SCHEDULE_RUN_STALE', 'INPUT_CHANGED'],
+          ['changed lock', async (world, fixture) => { await request(app).post(`/api/v1/admin/matches/${fixture.singles}/schedule-lock`).set(world.headers).send({}).expect(200); }, 'SCHEDULE_RUN_STALE', 'REVISION_MOVED'],
+          ['started match', async (world, fixture) => { await request(app).post(`/api/v1/scorer/matches/${fixture.singles}/start`).set(world.headers).send({ expectedRevision: 1 }).expect(200); }, 'SCHEDULE_RUN_STALE', 'INPUT_CHANGED'],
+          ['completed match', async (world, fixture) => {
+            const row = await world.rowOf(fixture.doubles);
+            await connection.db.update(matches).set({ status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: row.homeTeamId }).where(eq(matches.id, fixture.doubles));
+          }, 'SCHEDULE_RUN_STALE', 'INPUT_CHANGED'],
+        ];
+        for (const [label, mutate, code, reason] of mutations) {
+          const { world, fixture } = await plannedWorld();
+          // Singles is booked today, so the lock and start cases have a booking to act on.
+          await world.schedule(fixture.singles, { courtId: world.court.two, scheduledAt: at('04:30') }).expect(200);
+          const run = await generated(world);
+          await mutate(world, fixture);
+          const before = await bookingsOf(world, fixture.open);
+          const revision = await revisionOf(world.tournamentId);
+          const preview = (await request(app).get(runPath(run.id, '/preview')).set(world.headers)).body.data;
+          expect(preview.validation, label).toMatchObject({ eligible: false, stale: true });
+          const refused = await applyHttp(world, run.id);
+          expect(refused.status, label).toBe(409);
+          expect(refused.body.error.code, label).toBe(code);
+          expect(refused.body.error.details.blockers[0].reason, label).toBe(reason);
+          expect(await bookingsOf(world, fixture.open), label).toEqual(before);
+          expect(await revisionOf(world.tournamentId), label).toBe(revision);
+          expect(await runStatus(run.id), label).toBe('DRAFT');
+        }
+        // An out-of-date expected revision is refused before anything is evaluated.
+        const { world } = await plannedWorld();
+        const run = await generated(world);
+        const old = await revisionOf(world.tournamentId);
+        await request(app).post(`/api/v1/admin/courts/${world.court.two}/unavailability`).set(world.headers).send({ startsAt: at('04:00'), endsAt: at('05:00'), reason: 'Perbaikan' }).expect(201);
+        const stale = await request(app).post(runPath(run.id, '/apply')).set(world.headers).send({ expectedScheduleRevision: old });
+        expect(stale.body.error.code).toBe('STALE_REVISION');
+        // The body is required: an apply without an expected revision is a validation error.
+        expect((await request(app).post(runPath(run.id, '/apply')).set(world.headers).send({})).status).toBe(400);
+      });
+
+      it('applies a relay draft, and rolls back every write when the apply fails before commit', async () => {
+        const f = await relayFixture();
+        const [relay] = await fixtures(f);
+        await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan Estafet' });
+        await f.send(`tournaments/${f.tournamentId}/sessions`, { label: 'Pagi', startsAt: at('01:00'), endsAt: at('05:00') });
+        const relayWorld = { tournamentId: f.tournamentId, headers: f.auth };
+        const run = (await generate(relayWorld)).body.data as { id: string; assignments: RunAssignment[] };
+        const actor: Principal = { id: f.owner.id, email: f.owner.email };
+        const events: string[] = [];
+        const recorder = { tournamentChanged: async (id: string) => { events.push(id); }, categoryChanged: async (id: string) => { events.push(id); }, matchChanged: async (id: string) => { events.push(id); } };
+        const failing = createSchedulingService(createApplicationContext(config, connection.db, connection, recorder), { beforeApplyCommit: async () => { throw new Error('crash before commit'); } });
+        const revision = await revisionOf(f.tournamentId);
+        await expect(failing.applyRun(run.id, { expectedScheduleRevision: revision }, actor)).rejects.toThrow('crash before commit');
+        expect(await details(f.auth, relay!.id)).toMatchObject({ courtId: null, scheduledAt: null });
+        expect(await revisionOf(f.tournamentId)).toBe(revision);
+        expect(await runStatus(run.id)).toBe('DRAFT');
+        expect(await applyAudits(run.id)).toEqual([]);
+        expect(events).toEqual([]);
+
+        const applied = await applyHttp(relayWorld, run.id);
+        expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+        const booked = assignmentOf(run.assignments, relay!.id);
+        expect(await details(f.auth, relay!.id)).toMatchObject({ courtId: booked.courtId, scheduledAt: booked.scheduledAt });
+      });
+
+      it('serialises concurrent applies, discards and manual bookings on a real database', async () => {
+        // Two admins apply the same run: exactly one wins, once.
+        {
+          const { world } = await plannedWorld();
+          const run = await generated(world);
+          const revision = await revisionOf(world.tournamentId);
+          const responses = await Promise.all([applyHttp(world, run.id), applyHttp(world, run.id)]);
+          expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+          expect(responses.find((response) => response.status === 409)!.body.error.code).toBe('SCHEDULE_RUN_APPLIED');
+          expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+          expect(await applyAudits(run.id)).toHaveLength(1);
+        }
+        // Two admins apply different runs planned from the same state: the second is stale.
+        {
+          const { world } = await plannedWorld();
+          const first = await generated(world);
+          const second = await generated(world, { seed: 7, weights: { makespan: 0, participantWait: 50 } });
+          const revision = await revisionOf(world.tournamentId);
+          const responses = await Promise.all([applyHttp(world, first.id), applyHttp(world, second.id)]);
+          expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+          expect(['STALE_REVISION', 'SCHEDULE_RUN_STALE']).toContain(responses.find((response) => response.status === 409)!.body.error.code);
+          expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+          expect((await liveScheduleValid(world.tournamentId)).valid).toBe(true);
+        }
+        // Apply against a manual booking of one of its fixtures: serialised, never double-booked.
+        {
+          const { world, fixture } = await plannedWorld();
+          const run = await generated(world);
+          const revision = await revisionOf(world.tournamentId);
+          const target = assignmentOf(run.assignments, fixture.tie.id);
+          const responses = await Promise.all([
+            applyHttp(world, run.id),
+            world.schedule(fixture.singles, { courtId: target.courtId, scheduledAt: target.scheduledAt }),
+          ]);
+          const succeeded = responses.filter((response) => response.status === 200).length;
+          expect(succeeded).toBeGreaterThanOrEqual(1);
+          expect(await revisionOf(world.tournamentId)).toBe(revision + succeeded);
+          expect((await liveScheduleValid(world.tournamentId)).valid).toBe(true);
+        }
+        // Apply against discard of the same run: one decision, and the bookings match it.
+        {
+          const { world, fixture } = await plannedWorld();
+          const run = await generated(world);
+          const responses = await Promise.all([applyHttp(world, run.id), request(app).post(runPath(run.id, '/discard')).set(world.headers).send({})]);
+          expect(responses.map((response) => response.status).sort()).toEqual([200, 409]);
+          const status = await runStatus(run.id);
+          expect(['APPLIED', 'DISCARDED']).toContain(status);
+          const booked = (await bookingsOf(world, fixture.open)).filter((booking) => booking.scheduledAt !== null).length;
+          expect(booked).toBe(status === 'APPLIED' ? fixture.open.length : 0);
+        }
+        // Deterministically: while one apply is held open before commit, another waits; it then sees the change.
+        {
+          const { world } = await plannedWorld();
+          const first = await generated(world);
+          const second = await generated(world, { seed: 7, weights: { makespan: 0, participantWait: 50 } });
+          let entered!: () => void;
+          let release!: () => void;
+          const inside = new Promise<void>((resolve) => { entered = resolve; });
+          const gate = new Promise<void>((resolve) => { release = resolve; });
+          const holding = createSchedulingService(createApplicationContext(config, connection.db, connection), { beforeApplyCommit: async () => { entered(); await gate; } });
+          const revision = await revisionOf(world.tournamentId);
+          const held = holding.applyRun(first.id, { expectedScheduleRevision: revision }, actorOf(world));
+          await inside;
+          let answered = false;
+          const waiting = request(app).post(runPath(second.id, '/apply')).set(world.headers).send({ expectedScheduleRevision: revision }).then((response) => { answered = true; return response; });
+          await new Promise((resolve) => setTimeout(resolve, 400));
+          expect(answered).toBe(false);
+          release();
+          await held;
+          const response = await waiting;
+          expect(response.status).toBe(409);
+          expect(['STALE_REVISION', 'SCHEDULE_RUN_STALE']).toContain(response.body.error.code);
+          expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+          expect(await runStatus(second.id)).toBe('DRAFT');
+        }
+      });
+
+      it('fences preview, validate, apply and discard by tenant', async () => {
+        const { world } = await plannedWorld();
+        const run = await generated(world);
+        const outsider = await seedMember('ADMIN', `s4-outsider-${randomUUID()}@example.test`);
+        const outsiderAuth = bearer((await login(outsider.email, outsider.password)).token);
+        expect((await request(app).get(runPath(run.id, '/preview')).set(outsiderAuth)).status).toBe(403);
+        expect((await request(app).post(runPath(run.id, '/validate')).set(outsiderAuth).send({})).status).toBe(403);
+        expect((await request(app).post(runPath(run.id, '/apply')).set(outsiderAuth).send({ expectedScheduleRevision: 0 })).status).toBe(403);
+        expect((await request(app).post(runPath(run.id, '/discard')).set(outsiderAuth).send({})).status).toBe(403);
+        expect((await request(app).get(runPath(randomUUID(), '/preview')).set(world.headers)).status).toBe(404);
+        expect(await runStatus(run.id)).toBe('DRAFT');
+      });
+
+      it('serves the planner board (Phase S5): bookings, lengths, locks, names and the newest run, read-only and fenced', async () => {
+        const { world, fixture } = await plannedWorld();
+        await world.schedule(fixture.tie.id, { courtId: world.court.two, scheduledAt: at('02:00') }).expect(200);
+        await request(app).post(`/api/v1/admin/matches/${fixture.tie.id}/schedule-lock`).set(world.headers).send({}).expect(200);
+        const run = await generated(world);
+        const response = await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-board`).set(world.headers);
+        expect(response.status, JSON.stringify(response.body)).toBe(200);
+        const board = scheduleBoardSchema.parse(response.body.data);
+        expect(board).toMatchObject({ tournamentName: 'Jadwal Open', timezone: 'Asia/Jakarta', scheduleRevision: await revisionOf(world.tournamentId), latestRun: { id: run.id, status: 'DRAFT' } });
+        // Rubbers ride on their tie: only the four fixtures appear.
+        expect(board.fixtures.map((entry) => entry.matchId).sort()).toEqual([...fixture.open].sort());
+        expect(board.fixtures.find((entry) => entry.matchId === fixture.tie.id)).toMatchObject({ kind: 'TIE', rubbers: 3, durationMinutes: 90, durationCaptured: true, courtId: world.court.two, scheduledAt: at('02:00'), movable: false, lockable: false, homeLabel: 'Skuad A', awayLabel: 'Skuad B' });
+        expect(board.fixtures.find((entry) => entry.matchId === fixture.singles)).toMatchObject({ durationMinutes: 30, durationCaptured: false, movable: true, lockable: false, courtId: null });
+        expect(board.courts.map((court) => court.name)).toEqual(['Lapangan 1', 'Lapangan 2', 'Lapangan 3']);
+        const outsider = await seedMember('ADMIN', `s5-outsider-${randomUUID()}@example.test`);
+        expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/schedule-board`).set(bearer((await login(outsider.email, outsider.password)).token))).status).toBe(403);
+      });
+    });
+  });
+
+  describe('Phase S6: live operations', () => {
+    type World = Awaited<ReturnType<typeof schedulingWorld>>;
+    const revisionOf = async (tournamentId: string) => (await connection.db.select({ revision: tournaments.scheduleRevision }).from(tournaments).where(eq(tournaments.id, tournamentId)))[0]!.revision;
+    const minute = 60_000;
+    /** Times relative to the server clock, on whole minutes: the live view runs on real time. */
+    const T0 = () => Math.floor(Date.now() / minute) * minute - 20 * minute;
+    const iso = (ms: number) => new Date(ms).toISOString();
+    const live = (world: { tournamentId: string; headers: Record<string, string> }) => request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/live`).set(world.headers);
+    const replan = (world: { tournamentId: string; headers: Record<string, string> }, body: Record<string, unknown>) => request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/live-replans`).set(world.headers).send(body);
+    const applyRun = async (world: { tournamentId: string; headers: Record<string, string> }, runId: string, extra: Record<string, unknown> = {}) =>
+      request(app).post(`/api/v1/admin/schedule-runs/${runId}/apply`).set(world.headers).send({ expectedScheduleRevision: await revisionOf(world.tournamentId), ...extra });
+    const startMatch = async (world: World, matchId: string) => {
+      const revision = (await world.rowOf(matchId)).revision;
+      return request(app).post(`/api/v1/scorer/matches/${matchId}/start`).set(world.headers).send({ expectedRevision: revision });
+    };
+
+    /**
+     * A court-1 match (A) published 20 minutes ago, B after it on court 1, C sharing A's
+     * player on court 2, and D unrelated, later on court 2. Rest 10, buffer 5.
+     */
+    async function liveWorld() {
+      app = createApp(createApplicationContext(config, connection.db, connection));
+      const world = await schedulingWorld();
+      await connection.db.update(tournaments).set({ minRestMinutes: 10, scheduleBufferMinutes: 5 }).where(eq(tournaments.id, world.tournamentId));
+      const base = T0();
+      await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/sessions`).set(world.headers).send({ label: 'Hari ini', startsAt: iso(base - 60 * minute), endsAt: iso(base + 6 * 60 * minute) }).expect(201);
+      const ms = await world.category('MS', 'SINGLES');
+      const p = async (name: string) => world.player(name);
+      const shared = await p('Andi');
+      const team = async (name: string, playerId: string) => world.team(ms, name, [playerId]);
+      const A = await world.fixture(ms, await team('Andi', shared), await team('Budi', await p('Budi')));
+      const B = await world.fixture(ms, await team('Citra', await p('Citra')), await team('Dewi', await p('Dewi')));
+      // Andi also plays doubles: player safety across categories.
+      const md = await world.category('MD', 'DOUBLES');
+      const C = await world.fixture(md, await world.team(md, 'Andi/Hana', [shared, await p('Hana')]), await world.team(md, 'Eko/Ika', [await p('Eko'), await p('Ika')]));
+      const D = await world.fixture(ms, await team('Fajar', await p('Fajar')), await team('Gita', await p('Gita')));
+      await world.schedule(A, { courtId: world.court.one, scheduledAt: iso(base) }).expect(200);
+      await world.schedule(B, { courtId: world.court.one, scheduledAt: iso(base + 35 * minute) }).expect(200);
+      await world.schedule(C, { courtId: world.court.two, scheduledAt: iso(base + 45 * minute) }).expect(200);
+      await world.schedule(D, { courtId: world.court.two, scheduledAt: iso(base + 100 * minute) }).expect(200);
+      return { world, base, A, B, C, D };
+    }
+
+    it('reports live state and impact: a late start, the court and player it holds up, and nothing invented', async () => {
+      const { world, base, A, B, C, D } = await liveWorld();
+      // Before anything starts: A has simply not started yet, 20 minutes late.
+      const before = await live(world);
+      expect(before.status, JSON.stringify(before.body)).toBe(200);
+      const status = liveStatusSchema.parse(before.body.data);
+      expect(status.findings.find((finding) => finding.code === 'START_MISSED')).toMatchObject({ severity: 'CONFIRMED', matchIds: [A], message: expect.stringContaining('belum dimulai') });
+      expect(Math.abs(Date.parse(status.asOf) - Date.now())).toBeLessThan(10_000);
+
+      // A starts now, 20 minutes late: it holds court 1 and Andi until about now + 30.
+      expect((await startMatch(world, A)).status).toBe(200);
+      const after = liveStatusSchema.parse((await live(world)).body.data);
+      const fixture = (id: string) => after.fixtures.find((entry) => entry.matchId === id)!;
+      expect(fixture(A)).toMatchObject({ lifecycle: 'RUNNING', operational: 'DELAYED', estimated: true, plannedStart: iso(base), courtId: world.court.one });
+      expect(fixture(A).startDelayMinutes).toBeGreaterThanOrEqual(19);
+      expect(Date.parse(fixture(A).projectedEnd!) - Date.parse(fixture(A).actualStart!)).toBeGreaterThanOrEqual(30 * minute);
+      expect(fixture(B)).toMatchObject({ lifecycle: 'SCHEDULED_NOT_STARTED', operational: 'AT_RISK', estimated: true });
+      expect(fixture(D)).toMatchObject({ operational: 'ON_TIME' });
+      const codes = after.findings.map((finding) => `${finding.severity}:${finding.code}:${finding.matchIds.join('>')}`);
+      expect(codes).toEqual(expect.arrayContaining([`PROJECTED:RESOURCE_RELEASE_RISK:${B}>${A}`, `PROJECTED:PARTICIPANT_BUSY_RISK:${C}>${A}`, `INFO:UNCERTAIN_END:${A}`]));
+      expect(after.findings.some((finding) => finding.severity === 'CONFIRMED' && finding.matchIds[0] === D)).toBe(false);
+      expect(after.courts.find((court) => court.courtId === world.court.one)).toMatchObject({ runningMatchId: A, estimated: true, nextMatchId: B });
+      expect(after.affectedMatchIds.sort()).toEqual([B, C].sort());
+      expect(after.recommendation).toMatchObject({ action: 'REPLAN', strategy: 'MINIMAL_DISRUPTION' });
+      // Reading the live view writes nothing.
+      expect((await world.rowOf(B)).scheduledAt).not.toBeNull();
+    });
+
+    it('replans with minimal disruption: only the held-up bookings move, the running match stays, and S4 applies it', async () => {
+      const { world, base, A, B, C, D } = await liveWorld();
+      await startMatch(world, A).then((response) => expect(response.status).toBe(200));
+      const revision = await revisionOf(world.tournamentId);
+      const generated = await replan(world, { strategy: 'MINIMAL_DISRUPTION', reason: 'Pertandingan #1 mulai terlambat' });
+      expect(generated.status, JSON.stringify(generated.body)).toBe(201);
+      const run = generated.body.data;
+      expect(run).toMatchObject({ status: 'DRAFT', solver: 'greedy-local-search@1.1.0+live', baseScheduleRevision: revision });
+      expect(run.parameters).toMatchObject({ mode: 'LIVE', strategy: 'MINIMAL_DISRUPTION', reason: 'Pertandingan #1 mulai terlambat' });
+      const metrics = liveReplanMetricsSchema.parse(run.metrics.live);
+      expect(metrics).toMatchObject({ stage: 'AFFECTED_ONLY', affectedMatchIds: [B, C].sort(), preservedMatchIds: [A] });
+      expect(metrics.changedMatchIds.sort()).toEqual([B, C].sort());
+      expect(metrics.totalShiftMinutes).toBeGreaterThan(0);
+      // New starts sit on the 5-minute grid; the do-nothing projection does not, so allow that rounding.
+      expect(metrics.plan.totalDelayMinutes).toBeLessThanOrEqual(metrics.doNothing.totalDelayMinutes + 5 * metrics.changedCount);
+      // Nothing published moved yet.
+      expect((await world.rowOf(B)).scheduledAt).not.toBeNull();
+      expect(await revisionOf(world.tournamentId)).toBe(revision);
+
+      const preview = (await request(app).get(`/api/v1/admin/schedule-runs/${run.id}/preview`).set(world.headers)).body.data;
+      const classOf = (id: string) => preview.fixtures.find((entry: { matchId: string }) => entry.matchId === id).classification;
+      expect([classOf(A), classOf(B), classOf(C), classOf(D)]).toEqual(['PRESERVED_LOCKED', 'RESCHEDULED', 'RESCHEDULED', 'UNCHANGED']);
+      expect(preview.validation.eligible).toBe(true);
+
+      const before = await world.rowOf(A);
+      const applied = await applyRun(world, run.id);
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body.data.changedMatchIds.sort()).toEqual([B, C].sort());
+      // The running match is untouched; B waits for court 1, C for Andi's rest, D stays.
+      const after = await world.rowOf(A);
+      expect(after).toMatchObject({ courtId: before.courtId, scheduledAt: before.scheduledAt, status: 'IN_PROGRESS', revision: before.revision });
+      const projectedEnd = Date.parse(after.startedAt!) + 30 * minute;
+      const b = await world.rowOf(B);
+      const c = await world.rowOf(C);
+      if (b.courtId === world.court.one) expect(Date.parse(b.scheduledAt!)).toBeGreaterThanOrEqual(projectedEnd + 5 * minute);
+      expect(Date.parse(c.scheduledAt!)).toBeGreaterThanOrEqual(projectedEnd + 10 * minute);
+      expect(new Date((await world.rowOf(D)).scheduledAt!).getTime()).toBe(base + 100 * minute);
+      expect(await revisionOf(world.tournamentId)).toBe(revision + 1);
+      expect((await world.auditOf(run.id)).map((entry) => entry.action)).toEqual(expect.arrayContaining(['CREATE_SCHEDULE_RUN', 'APPLY_SCHEDULE_RUN']));
+      expect(liveStatusSchema.parse((await live(world)).body.data).affectedMatchIds).toEqual([]);
+    });
+
+    it('optimises the remaining schedule more broadly, and is deterministic for the same moment and seed', async () => {
+      const { world, A } = await liveWorld();
+      await startMatch(world, A).then((response) => expect(response.status).toBe(200));
+      const fixed = new Date();
+      const service = createSchedulingService({ ...createApplicationContext(config, connection.db, connection), now: () => fixed });
+      const actor: Principal = { id: world.owner.id, email: world.owner.email };
+      const first = await service.generateLiveReplan(world.tournamentId, { strategy: 'OPTIMIZE_REMAINING' }, actor);
+      const second = await service.generateLiveReplan(world.tournamentId, { strategy: 'OPTIMIZE_REMAINING' }, actor);
+      expect(liveReplanMetricsSchema.parse(first.metrics.live)).toMatchObject({ stage: 'ALL_FUTURE', preservedMatchIds: [A] });
+      expect(second.assignments).toEqual(first.assignments);
+      expect(first.assignments.find((assignment) => assignment.matchId === A)).toMatchObject({ courtId: world.court.one, locked: true });
+    });
+
+    it('refuses to apply a live replan once a planned match starts or finishes, a court closes, or its times have passed', async () => {
+      // A match in the plan starts after generation.
+      {
+        const { world, A, D } = await liveWorld();
+        await startMatch(world, A);
+        const run = (await replan(world, { strategy: 'MINIMAL_DISRUPTION' })).body.data;
+        expect((await startMatch(world, D)).status).toBe(200);
+        const refused = await applyRun(world, run.id);
+        expect(refused.status).toBe(409);
+        expect(refused.body.error.code).toBe('SCHEDULE_RUN_STALE');
+        expect((await world.rowOf(D)).status).toBe('IN_PROGRESS');
+        // Regenerating from the new reality works and keeps both running matches.
+        const again = (await replan(world, { strategy: 'MINIMAL_DISRUPTION' })).body.data;
+        expect(liveReplanMetricsSchema.parse(again.metrics.live).preservedMatchIds.sort()).toEqual([A, D].sort());
+        expect((await applyRun(world, again.id)).status).toBe(200);
+      }
+      // The running match finishes after generation.
+      {
+        const { world, A } = await liveWorld();
+        await startMatch(world, A);
+        const run = (await replan(world, { strategy: 'MINIMAL_DISRUPTION' })).body.data;
+        const row = await world.rowOf(A);
+        await connection.db.update(matches).set({ status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: row.homeTeamId, completedAt: new Date().toISOString() }).where(eq(matches.id, A));
+        expect((await applyRun(world, run.id)).body.error.code).toBe('SCHEDULE_RUN_STALE');
+      }
+      // A court closes after generation.
+      {
+        const { world, A } = await liveWorld();
+        await startMatch(world, A);
+        const run = (await replan(world, { strategy: 'MINIMAL_DISRUPTION' })).body.data;
+        await request(app).post(`/api/v1/admin/courts/${world.court.two}/unavailability`).set(world.headers).send({ startsAt: iso(Date.now()), endsAt: iso(Date.now() + 3 * 60 * minute), reason: 'Atap bocor' }).expect(201);
+        const refused = await applyRun(world, run.id);
+        expect(refused.body.error).toMatchObject({ code: 'SCHEDULE_RUN_STALE', details: { blockers: expect.arrayContaining([expect.objectContaining({ reason: 'REVISION_MOVED' })]) } });
+      }
+      // A plan made half an hour ago: its new times have passed.
+      {
+        const { world, A } = await liveWorld();
+        await startMatch(world, A);
+        const earlier = new Date(Date.now() - 30 * minute);
+        const service = createSchedulingService({ ...createApplicationContext(config, connection.db, connection), now: () => earlier });
+        const run = await service.generateLiveReplan(world.tournamentId, { strategy: 'OPTIMIZE_REMAINING' }, { id: world.owner.id, email: world.owner.email });
+        const refused = await applyRun(world, run.id);
+        expect(refused.status).toBe(409);
+        expect(refused.body.error.details.blockers.map((blocker: { reason: string }) => blocker.reason)).toContain('PAST_START');
+      }
+    });
+
+    it('re-checks court occupancy of running matches when applying any run, not only the published plan', async () => {
+      const { world, base, A, B, C, D } = await liveWorld();
+      await startMatch(world, A);
+      // A hand-made run puts B on court 1 right after A's *planned* end: fine on paper, not now.
+      const service = createSchedulingService(createApplicationContext(config, connection.db, connection));
+      const run = await service.createRun(world.tournamentId, {
+        solver: 'hand@1', seed: null, parameters: {}, metrics: {}, violations: [],
+        assignments: [
+          { matchId: A, courtId: world.court.one, scheduledAt: iso(base), plannedDurationMinutes: 30 },
+          { matchId: B, courtId: world.court.one, scheduledAt: iso(base + 35 * minute), plannedDurationMinutes: 30 },
+          { matchId: C, courtId: world.court.two, scheduledAt: iso(base + 120 * minute), plannedDurationMinutes: 30 },
+          { matchId: D, courtId: world.court.two, scheduledAt: iso(base + 100 * minute), plannedDurationMinutes: 30 },
+        ],
+      }, { id: world.owner.id, email: world.owner.email });
+      const refused = await applyRun(world, run.id);
+      expect(refused.status).toBe(409);
+      expect(refused.body.error.code).toBe('COURT_OCCUPIED');
+    });
+
+    it('lets a scorer and an admin race without deadlock or a half-applied plan', async () => {
+      const { world, A, D } = await liveWorld();
+      await startMatch(world, A);
+      const run = (await replan(world, { strategy: 'MINIMAL_DISRUPTION' })).body.data;
+      const revision = await revisionOf(world.tournamentId);
+      const [applied, started] = await Promise.all([applyRun(world, run.id), startMatch(world, D)]);
+      expect([200, 409]).toContain(applied.status);
+      expect([200, 409]).toContain(started.status);
+      const valid = await connection.db.transaction(async (transaction) => validateSchedule({ ...(await loadTournamentSchedule(transaction, world.tournamentId)), items: (await loadTournamentSchedule(transaction, world.tournamentId)).baseline }));
+      expect(valid.valid).toBe(true);
+      expect(await revisionOf(world.tournamentId)).toBe(applied.status === 200 ? revision + 1 : revision);
+    });
+
+    it('treats ties, relays and walkovers by what actually happened', async () => {
+      const world = await schedulingWorld();
+      const base = T0();
+      const bt = await world.category('BT', 'DOUBLES', { rosterSize: 2 });
+      const squad = async (name: string) => world.team(bt, name, [await world.player(`${name} 1`), await world.player(`${name} 2`)], true);
+      const tie = await world.tie(bt, await squad('A'), await squad('B'));
+      const ms = await world.category('MS', 'SINGLES');
+      const walkover = await world.fixture(ms, await world.team(ms, 'W1', [await world.player('W1')]), await world.team(ms, 'W2', [await world.player('W2')]));
+      await world.schedule(tie.id, { courtId: world.court.one, scheduledAt: iso(base) }).expect(200);
+      await world.schedule(walkover, { courtId: world.court.two, scheduledAt: iso(base) }).expect(200);
+      // The tie's first rubber started 10 minutes late; the singles was a walkover (never played).
+      await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: iso(base + 10 * minute) }).where(eq(matches.id, tie.id));
+      const winner = (await world.rowOf(walkover)).homeTeamId!;
+      const loser = (await world.rowOf(walkover)).awayTeamId!;
+      await connection.db.update(matches).set({ status: 'COMPLETED', resultType: 'WALKOVER', winnerTeamId: winner, walkoverAgainstTeamId: loser, completedAt: iso(base + 1 * minute) }).where(eq(matches.id, walkover));
+      const status = liveStatusSchema.parse((await live(world)).body.data);
+      const tieState = status.fixtures.find((entry) => entry.matchId === tie.id)!;
+      expect(tieState).toMatchObject({ kind: 'TIE', lifecycle: 'RUNNING', plannedDurationMinutes: 90, actualStart: iso(base + 10 * minute), projectedEnd: iso(base + 100 * minute), startDelayMinutes: 10 });
+      expect(status.fixtures.find((entry) => entry.matchId === walkover)).toMatchObject({ lifecycle: 'COMPLETED', operational: 'DONE', actualStart: null });
+
+      const f = await relayFixture();
+      const [relay] = await fixtures(f);
+      const court = await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan Estafet' });
+      const relayBase = T0();
+      await f.send(`tournaments/${f.tournamentId}/sessions`, { label: 'Hari ini', startsAt: iso(relayBase - 60 * minute), endsAt: iso(relayBase + 6 * 60 * minute) });
+      await request(app).patch(`/api/v1/admin/matches/${relay!.id}/schedule`).set(f.auth).send({ courtId: court.id, scheduledAt: iso(relayBase) }).expect(200);
+      await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: iso(relayBase) }).where(eq(matches.id, relay!.id));
+      const relayStatus = liveStatusSchema.parse((await live({ tournamentId: f.tournamentId, headers: f.auth })).body.data);
+      const relayState = relayStatus.fixtures.find((entry) => entry.matchId === relay!.id)!;
+      expect(relayState).toMatchObject({ lifecycle: 'RUNNING' });
+      // One match length, from its actual start (or later if it has run over): an estimate.
+      expect(relayState.estimated).toBe(true);
+      expect(Date.parse(relayState.projectedEnd!)).toBeGreaterThanOrEqual(relayBase + relayState.plannedDurationMinutes * minute);
+    });
+
+    it('marks unknown knockout participants as provisional and fences live operations by tenant', async () => {
+      const world = await schedulingWorld();
+      const bracket = await eightTeamKnockout(world);
+      const status = liveStatusSchema.parse((await live(world)).body.data);
+      expect(status.unresolvedMatchIds).toEqual(expect.arrayContaining([...bracket.semiFinals, bracket.final]));
+      expect(status.recommendation.action).toBe('NONE');
+      const outsider = await seedMember('ADMIN', `s6-outsider-${randomUUID()}@example.test`);
+      const outsiderAuth = bearer((await login(outsider.email, outsider.password)).token);
+      expect((await request(app).get(`/api/v1/admin/tournaments/${world.tournamentId}/live`).set(outsiderAuth)).status).toBe(403);
+      expect((await request(app).post(`/api/v1/admin/tournaments/${world.tournamentId}/live-replans`).set(outsiderAuth).send({ strategy: 'MINIMAL_DISRUPTION' })).status).toBe(403);
+      expect((await replan(world, { strategy: 'SOMETHING' })).status).toBe(400);
+    });
   });
 });

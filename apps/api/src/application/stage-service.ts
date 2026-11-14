@@ -50,6 +50,7 @@ import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import type { StandingsService } from './standings-service.js';
 import { expandFixtures, tieRubbersFor } from './team-tie.js';
+import { bumpScheduleRevision, lockTournamentSchedule } from './tournament-schedule.js';
 
 function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
   return {
@@ -224,6 +225,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
       }
       const planned = await draw(stageId, input);
       const result = await context.db.transaction(async (transaction) => {
+        // New fixtures are new things to schedule: schedule lock first, revision moves.
+        await lockTournamentSchedule(transaction, planned.category.tournamentId);
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
         if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
@@ -263,6 +266,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
           }
         }
         await transaction.update(tournamentCategories).set({ status: 'GROUP_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
+        await bumpScheduleRevision(transaction, planned.category.tournamentId);
         await writeAudit(context, transaction, actor, { action: 'ACTIVATE', entityType: 'STAGE', entityId: stageId, tournamentId: planned.category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
         return { stage: stageDto(after), draw: planned.result };
       });
@@ -300,7 +304,10 @@ export function createStageService(context: ApplicationContext, standings: Stand
 
     async reset(stageId: string, input: ResetStageRequest, actor: Principal, requestId?: string) {
       const target = await loadStage(stageId);
+      const owner = await loadCategory(target.categoryId);
       const result = await context.db.transaction(async (transaction) => {
+        // Deleting fixtures removes bookings: schedule lock first, revision moves.
+        await lockTournamentSchedule(transaction, owner.tournamentId);
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
         if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
@@ -318,6 +325,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const after = changed[0];
         if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
         const category = await loadCategory(before.categoryId);
+        await bumpScheduleRevision(transaction, category.tournamentId);
         await writeAudit(context, transaction, actor, { action: 'RESET', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, reason: input.reason, requestId });
         return stageDto(after);
       });
@@ -348,6 +356,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const configuration = stage.configSnapshot === null ? await loadConfiguration(group.categoryId) : stage.configSnapshot as TournamentConfiguration;
       const rubbers = await tieRubbersFor(context.db, group.categoryId);
       await context.db.transaction(async (transaction) => {
+        // Regenerated fixtures replace bookable ones (and their bookings and locks):
+        // schedule lock first, revision moves.
+        await lockTournamentSchedule(transaction, category.tournamentId);
         // Deleting a tie deletes its rubbers with it (parent_match_id cascades).
         await transaction.delete(matches).where(eq(matches.groupId, groupId));
         await transaction.delete(groupMemberships).where(eq(groupMemberships.groupId, groupId));
@@ -361,6 +372,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
           roundNumber: fixture.roundNumber, roundLabel: `Putaran ${fixture.roundNumber}`, matchNumber: matchNumber++,
           homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, scoringRulesSnapshot: configuration.scoring,
         })), rubbers, context.id));
+        await bumpScheduleRevision(transaction, category.tournamentId);
         await writeAudit(context, transaction, actor, { action: 'UPDATE_MEMBERSHIPS', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: input.memberships, reason: input.reason, requestId });
       });
       await context.realtime.categoryChanged(group.categoryId);
@@ -394,6 +406,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
       const slotIds = new Map(planned.bracket.slots.map((slot) => [slot.id, context.id()]));
       const records = bracketToPersistence(planned.bracket, { bracketId, stageId, categoryId: planned.stage.categoryId, seedingStrategy: planned.strategy, roundIds, slotIds });
       await context.db.transaction(async (transaction) => {
+        // New fixtures are new things to schedule: schedule lock first, revision moves.
+        await lockTournamentSchedule(transaction, planned.category.tournamentId);
         await transaction.insert(brackets).values(records.bracket);
         await transaction.insert(bracketRounds).values([...records.rounds]);
         await transaction.insert(bracketSlots).values([...records.slots]);
@@ -430,6 +444,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
         // filled in by the same propagation that fills the tie.
         if (matchRows.length > 0) await insertFixtures(transaction, expandFixtures(matchRows, planned.rubbers, context.id));
         await transaction.update(tournamentCategories).set({ status: 'KNOCKOUT_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, planned.stage.categoryId));
+        await bumpScheduleRevision(transaction, planned.category.tournamentId);
         await writeAudit(context, transaction, actor, { action: 'GENERATE_BRACKET', entityType: 'BRACKET', entityId: bracketId, tournamentId: planned.category.tournamentId, categoryId: planned.stage.categoryId, afterState: { size: planned.bracket.size, strategy: planned.strategy }, requestId });
       });
       await context.realtime.categoryChanged(planned.stage.categoryId);

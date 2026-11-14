@@ -1,5 +1,5 @@
 import { relayProjection } from './relay.js';
-import type { RelayCommandRequest } from '@tournament/contracts';
+import type { RelayCommandRequest, ScheduleRevisionGuard } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
@@ -58,6 +58,14 @@ import {
   syncRubberSides,
 } from './team-tie.js';
 import { hasCommunityAdminAccess, resolveCommunityId } from './tenant-access.js';
+import {
+  assertScheduleRevision,
+  assertTournamentScheduleChange,
+  bumpScheduleRevision,
+  loadTournamentSchedule,
+  lockTournamentSchedule,
+  newBookingDuration,
+} from './tournament-schedule.js';
 
 /** A tie is played through its rubbers; only these act on the tie itself. */
 const TIE_COMMANDS: ReadonlySet<MatchCommand['type']> = new Set(['reportWalkover', 'cancelMatch']);
@@ -101,9 +109,18 @@ export async function matchSummaryWithRelay(db: Database, row: typeof matches.$i
 
 const OPEN_STATUSES = OPEN_MATCH_STATUSES;
 
-/** "10.30" in the tournament's own timezone, for clash messages. */
-function clockTime(iso: string, timezone: string): string {
-  return new Intl.DateTimeFormat('id-ID', { hour: '2-digit', minute: '2-digit', timeZone: timezone }).format(new Date(iso));
+/**
+ * Only a fixture that has not started may move: what is on court stays where it is,
+ * and a finished match's time and court are part of its record.
+ */
+function assertReschedulable(row: typeof matches.$inferSelect) {
+  if (row.status === 'IN_PROGRESS') fail('INVALID_MATCH_TRANSITION', 'Jadwal dan lapangan pertandingan yang sedang berlangsung tidak bisa diubah.', { status: row.status });
+  if (isTerminalStatus(row.status)) fail('INVALID_MATCH_TRANSITION', 'Pertandingan yang sudah selesai atau dibatalkan tidak bisa dijadwalkan ulang.', { status: row.status });
+}
+
+/** What the audit trail records of one fixture's booking. */
+function bookingOf(row: typeof matches.$inferSelect) {
+  return { courtId: row.courtId, scheduledAt: toIsoStringOrNull(row.scheduledAt) };
 }
 
 export function createMatchService(context: ApplicationContext) {
@@ -121,41 +138,6 @@ export function createMatchService(context: ApplicationContext) {
     if (court === undefined || court.deletedAt !== null) fail('NOT_FOUND', 'Lapangan tidak ditemukan', { courtId });
     if (court.status === 'UNAVAILABLE') fail('COURT_UNAVAILABLE', `${court.name} sedang ditutup (tidak tersedia). Pilih lapangan lain, atau ubah statusnya di halaman Lapangan.`, { courtId });
     return court;
-  }
-
-  /**
-   * Refuses a booking that overlaps another open match on the same court, or for the
-   * same team: each scheduled match occupies one estimated match duration from its
-   * start time (the tournament's `matchDurationMinutes`).
-   */
-  async function assertNoScheduleClash(db: Queryable, booking: { matchId: string | null; tournamentId: string; courtId: string | null; scheduledAt: string; teamIds: readonly string[]; ignoreCategoryId?: string }) {
-    const tournament = (await db.select({ duration: tournaments.matchDurationMinutes, timezone: tournaments.timezone }).from(tournaments).where(eq(tournaments.id, booking.tournamentId)).limit(1))[0];
-    if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
-    const window = tournament.duration * 60_000;
-    const start = new Date(booking.scheduledAt).getTime();
-    const near = and(
-      // Rubbers are booked through their tie, never on their own.
-      ne(matches.kind, 'RUBBER'),
-      inArray(matches.status, [...OPEN_STATUSES]),
-      sql`${matches.scheduledAt} > ${new Date(start - window).toISOString()}`,
-      sql`${matches.scheduledAt} < ${new Date(start + window).toISOString()}`,
-      ...(booking.matchId === null ? [] : [ne(matches.id, booking.matchId)]),
-      ...(booking.ignoreCategoryId === undefined ? [] : [ne(matches.categoryId, booking.ignoreCategoryId)]),
-    );
-    const range = (iso: string) => `${clockTime(iso, tournament.timezone)}–${clockTime(new Date(new Date(iso).getTime() + window).toISOString(), tournament.timezone)}`;
-    if (booking.courtId !== null) {
-      const clash = (await db.select({ matchNumber: matches.matchNumber, scheduledAt: matches.scheduledAt, court: courts.name }).from(matches).innerJoin(courts, eq(courts.id, matches.courtId)).where(and(near, eq(matches.courtId, booking.courtId))).limit(1))[0];
-      if (clash !== undefined && clash.scheduledAt !== null) {
-        fail('COURT_OCCUPIED', `${clash.court} sudah dipakai pertandingan #${clash.matchNumber} pukul ${range(clash.scheduledAt)}. Satu pertandingan diperkirakan ${tournament.duration} menit.`, { courtId: booking.courtId, scheduledAt: booking.scheduledAt });
-      }
-    }
-    if (booking.teamIds.length > 0) {
-      const ids = [...booking.teamIds];
-      const clash = (await db.select({ matchNumber: matches.matchNumber, scheduledAt: matches.scheduledAt }).from(matches).where(and(near, or(inArray(matches.homeTeamId, ids), inArray(matches.awayTeamId, ids)))).limit(1))[0];
-      if (clash !== undefined && clash.scheduledAt !== null) {
-        fail('TEAM_ALREADY_PLAYING', `Salah satu tim sudah dijadwalkan di pertandingan #${clash.matchNumber} pukul ${range(clash.scheduledAt)}.`, { scheduledAt: booking.scheduledAt });
-      }
-    }
   }
 
   async function detail(row: typeof matches.$inferSelect, admin = false) {
@@ -178,7 +160,15 @@ export function createMatchService(context: ApplicationContext) {
       completedAt: toIsoStringOrNull(row.completedAt),
       scoringRules: row.scoringRulesSnapshot as Match['scoringRules'],
     };
-    return admin ? { ...base, assignedScorerId: row.assignedScorerId } : base;
+    return admin
+      ? {
+          ...base,
+          assignedScorerId: row.assignedScorerId,
+          plannedDurationMinutes: row.plannedDurationMinutes,
+          scheduleLockedAt: toIsoStringOrNull(row.scheduleLockedAt),
+          scheduleLockedBy: row.scheduleLockedBy,
+        }
+      : base;
   }
 
   async function scorerContext(row: typeof matches.$inferSelect) {
@@ -565,33 +555,59 @@ export function createMatchService(context: ApplicationContext) {
       return command(id, { type: 'reportRetirement', retiredTeamId: teamId }, expectedRevision, principal, undefined, undefined, true);
     },
 
-    async schedule(id: string, input: ScheduleMatchRequest) {
-      const before = await loadMatch(id);
-      if (before.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Partai mengikuti jadwal dan lapangan pertandingan beregunya; atur jadwal di pertandingan beregu');
-      // Checked against the match as it will be after this change, so moving only the
-      // time still respects the court it keeps (and vice versa).
-      const courtId = input.courtId === undefined ? before.courtId : input.courtId;
-      const scheduledAt = input.scheduledAt === undefined ? toIsoStringOrNull(before.scheduledAt) : input.scheduledAt;
-      if (input.courtId !== undefined && input.courtId !== null) await assertCourtUsable(context.db, input.courtId);
-      if (scheduledAt !== null && (OPEN_STATUSES as readonly string[]).includes(before.status)) {
-        await assertNoScheduleClash(context.db, {
-          matchId: id,
-          tournamentId: before.tournamentId,
-          courtId,
-          scheduledAt,
-          teamIds: [before.homeTeamId, before.awayTeamId].filter((teamId): teamId is string => teamId !== null),
-        });
-      }
-      const { rows, rubberIds } = await context.db.transaction(async (transaction) => {
-        const updatedRows = await transaction.update(matches).set({ ...input, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+    /**
+     * Books one fixture's court and/or time. Lock order: the tournament's schedule
+     * lock, then the match row (then, through the cascade, a tie's rubbers — tie before
+     * rubber, as everywhere). The whole tournament's schedule is read and validated
+     * inside that lock, so two concurrent bookings cannot both pass a check that only
+     * one of them can satisfy.
+     */
+    async schedule(id: string, input: ScheduleMatchRequest, actor: Principal, requestId?: string) {
+      const target = await loadMatch(id);
+      if (target.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Partai mengikuti jadwal dan lapangan pertandingan beregunya; atur jadwal di pertandingan beregu');
+      const { row, rubberIds } = await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, target.tournamentId);
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        assertReschedulable(current);
+        // Checked against the match as it will be after this change, so moving only the
+        // time still respects the court it keeps (and vice versa).
+        if (current.scheduleLockedAt !== null) fail('SCHEDULE_LOCKED', `Jadwal pertandingan #${current.matchNumber} dikunci. Buka kuncinya dulu sebelum mengubah jadwal atau lapangannya.`);
+        const courtId = input.courtId === undefined ? current.courtId : input.courtId;
+        const scheduledAt = input.scheduledAt === undefined ? toIsoStringOrNull(current.scheduledAt) : input.scheduledAt;
+        const tournamentSchedule = await loadTournamentSchedule(transaction, current.tournamentId);
+        await assertScheduleRevision(transaction, current.tournamentId, input.expectedScheduleRevision);
+        const checked = assertTournamentScheduleChange(tournamentSchedule, [{ matchId: id, courtId, scheduledAt }]);
+
+        // The booking captures the duration in force now; later setting changes never move it.
+        const booking = {
+          ...(input.courtId === undefined ? {} : { courtId: input.courtId }),
+          ...(input.scheduledAt === undefined ? {} : { scheduledAt: input.scheduledAt }),
+          plannedDurationMinutes: scheduledAt === null ? null : newBookingDuration(tournamentSchedule, id),
+        };
+        const updatedRows = await transaction.update(matches).set({ ...booking, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
+        const updated = updatedRows[0];
+        if (updated === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan jadwal pertandingan');
         // A tie's rubbers are played on its court; their time is the tie's.
         const timing = { ...(input.courtId === undefined ? {} : { courtId: input.courtId }), ...(input.scheduledAt === undefined ? {} : { scheduledAt: input.scheduledAt }) };
-        const cascaded = before.kind === 'TIE' && Object.keys(timing).length > 0 ? await cascadeToRubbers(transaction, id, timing) : [];
-        return { rows: updatedRows, rubberIds: cascaded };
+        const cascaded = current.kind === 'TIE' && Object.keys(timing).length > 0 ? await cascadeToRubbers(transaction, id, timing) : [];
+        const scheduleRevision = await bumpScheduleRevision(transaction, current.tournamentId);
+        await writeAudit(context, transaction, actor, {
+          action: 'SCHEDULE',
+          entityType: 'MATCH',
+          entityId: id,
+          tournamentId: current.tournamentId,
+          categoryId: current.categoryId,
+          beforeState: bookingOf(current),
+          afterState: { ...bookingOf(updated), scheduleRevision, participantCoverage: checked.result.participantCoverage, warnings: checked.warnings },
+          requestId,
+        });
+        return { row: updated, rubberIds: cascaded };
       });
+      // Published only after commit.
       await context.realtime.matchChanged(id);
       for (const rubberId of rubberIds) await context.realtime.matchChanged(rubberId);
-      return detail(rows[0] ?? before, true);
+      return detail(row, true);
     },
 
     async assignScorer(id: string, input: AssignScorerRequest) {
@@ -701,32 +717,116 @@ export function createMatchService(context: ApplicationContext) {
       return detail(updated, true);
     },
 
-    async autoSchedule(categoryId: string, input: AutoScheduleRequest) {
+    /**
+     * The existing simple layout — fixtures in match-number order, dealt round-robin
+     * across the chosen courts, one slot every `matchDurationMinutes + bufferMinutes`
+     * — now built in full first and validated as one plan against the whole
+     * tournament (every category's bookings, this category's live matches, players
+     * across categories, knockout order, tie lengths). An invalid plan is refused as a
+     * whole, with every violation in the error details; nothing is written. A better
+     * layout algorithm is Phase S3's job, not this one's.
+     *
+     * `matchDurationMinutes` and `bufferMinutes` set the spacing only: bookings are
+     * validated with each booking's own estimate (category, else tournament; per rubber
+     * for a tie) and the tournament's rest, changeover, sessions and court closures —
+     * the rules every other scheduling write uses.
+     *
+     * Schedule-locked fixtures are never moved: they stay where they are and are
+     * validated against like any other existing booking (Phase S2).
+     */
+    async autoSchedule(categoryId: string, input: AutoScheduleRequest, actor: Principal, requestId?: string) {
       const category = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, categoryId) });
       if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
-      // Fixtures only: a tie's rubbers take its court with it.
-      const rows = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.status, 'SCHEDULED'), ne(matches.kind, 'RUBBER'))).orderBy(asc(matches.matchNumber));
-      const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, category.tournamentId), inArray(courts.id, input.courtIds), isNull(courts.deletedAt)));
-      if (courtRows.length !== new Set(input.courtIds).size) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
-      for (const courtId of new Set(input.courtIds)) await assertCourtUsable(context.db, courtId);
-      const interval = (input.matchDurationMinutes + input.bufferMinutes) * 60 * 1000;
-      const rubberIds = await context.db.transaction(async (transaction) => {
-        const cascaded: string[] = [];
-        for (const [index, row] of rows.entries()) {
-          const courtId = input.courtIds[index % input.courtIds.length];
-          if (courtId === undefined) continue;
-          const slot = Math.floor(index / input.courtIds.length);
-          const scheduledAt = new Date(new Date(input.startAt).getTime() + slot * interval).toISOString();
-          // This category's own matches are being re-laid out, so only other categories' bookings count.
-          await assertNoScheduleClash(transaction, { matchId: null, tournamentId: category.tournamentId, courtId, scheduledAt, teamIds: [], ignoreCategoryId: categoryId });
-          await transaction.update(matches).set({ courtId, scheduledAt, revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, row.id));
-          if (row.kind === 'TIE') cascaded.push(...await cascadeToRubbers(transaction, row.id, { courtId, scheduledAt }));
+      const slotLength = (input.matchDurationMinutes + input.bufferMinutes) * 60 * 1000;
+      const { rows, rubberIds } = await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, category.tournamentId);
+        await assertScheduleRevision(transaction, category.tournamentId, input.expectedScheduleRevision);
+        // Fixtures only: a tie's rubbers take its court with it.
+        const candidates = await transaction.select().from(matches).where(and(eq(matches.categoryId, categoryId), eq(matches.status, 'SCHEDULED'), ne(matches.kind, 'RUBBER'), isNull(matches.scheduleLockedAt))).orderBy(asc(matches.matchNumber), asc(matches.id)).for('update');
+        const tournamentSchedule = await loadTournamentSchedule(transaction, category.tournamentId);
+        for (const courtId of new Set(input.courtIds)) {
+          if (!tournamentSchedule.courtNames.has(courtId)) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
+          if (tournamentSchedule.resources.some((resource) => resource.id === courtId && resource.available === false)) {
+            fail('COURT_UNAVAILABLE', `${tournamentSchedule.courtNames.get(courtId) ?? 'Lapangan'} sedang ditutup (tidak tersedia). Pilih lapangan lain, atau ubah statusnya di halaman Lapangan.`, { courtId });
+          }
         }
-        return cascaded;
+        const plan = candidates.map((row, index) => ({
+          matchId: row.id,
+          courtId: input.courtIds[index % input.courtIds.length]!,
+          scheduledAt: new Date(new Date(input.startAt).getTime() + Math.floor(index / input.courtIds.length) * slotLength).toISOString(),
+        }));
+        const checked = assertTournamentScheduleChange(tournamentSchedule, plan, 'plan');
+
+        const cascaded: string[] = [];
+        const scheduleRevision = plan.length === 0 ? tournamentSchedule.scheduleRevision : await bumpScheduleRevision(transaction, category.tournamentId);
+        for (const [index, booking] of plan.entries()) {
+          const before = candidates[index]!;
+          const plannedDurationMinutes = newBookingDuration(tournamentSchedule, booking.matchId);
+          await transaction.update(matches).set({ courtId: booking.courtId, scheduledAt: booking.scheduledAt, plannedDurationMinutes, revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, booking.matchId));
+          if (before.kind === 'TIE') cascaded.push(...await cascadeToRubbers(transaction, booking.matchId, { courtId: booking.courtId, scheduledAt: booking.scheduledAt }));
+          await writeAudit(context, transaction, actor, {
+            action: 'AUTO_SCHEDULE',
+            entityType: 'MATCH',
+            entityId: booking.matchId,
+            tournamentId: category.tournamentId,
+            categoryId,
+            beforeState: bookingOf(before),
+            afterState: { courtId: booking.courtId, scheduledAt: booking.scheduledAt, plannedDurationMinutes, scheduleRevision, participantCoverage: checked.result.participantCoverage },
+            requestId,
+          });
+        }
+        return { rows: candidates, rubberIds: cascaded };
       });
       await Promise.all([...rows.map((row) => row.id), ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
       const updated = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), ne(matches.kind, 'RUBBER'))).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber));
       return Promise.all(updated.map((row) => matchSummaryWithRelay(context.db, row)));
+    },
+
+    /**
+     * Pins (or unpins) a fixture's booking (Phase S2). A lock needs a complete booking —
+     * a court and a time — on a fixture that has not started; an unscheduled fixture has
+     * nothing to pin. While locked, no scheduling write, manual or automatic, may move or
+     * clear it. Lock metadata is scheduling state, kept apart from scoring: the match's
+     * own revision is untouched, the tournament's schedule revision moves. Locking an
+     * already-locked fixture (or unlocking an unlocked one) changes nothing.
+     */
+    async setScheduleLock(id: string, locked: boolean, input: ScheduleRevisionGuard, actor: Principal, requestId?: string) {
+      const target = await loadMatch(id);
+      if (target.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Partai mengikuti jadwal pertandingan beregunya; kunci jadwal di pertandingan beregu');
+      const outcome = await context.db.transaction(async (transaction) => {
+        await lockTournamentSchedule(transaction, target.tournamentId);
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        const revision = await assertScheduleRevision(transaction, current.tournamentId, input.expectedScheduleRevision);
+        if ((current.scheduleLockedAt !== null) === locked) return { row: current, scheduleRevision: revision, changed: false };
+        if (locked) {
+          if (current.status !== 'SCHEDULED' && current.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Hanya jadwal pertandingan yang belum dimulai yang bisa dikunci.');
+          if (current.courtId === null || current.scheduledAt === null) fail('VALIDATION_FAILED', 'Jadwal hanya bisa dikunci setelah pertandingan punya lapangan dan jam.');
+        }
+        const now = context.now().toISOString();
+        const rows = await transaction.update(matches).set(locked ? { scheduleLockedAt: now, scheduleLockedBy: actor.id } : { scheduleLockedAt: null, scheduleLockedBy: null }).where(eq(matches.id, id)).returning();
+        const row = rows[0];
+        if (row === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan kunci jadwal');
+        const scheduleRevision = await bumpScheduleRevision(transaction, current.tournamentId);
+        await writeAudit(context, transaction, actor, {
+          action: locked ? 'SCHEDULE_LOCK' : 'SCHEDULE_UNLOCK',
+          entityType: 'MATCH',
+          entityId: id,
+          tournamentId: current.tournamentId,
+          categoryId: current.categoryId,
+          beforeState: { ...bookingOf(current), scheduleLockedAt: toIsoStringOrNull(current.scheduleLockedAt), scheduleLockedBy: current.scheduleLockedBy },
+          afterState: { ...bookingOf(row), scheduleLockedAt: toIsoStringOrNull(row.scheduleLockedAt), scheduleLockedBy: row.scheduleLockedBy, scheduleRevision },
+          requestId,
+        });
+        return { row, scheduleRevision, changed: true };
+      });
+      if (outcome.changed) await context.realtime.tournamentChanged(target.tournamentId);
+      return {
+        matchId: id,
+        scheduleLockedAt: toIsoStringOrNull(outcome.row.scheduleLockedAt),
+        scheduleLockedBy: outcome.row.scheduleLockedBy,
+        scheduleRevision: outcome.scheduleRevision,
+      };
     },
   };
 

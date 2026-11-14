@@ -18,6 +18,14 @@ import {
   playerDirectorySummarySchema,
   qualificationResultSchema,
   registrationSchema,
+  scheduleBoardSchema,
+  scheduleLockSchema,
+  scheduleRunApplyResultSchema,
+  scheduleRunPreviewSchema,
+  scheduleRunSchema,
+  scheduleRunSummarySchema,
+  scheduleRunValidationSchema,
+  schedulingSettingsSchema,
   stageSchema,
   teamSchema,
   tournamentConfigurationSchema,
@@ -32,6 +40,9 @@ import {
   type CreateCategoryRequest,
   type CreateClubRequest,
   type CreateCourtRequest,
+  type CreateCourtUnavailabilityRequest,
+  type CreateTournamentSessionRequest,
+  type GenerateScheduleRunRequest,
   type CreatePlayerInput,
   type CreateRegistrationRequest,
   type CreateStagePlanRequest,
@@ -50,6 +61,8 @@ import {
   type TournamentConfiguration,
   type UpdateCategoryRequest,
   type UpdateCourtRequest,
+  type UpdateSchedulingSettingsRequest,
+  type UpdateTournamentSessionRequest,
   type UpdatePlayerRequest,
   type UpdateTeamRequest,
   type UpdateTournamentRequest,
@@ -73,6 +86,11 @@ function queryString(
     if (value !== undefined && value !== "") query.set(key, String(value));
   const suffix = query.toString();
   return suffix === "" ? "" : `?${suffix}`;
+}
+
+/** Body of the scheduling mutations that only carry the optional revision guard. */
+function guard(expectedScheduleRevision: number | undefined): { expectedScheduleRevision?: number } {
+  return expectedScheduleRevision === undefined ? {} : { expectedScheduleRevision };
 }
 
 function idempotentHeaders(): HeadersInit {
@@ -669,6 +687,41 @@ export const adminApi = {
         matchSummarySchema,
         { method: "POST", body, headers: idempotentHeaders(), auth: true },
       ),
+  },
+  /** Scheduling planner (Phases S2–S5). Mutations may carry `expectedScheduleRevision`. */
+  scheduling: {
+    board: async (api: ApiClient, tournamentId: string) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/schedule-board`, scheduleBoardSchema, { auth: true })).data,
+    settings: async (api: ApiClient, tournamentId: string) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/scheduling`, schedulingSettingsSchema, { auth: true })).data,
+    updateSettings: async (api: ApiClient, tournamentId: string, body: UpdateSchedulingSettingsRequest) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/scheduling`, schedulingSettingsSchema, { method: "PATCH", body, auth: true })).data,
+    createSession: async (api: ApiClient, tournamentId: string, body: CreateTournamentSessionRequest) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/sessions`, schedulingSettingsSchema, { method: "POST", body, headers: idempotentHeaders(), auth: true })).data,
+    updateSession: async (api: ApiClient, id: string, body: UpdateTournamentSessionRequest) =>
+      (await api.request(`/admin/sessions/${id}`, schedulingSettingsSchema, { method: "PATCH", body, auth: true })).data,
+    deleteSession: async (api: ApiClient, id: string, expectedScheduleRevision?: number) =>
+      (await api.request(`/admin/sessions/${id}`, schedulingSettingsSchema, { method: "DELETE", body: guard(expectedScheduleRevision), auth: true })).data,
+    createClosure: async (api: ApiClient, courtId: string, body: CreateCourtUnavailabilityRequest) =>
+      (await api.request(`/admin/courts/${courtId}/unavailability`, schedulingSettingsSchema, { method: "POST", body, headers: idempotentHeaders(), auth: true })).data,
+    deleteClosure: async (api: ApiClient, id: string, expectedScheduleRevision?: number) =>
+      (await api.request(`/admin/court-unavailability/${id}`, schedulingSettingsSchema, { method: "DELETE", body: guard(expectedScheduleRevision), auth: true })).data,
+    lock: async (api: ApiClient, matchId: string, expectedScheduleRevision?: number) =>
+      (await api.request(`/admin/matches/${matchId}/schedule-lock`, scheduleLockSchema, { method: "POST", body: guard(expectedScheduleRevision), auth: true })).data,
+    unlock: async (api: ApiClient, matchId: string, expectedScheduleRevision?: number) =>
+      (await api.request(`/admin/matches/${matchId}/schedule-lock`, scheduleLockSchema, { method: "DELETE", body: guard(expectedScheduleRevision), auth: true })).data,
+    generate: async (api: ApiClient, tournamentId: string, body: GenerateScheduleRunRequest) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/schedule-runs`, scheduleRunSchema, { method: "POST", body, headers: idempotentHeaders(), auth: true })).data,
+    runs: (api: ApiClient, tournamentId: string) =>
+      api.collection(`/admin/tournaments/${tournamentId}/schedule-runs`, scheduleRunSummarySchema, { auth: true }),
+    preview: async (api: ApiClient, runId: string) =>
+      (await api.request(`/admin/schedule-runs/${runId}/preview`, scheduleRunPreviewSchema, { auth: true })).data,
+    validate: async (api: ApiClient, runId: string) =>
+      (await api.request(`/admin/schedule-runs/${runId}/validate`, scheduleRunValidationSchema, { method: "POST", body: {}, auth: true })).data,
+    apply: async (api: ApiClient, runId: string, body: { expectedScheduleRevision: number; acknowledgeWarnings?: boolean }) =>
+      (await api.request(`/admin/schedule-runs/${runId}/apply`, scheduleRunApplyResultSchema, { method: "POST", body, headers: idempotentHeaders(), auth: true })).data,
+    discard: async (api: ApiClient, runId: string) =>
+      (await api.request(`/admin/schedule-runs/${runId}/discard`, scheduleRunSummarySchema, { method: "POST", body: {}, headers: idempotentHeaders(), auth: true })).data,
   },
   /** TMS registration app: its unsynced events plus this community's imports. */
   tms: {

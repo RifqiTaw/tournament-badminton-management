@@ -4,12 +4,15 @@ import {
   brackets,
   communityMemberships,
   courts,
+  courtUnavailability,
   groups,
   matches,
   registrations,
+  scheduleRuns,
   stages,
   teams,
   tournamentCategories,
+  tournamentSessions,
   tournaments,
 } from '@tournament/database';
 import { and, eq } from 'drizzle-orm';
@@ -65,7 +68,21 @@ export type ResourceKind =
   | 'bracket'
   | 'bracketSlot'
   | 'match'
-  | 'court';
+  | 'court'
+  | 'session'
+  | 'courtUnavailability'
+  | 'scheduleRun';
+
+/** Phase S2 scheduling records carry their tournament directly. */
+async function communityIdThroughTournament(db: Queryable, table: typeof tournamentSessions | typeof courtUnavailability | typeof scheduleRuns, id: string): Promise<string | undefined> {
+  const rows = await db
+    .select({ communityId: tournaments.communityId })
+    .from(table)
+    .innerJoin(tournaments, eq(table.tournamentId, tournaments.id))
+    .where(eq(table.id, id))
+    .limit(1);
+  return rows[0]?.communityId;
+}
 
 async function communityIdForTournament(db: Queryable, id: string): Promise<string | undefined> {
   const rows = await db.select({ communityId: tournaments.communityId }).from(tournaments).where(eq(tournaments.id, id)).limit(1);
@@ -180,6 +197,9 @@ export async function resolveCommunityId(db: Queryable, kind: ResourceKind, id: 
     case 'bracketSlot': return communityIdForBracketSlot(db, id);
     case 'match': return communityIdForMatch(db, id);
     case 'court': return communityIdForCourt(db, id);
+    case 'session': return communityIdThroughTournament(db, tournamentSessions, id);
+    case 'courtUnavailability': return communityIdThroughTournament(db, courtUnavailability, id);
+    case 'scheduleRun': return communityIdThroughTournament(db, scheduleRuns, id);
   }
 }
 

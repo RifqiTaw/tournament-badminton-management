@@ -5,6 +5,7 @@ import {
   CalendarRange,
   Check,
   ListChecks,
+  CalendarClock,
   MapPin,
   RefreshCw,
   Settings2,
@@ -185,7 +186,12 @@ export function TournamentDetailView({
           />
         </div>
       )}
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <WorkspaceLink
+          href={`/admin/tournaments/${tournamentId}/scheduling`}
+          icon={<CalendarClock className="size-5" />}
+          label="Perencana jadwal"
+        />
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/categories`}
           icon={<Settings2 className="size-5" />}

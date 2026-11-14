@@ -12,6 +12,8 @@ import {
   createCategoryRequestSchema,
   createClubRequestSchema,
   createCourtRequestSchema,
+  createCourtUnavailabilityRequestSchema,
+  createTournamentSessionRequestSchema,
   createPlayerRequestSchema,
   createRegistrationRequestSchema,
   createScorerAssignmentRequestSchema,
@@ -34,6 +36,13 @@ import {
   replaceTeamRosterRequestSchema,
   resetStageRequestSchema,
   scheduleMatchRequestSchema,
+  applyScheduleRunRequestSchema,
+  discardScheduleRunRequestSchema,
+  generateLiveReplanRequestSchema,
+  generateScheduleRunRequestSchema,
+  scheduleRevisionGuardSchema,
+  updateSchedulingSettingsRequestSchema,
+  updateTournamentSessionRequestSchema,
   setRubberLineupRequestSchema,
   tmsEventsQuerySchema,
   tmsSyncRequestSchema,
@@ -58,6 +67,7 @@ import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
+import type { SchedulingService } from '../../application/scheduling-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
 import type { TmsSyncService } from '../../application/tms-sync-service.js';
@@ -92,6 +102,7 @@ export function adminRoutes(
   users: UserService,
   directory: PlayerDirectoryService,
   tms: TmsSyncService,
+  scheduling: SchedulingService,
 ) {
   const router = Router();
   const idem = idempotent(context);
@@ -210,14 +221,41 @@ export function adminRoutes(
     async (request, response) => collection(response, await matches.list(request.query)),
   );
   router.get('/matches/:id', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.get(String(request.params.id), true)));
-  router.patch('/matches/:id/schedule', validate('params', idParams), validate('body', scheduleMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.schedule(String(request.params.id), request.body)));
+  router.patch('/matches/:id/schedule', validate('params', idParams), validate('body', scheduleMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.schedule(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, true, request.requestId)));
   router.put('/matches/:id/lineup', validate('params', idParams), validate('body', setRubberLineupRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.setLineup(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/assign-scorer', validate('params', idParams), validate('body', assignScorerRequestSchema), tenant('match'), async (request, response) => success(response, await matches.assignScorer(String(request.params.id), request.body)));
   router.post('/matches/:id/cancel', validate('params', idParams), validate('body', cancelMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.cancel(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.post('/matches/:id/correct', validate('params', idParams), validate('body', correctMatchRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.correct(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/reopen', validate('params', idParams), validate('body', reopenMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.reopen(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
-  router.post('/categories/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleRequestSchema), tenant('category'), idem, async (request, response) => collection(response, await matches.autoSchedule(String(request.params.id), request.body)));
+  router.post('/categories/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleRequestSchema), tenant('category'), idem, async (request, response) => collection(response, await matches.autoSchedule(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.post('/matches/:id/schedule-lock', validate('params', idParams), validate('body', scheduleRevisionGuardSchema), tenant('match'), async (request, response) => success(response, await matches.setScheduleLock(String(request.params.id), true, request.body, request.principal!, request.requestId)));
+  router.delete('/matches/:id/schedule-lock', validate('params', idParams), validate('body', scheduleRevisionGuardSchema), tenant('match'), async (request, response) => success(response, await matches.setScheduleLock(String(request.params.id), false, request.body, request.principal!, request.requestId)));
+
+  // Scheduling inputs (Phase S2). Every mutation answers with the refreshed settings.
+  router.get('/tournaments/:id/scheduling', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await scheduling.getSettings(String(request.params.id))));
+  router.patch('/tournaments/:id/scheduling', validate('params', idParams), validate('body', updateSchedulingSettingsRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduling.updateSettings(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.post('/tournaments/:id/sessions', validate('params', idParams), validate('body', createTournamentSessionRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduling.createSession(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  router.patch('/sessions/:id', validate('params', idParams), validate('body', updateTournamentSessionRequestSchema), tenant('session'), async (request, response) => success(response, await scheduling.updateSession(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.delete('/sessions/:id', validate('params', idParams), validate('body', scheduleRevisionGuardSchema), tenant('session'), async (request, response) => success(response, await scheduling.deleteSession(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.post('/courts/:id/unavailability', validate('params', idParams), validate('body', createCourtUnavailabilityRequestSchema), tenant('court'), idem, async (request, response) => success(response, await scheduling.createCourtUnavailability(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  router.delete('/court-unavailability/:id', validate('params', idParams), validate('body', scheduleRevisionGuardSchema), tenant('courtUnavailability'), async (request, response) => success(response, await scheduling.deleteCourtUnavailability(String(request.params.id), request.body, request.principal!, request.requestId)));
+  // Draft schedule runs: read-only until Phase S3 (generation) and S4 (apply/discard).
+  // Phase S3: plan a DRAFT run with the solver. Public bookings never change; applying is Phase S4.
+  router.post('/tournaments/:id/schedule-runs', validate('params', idParams), validate('body', generateScheduleRunRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduling.generateRun(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  // Phase S6: live state and impact (read-only, no solver), and live replans (DRAFT runs;
+  // previewed, validated, applied and discarded through the S4 run endpoints).
+  router.get('/tournaments/:id/live', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await scheduling.getLive(String(request.params.id))));
+  router.post('/tournaments/:id/live-replans', validate('params', idParams), validate('body', generateLiveReplanRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduling.generateLiveReplan(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  // Phase S5: the planner's read-only board.
+  router.get('/tournaments/:id/schedule-board', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await scheduling.getBoard(String(request.params.id))));
+  router.get('/tournaments/:id/schedule-runs', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await scheduling.listRuns(String(request.params.id))));
+  router.get('/schedule-runs/:id', validate('params', idParams), tenant('scheduleRun'), async (request, response) => success(response, await scheduling.getRun(String(request.params.id))));
+  // Phase S4: review, check, apply or discard a run. Only apply writes bookings, atomically.
+  router.get('/schedule-runs/:id/preview', validate('params', idParams), tenant('scheduleRun'), async (request, response) => success(response, await scheduling.previewRun(String(request.params.id))));
+  router.post('/schedule-runs/:id/validate', validate('params', idParams), tenant('scheduleRun'), async (request, response) => success(response, await scheduling.validateRun(String(request.params.id))));
+  router.post('/schedule-runs/:id/apply', validate('params', idParams), validate('body', applyScheduleRunRequestSchema), tenant('scheduleRun'), idem, async (request, response) => success(response, await scheduling.applyRun(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.post('/schedule-runs/:id/discard', validate('params', idParams), validate('body', discardScheduleRunRequestSchema), tenant('scheduleRun'), idem, async (request, response) => success(response, await scheduling.discardRun(String(request.params.id), request.principal!, request.requestId)));
 
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));
   router.post('/tournaments/:id/courts', validate('params', idParams), validate('body', createCourtRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.createCourt(String(request.params.id), request.body), 201));

@@ -46,4 +46,10 @@ describe('admin tournament workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Simpan detail' }));
     await waitFor(() => expect(update).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ matchDurationMinutes: 45 })));
   });
+
+  it('links the tournament workspace to its scheduling planner', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    renderAsAdmin(<TournamentDetailView tournamentId={tournament.id} />);
+    expect(await screen.findByRole('link', { name: 'Perencana jadwal' })).toHaveAttribute('href', `/admin/tournaments/${tournament.id}/scheduling`);
+  });
 });

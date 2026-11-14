@@ -276,19 +276,88 @@ filled by propagation. See [knockout-rules.md](knockout-rules.md).
 Match generation and scheduling are **separate concerns**. Generation produces the fixture list;
 scheduling assigns `courtId` and `scheduledAt`.
 
-V1 scheduling is intentionally simple:
+What the code does (Phase S1, verified against the implementation):
 
-- matches are ordered by `(stage.sequence, round, group.displayOrder, position)`
-- if `autoAssignCourts = true`, they are dealt round-robin across `AVAILABLE` courts using
-  `matchDurationMinutes + bufferMinutes` as the slot size
-- an admin can override any assignment manually
+- an admin books a fixture's court and/or time (`PATCH /admin/matches/:id/schedule`), or lays out a
+  whole category with `POST /admin/categories/:id/schedule/auto`: fixtures in `matchNumber` order,
+  dealt round-robin across the chosen courts, one slot per `matchDurationMinutes + bufferMinutes`
+  (there is no `schedule {}` configuration block; the request carries these values)
+- every booking is validated by `@tournament/scheduler` against the whole tournament before it is
+  written; an auto-schedule plan is accepted or refused as a whole
 - the engine never blocks on scheduling — an unscheduled match is still playable
 
-Hard scheduling invariants (enforced in the database and the application layer):
+Hard scheduling invariants for planned bookings (application layer, under one lock per tournament):
+
+- a court takes one booking at a time, with the tournament's `bufferMinutes` of changeover between
+  two bookings; a booking lasts the category's `matchDurationMinutes` (else the tournament's), times
+  the number of rubbers for a TEAM tie (played in turn on the tie's court). The duration is captured
+  on the booking when it is written (`plannedDurationMinutes`) and never changes afterwards;
+  bookings written before Phase S2 have none and use the current estimate
+- a player has at least the tournament's `minRestMinutes` between two bookings (default 20 for new
+  tournaments; 0 for tournaments created before Phase S2 until an organiser changes it)
+- when the tournament has sessions, a booking lies entirely inside one session (no sessions: any
+  time); a booking never overlaps one of its court's closures
+- a schedule-locked booking is never moved by any scheduling write until it is unlocked
+- a **player** is never in two overlapping bookings, across every category — singles players and
+  doubles pairs from `team_members`, TEAM squads from their whole roster
+- a knockout match is booked only after every still-open match feeding it has a time, and starts
+  no earlier than their planned end; a finished feeder no longer constrains it
+- only `SCHEDULED`/`READY` fixtures may be moved; rubbers follow their tie and are never booked alone
+- a court must belong to the match's tournament and not be closed
+
+Live invariants (database and application layer, unchanged):
 
 - a court hosts at most one `IN_PROGRESS` match
 - a team is never in two `IN_PROGRESS` matches
-- a knockout match cannot be scheduled before its feeding matches are terminal
+
+Generated drafts (Phase S3). An organiser can ask the solver for a proposed schedule:
+`POST /admin/tournaments/:id/schedule-runs`. The result is a DRAFT run beside the schedule; it
+never writes a booking, and applying it is Phase S4.
+
+What the solver guarantees:
+- every hard invariant above holds for every fixture it places;
+- locked and in-progress bookings are kept exactly, and fixtures of other categories keep theirs;
+- nothing is placed outside the sessions, or outside `[startAt, endAt)` when there are none;
+- with `keepExistingBookings`, every booking is kept and only unbooked fixtures are placed.
+
+Placement order and preferences:
+- **Order:** earlier rounds first, then match number, then the longer knockout chain.
+- **Objective:** a lexicographic trade-off. It places as many fixtures as it can, then minimises weighted lateness of the last match, court idle time, players' waiting beyond the minimum rest, and uneven court use.
+
+Two kinds of knockout participants are treated differently:
+- **Known:** players already known in a knockout match are hard participants.
+- **Possible:** players who may advance into a match are kept apart where the plan allows (the default). Where it does not, they are reported as warnings, never as guaranteed-free.
+
+Unplaced fixtures:
+- Every fixture it cannot place is listed with reasons in Indonesian.
+- A reason is marked **pasti** (`PROVEN`) only when no schedule of these inputs could place the fixture: for example, a fixture longer than every remaining session.
+- Otherwise the reason describes what blocks the fixture in the plan found (`HEURISTIC`).
+
+The plan is never claimed to be optimal.
+
+Applying a draft (Phase S4). An organiser reviews a run against the live schedule (preview), may
+check it (validate), and applies it as a whole:
+`POST /admin/schedule-runs/:id/apply` with the schedule revision they reviewed.
+
+Apply is all or nothing:
+- Every booking of the run is written in one transaction.
+- Otherwise nothing is written, and the run stays a draft.
+
+The rules:
+- **Partial runs:** a run that leaves fixtures unplaced is not applied. Adding sessions or courts and generating again is the way forward. Applying only the placed part is not offered: it would need an explicit decision about the unplaced fixtures' current bookings.
+- **Stale runs:** a run planned from different inputs is refused, and must be regenerated. Different inputs include:
+  - a booking, lock, session, closure, court, duration, rest or buffer change;
+  - a match that has started, finished or been cancelled;
+  - knockout advancement that has filled in a player.
+- **Re-checking:** every hard invariant above is re-checked against the live players, rosters, bracket, courts and sessions at the moment of applying.
+- **Locked and in-progress bookings:** always kept exactly as they are.
+- **Possible knockout-winner clashes:** the organiser has to acknowledge them explicitly. They stay advisories: the schedule is not claimed clash-free for players who are not known yet.
+- **Revision:** applying moves the schedule revision once, and only when a booking changed.
+- **Decided once:** a run is applied or discarded once. A second attempt changes nothing.
+- **Scoring:** never blocked by a draft.
+
+Not yet enforced: group-round ordering (the solver places earlier rounds first, as a preference only), and per-round durations (a possible extension: S2 keeps
+one estimate per category).
 
 ---
 

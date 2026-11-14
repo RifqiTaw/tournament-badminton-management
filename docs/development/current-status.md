@@ -233,10 +233,343 @@
   Existing unrelated trailing whitespace in auth/account-menu.tsx:38 remains untouched.
   No deployment or Phase 12.9 work.
 
+- Phase S1: reusable scheduling validator and safe scheduling writes — no migration. New
+  workspace package **`@tournament/scheduler`** (`packages/scheduler`, zero runtime dependencies,
+  lint-forbidden from importing any workspace package, no `Date`/`process`/`Math.random`): a
+  generic model (resources, participants, items with half-open `[start, end)` intervals,
+  dependencies, locks) and two pure functions, `validateSchedule` and `validateScheduleChange`,
+  returning typed, stably ordered violations (resource/participant overlap, participant rest,
+  dependency order, dependency on an unscheduled item, cycles, unknown/unavailable resources,
+  locked-item changes, invalid input) plus advisories for items whose participants are not known
+  yet (`participantCoverage: 'PARTIAL'`). Instants must carry an explicit offset and are parsed
+  without `Date`, so the host timezone cannot leak in. Change validation reports only what the
+  change is responsible for, so pre-existing problems never block unrelated edits. See
+  [ADR-023](../architecture/decisions.md#adr-023) and the package README.
+  **Adapter** (`apps/api/src/application/tournament-schedule.ts`): maps open non-rubber fixtures to
+  items, courts to resources, **players** (from `team_members` and TEAM `team_roster_members`, a
+  team with no recorded players falling back to the team itself) to participants, open knockout
+  feeders to participant-carrying dependencies, IN_PROGRESS to locked. A TEAM tie reserves its court
+  and whole squad roster for `matchDurationMinutes × rubbers`; a relay match uses one plain
+  duration. Rest is 0 until a persisted setting exists (S2). Violations become the existing
+  Indonesian errors (`COURT_OCCUPIED`, `COURT_UNAVAILABLE`, `TEAM_ALREADY_PLAYING`, `NOT_FOUND`,
+  `INVALID_MATCH_TRANSITION`) or the one new additive code **`SCHEDULE_CONFLICT`** (409: knockout
+  order, rest), with every violation (≤20) in `error.details.violations`.
+  **Writes:** `PATCH /admin/matches/:id/schedule`, `POST /admin/categories/:id/schedule/auto`, and
+  closing/deleting a court each take the transaction advisory lock `schedule:{tournamentId}` first,
+  then lock the match row(s), read the whole tournament's schedule, validate, write, audit
+  (`SCHEDULE` / `AUTO_SCHEDULE` per match: actor, role, before/after booking, participant coverage
+  and advisories) and commit; realtime publishes after commit, unchanged (match revision still
+  increments on a booking). IN_PROGRESS, COMPLETED and CANCELLED fixtures can no longer be moved;
+  unscheduled matches can still be started. Auto-schedule keeps its old layout but builds the whole
+  plan first and refuses it atomically if anything is violated (its `matchDurationMinutes` sets the
+  spacing; validation always uses the tournament's estimate). Behaviour changes that are deliberate:
+  cross-category player clashes, knockout order and full tie length are now refused; a
+  booking-time change on a court closed after it was booked is still accepted (as before).
+  **Validation:** scheduler 47/47 (unit, fast-check properties against a brute-force oracle, input-
+  order independence, package boundary), domain 584/584, contracts 301/301, database 24/24, API
+  100/100 (11 new: three-team group auto-schedule refusal, eight-team knockout order through the
+  real bracket path, singles/doubles and doubles-partner clashes across categories, TEAM tie length
+  and roster, rubber inheritance, relay, in-progress/completed refusal, court ownership, tenant
+  isolation, audit, realtime after commit, and a two-admin race for one court and one player — the
+  race test was confirmed to fail with the lock removed), web 124/124. Workspace typecheck, lint
+  and production build pass. Playwright initially 5 passed, 3 failed, 1 did not run: the specs were
+  stale against commit `15caf06`, which redesigned the scorer screen — fixed in Phase S1.5 below.
+  **Known gaps:** see "Scheduling limitations" below.
+
+- Phase S1.5: stale Playwright specs repaired — test-only, no product or domain change. Commit
+  `15caf06` redesigned the scorer screen without updating the E2E specs: "Selesaikan gim" became
+  "Konfirmasi hasil gim" (shown only once the set score meets the rules, with the point buttons
+  locked), "Selesaikan pertandingan" became "Submit hasil pertandingan" (only shown for a decided
+  match still open — the server completes a match as soon as its deciding set is confirmed, so the
+  usual next screen is "Hasil akhir"), and walkover/retirement moved into the collapsed
+  "Opsi pertandingan" region. `apps/e2e/helpers.ts` gained `openMatchOptions` and
+  `confirmSetResult`; `confirmOutcomeDialog` opens the options region and clicks inside it;
+  `realtime-reconnect` and `team-normal-tie` use these helpers instead of their own copies. The
+  lifecycle spec's fifth test had been skipped by its serial group after the fourth failed.
+  **Validation:** Playwright 9/9 (lifecycle 5, reconnect 1, TEAM NORMAL 2, RELAY 1), clean exit;
+  e2e typecheck and lint pass.
+
+- Phase S2: scheduling data model and planning foundation — migration **`0016_scheduling_foundation`**
+  (additive). `tournaments.min_rest_minutes` (default 20 for new tournaments; **existing tournaments
+  backfilled with 0**, the rule they were scheduled under), `schedule_buffer_minutes` (court
+  changeover, default 0), `schedule_revision`; `tournament_categories.match_duration_minutes`
+  (nullable, falls back to the tournament's; one rubber for a tie, a whole relay); on `matches`,
+  `planned_duration_minutes` (captured on every booking write — a later settings change never stretches
+  an existing booking; pre-S2 bookings have none and use the current estimate) and
+  `schedule_locked_at/_by`; tables `tournament_sessions`, `court_unavailability`, `schedule_runs`,
+  `schedule_run_assignments` (composite FKs keep run, match and court in one tournament; triggers
+  freeze decided runs and refuse direct deletes, while tournament/match cascades still clean up).
+  **Scheduler core** gained `unavailableIntervals` per resource, `resourceChangeoverMinutes` and
+  `planningWindows` (codes `RESOURCE_UNAVAILABLE_WINDOW`, `RESOURCE_CHANGEOVER`,
+  `OUTSIDE_PLANNING_WINDOW`); still no workspace imports. **Adapter** reads rest, buffer, sessions
+  (only when any exist), closures, locks and per-booking durations. **Policies:** sessions are optional
+  (none → any time; never invented hours); sessions may touch, never overlap; a closure never moves a
+  booking, it reports the ones it hits and refuses new ones; a lock needs a complete booking on a
+  not-yet-started fixture, blocks manual and automatic moves until unlocked, never touches the match's
+  scoring revision; regenerated fixtures (stage reset, group membership change) drop their bookings and
+  locks with them. **Schedule revision** increments in the same transaction for bookings,
+  auto-schedule, locks/unlocks, sessions, closures, courts added/closed/removed, tournament/category
+  duration, rest/buffer, group activation, bracket generation, stage reset and group membership
+  changes — never for score recording (see limitations). Every scheduling mutation accepts optional
+  `expectedScheduleRevision` (`STALE_REVISION` on mismatch). **API:** `GET/PATCH
+  /admin/tournaments/:id/scheduling`, `POST /admin/tournaments/:id/sessions`, `PATCH/DELETE
+  /admin/sessions/:id`, `POST /admin/courts/:id/unavailability`, `DELETE
+  /admin/court-unavailability/:id`, `POST/DELETE /admin/matches/:id/schedule-lock`, `GET
+  /admin/tournaments/:id/schedule-runs`, `GET /admin/schedule-runs/:id`; a category's duration stays
+  editable after the draw; new codes `SCHEDULE_LOCKED`; tenant kinds `session`, `courtUnavailability`,
+  `scheduleRun`. Run creation/discard are service methods only (S3/S4). See
+  [ADR-024](../architecture/decisions.md#adr-024).
+  **Validation:** scheduler 53/53, domain 584/584, contracts 309/309, database 30/30 (0016 preservation
+  test, constraints, run triggers), API 108/108 (8 new S2 scenarios; the S1 fixture now sets rest 0
+  explicitly), web 124/124, Playwright 9/9; workspace typecheck, lint and build pass. **PostgreSQL 10:**
+  verified on a throwaway `postgres:10-alpine` (10.23): 0016 and its triggers apply and behave, **but
+  migration 0015 (committed before S2) uses `EXECUTE FUNCTION`, which PostgreSQL 10 rejects** — the
+  committed chain fails there at 0015; with only that keyword changed to `EXECUTE PROCEDURE` all 17
+  migrations apply. 0015 was not rewritten. A clone of the development database migrated cleanly with
+  bookings byte-identical (the development database itself was not migrated).
+
+- Phase S2.1: PostgreSQL 10 compatibility of migration 0015 — the two `CREATE TRIGGER` statements in
+  `0015_team_relay.sql` now say `EXECUTE PROCEDURE` (PostgreSQL 10+) instead of `EXECUTE FUNCTION`
+  (11+); nothing else changed. **Safe for existing databases:** the Drizzle migrator decides what to run
+  only from the journal timestamp versus the last applied `created_at`; the stored file hash is never
+  compared, so a database that already applied 0015 neither re-runs nor rejects it (verified: a clone of
+  the development database moved 16 → 17 applied migrations, 0016 only). On PostgreSQL 11+ the two
+  keywords produce the identical trigger (`pg_get_triggerdef` matches between the development database,
+  created with the old text, and a fresh database created with the new). A PostgreSQL 10 server that
+  received the old 0015 rolled the whole pending batch back (one transaction), so it stays at 0014 and
+  applies the corrected file on its next deploy. **Verified:** fresh PostgreSQL 10.23 runs all 17
+  migrations (and a rerun is harmless) with all four relay-trigger behaviours correct; fresh PostgreSQL
+  17.11 database tests 30/30; API 108/108. Production was not accessed.
+
+- **Phase S3: scheduling solver producing draft runs.** See [ADR-025](../architecture/decisions.md#adr-025) and `packages/scheduler/README.md`.
+
+  **Solver.** `generateSchedule(input, options)` in `@tournament/scheduler` is still pure, with zero dependencies and no workspace imports.
+  - Construction: a greedy, earliest-feasible-slot pass in dependency order.
+  - Improvement: seeded local search with four moves: relocate, swap, chain shift and ruin-and-recreate.
+  - Objective: lexicographic, with unscheduled items first, then a weighted soft cost: makespan in window minutes, court idle (including leading idle), players' wait beyond rest, utilisation imbalance, lateness and changed bookings.
+  - Final check: the existing validator, after which the result is reported as `NOT_PROVEN` optimal.
+  - Determinism: the result is deep-equal for any input order, host or timezone. Input is sorted by id, the generator is seeded mulberry32, budgets count evaluations, and instants are formatted without `Date`.
+  - Unscheduled fixtures carry structured `PROVEN`/`HEURISTIC` reasons, plus a capacity bound that proves when demand exceeds supply.
+
+  The validator's public API and behaviour are unchanged; `formatInstant` was added.
+
+  **Adapter.** `buildTournamentSolverInput` maps every fixture type and booking state:
+  - Every open fixture becomes one item: TEAM ties take their whole roster and duration × rubbers; RELAY matches take one match length.
+  - Knockout wiring becomes dependencies that carry rest, and unresolved sides are provisional.
+  - Locked and in-progress bookings are fixed, and keep their captured duration.
+  - Out-of-scope categories keep their bookings.
+
+  **Service and API.** `POST /admin/tournaments/:id/schedule-runs`:
+  1. Reads a REPEATABLE READ read-only snapshot.
+  2. Solves outside any transaction.
+  3. Persists the DRAFT run and its assignments under the schedule lock, only if both the revision and the planning-input hash are unchanged; otherwise it returns `STALE_REVISION`.
+
+  The run stores metrics, Indonesian unscheduled reasons and findings (`ERROR`/`WARNING`/`BASELINE`). Public bookings and the revision never change. Server caps: `maxIterations` ≤ 3000 and 60 000 slot searches.
+
+  New contracts:
+  - `generateScheduleRunRequestSchema`
+  - `generatedScheduleRunMetricsSchema`
+  - `scheduleRunFindingSchema`
+
+  **Benchmarks** (Ryzen 7 4800H, Node 22.22, default budget):
+
+  | Workload | Time | Notes |
+  |---|---|---|
+  | 16 matches / 2 courts | 0.12 s | |
+  | 64 / 4 | 0.35 s | |
+  | 128 / 6 | 0.64 s | target < 2 s met |
+  | 256 / 8 | 1.33 s | |
+
+  - All feasible workloads are 100 % placed.
+  - Soft cost is 20–30 % below the greedy plan.
+  - In the over-capacity case, local search places 54 of 64 against greedy's 48, and the capacity bound proves 64 cannot fit.
+  - Final validation takes ≤ 1.5 ms.
+
+  **Validation:**
+
+  | Suite | Result |
+  |---|---|
+  | Scheduler | 88/88 (35 new solver tests, including fast-check properties for brute-force hard constraints, input-order independence and never-worse-than-greedy; a mutation check confirmed they fail when the rest rule is disabled) |
+  | Domain | 584/584 |
+  | Contracts | 312/312 |
+  | Database | 30/30 |
+  | API | 115/115 (7 new S3 scenarios: multi-category with TEAM tie, knockout ordering, locks and in-progress, proven reasons, stale snapshot via a test hook (a mutation check confirmed it), tenant isolation and input refusal, RELAY) |
+  | Web | 124/124 |
+  | Playwright | 9/9 |
+
+  Workspace typecheck, lint and production build pass. No migration.
+
+- **Phase S4: draft preview, revalidation and atomic apply.** See [ADR-026](../architecture/decisions.md#adr-026). No migration.
+
+  **Review module.** A pure evaluation in `apps/api/src/application/schedule-run-review.ts`:
+  - **Classification:** each fixture of a run against the live schedule is `NEWLY_SCHEDULED`, `RESCHEDULED`, `UNCHANGED`, `PRESERVED_LOCKED`, `UNSCHEDULED` or `CONFLICTED`, with Indonesian explanations.
+  - **Staleness:** detected through both the base revision and the planning-input hash.
+  - **Fixture checks:** closed, started and missing fixtures, changed locks, and changed durations.
+  - **Re-validation:** the hard constraints of the complete proposal are re-checked against the live state.
+  - **Output:** an ordered list of blockers; the first is what an apply answers with.
+
+  **Endpoints:**
+  - `GET /admin/schedule-runs/:id/preview`
+  - `POST /admin/schedule-runs/:id/validate` (advisory; read-only snapshot, no locks)
+  - `POST /admin/schedule-runs/:id/apply` (`expectedScheduleRevision` required, `acknowledgeWarnings`)
+  - `POST /admin/schedule-runs/:id/discard`
+
+  **Apply** is one transaction:
+  1. Take the schedule lock, then lock the run row.
+  2. Require DRAFT and the expected revision.
+  3. Row-lock the run's fixtures.
+  4. Rebuild and re-evaluate the run.
+  5. Refuse PARTIAL runs; require confirmation for possible knockout-winner clashes.
+  6. Write the bookings, with rubbers following their tie.
+  7. Increment the revision once, and only if something changed.
+  8. Mark the run APPLIED and write one `APPLY_SCHEDULE_RUN` audit row with every before/after booking.
+  9. Publish realtime events after commit only: one tournament event, one per category, and per match up to 50.
+
+  Discard takes the same locks.
+
+  New 409 codes:
+  - `SCHEDULE_RUN_APPLIED`
+  - `SCHEDULE_RUN_DISCARDED`
+  - `SCHEDULE_RUN_PARTIAL`
+  - `SCHEDULE_RUN_STALE`
+  - `SCHEDULE_RUN_NEEDS_CONFIRMATION`
+
+  The terminal-state transitions now answer with the first two instead of `INVALID_STATE_TRANSITION`.
+
+  New contracts:
+  - `scheduleRunPreviewSchema`
+  - `scheduleRunValidationSchema`
+  - `scheduleRunFixtureComparisonSchema`
+  - `scheduleRunBlockerSchema`
+  - `applyScheduleRunRequestSchema`
+  - `discardScheduleRunRequestSchema`
+  - `scheduleRunApplyResultSchema`
+
+  **Fixed:**
+  - The planning-input hash depended on the order PostgreSQL returned a team's players in, which could make a just-generated run look stale. Participants are now sorted in the loader and in the hash.
+  - Existing drafts' stored hashes may no longer match, so they report stale and need regenerating; drafts only, no bookings are affected.
+
+  **Validation:**
+
+  | Suite | Result |
+  |---|---|
+  | Scheduler | 88/88 |
+  | Domain | 584/584 |
+  | Contracts | 314/314 |
+  | Database | 30/30 |
+  | API | 124/124 (9 new S4 scenarios, below) |
+  | Web | 124/124 |
+  | Playwright | 9/9 |
+
+  The new S4 scenarios cover:
+  - preview classification;
+  - an atomic apply with audit and post-commit events;
+  - idempotent retry;
+  - the public schedule;
+  - partial refusal and discard-once;
+  - court, player, rest and knockout-order re-validation;
+  - advancement after generation;
+  - closures, sessions, durations, locks, started and completed matches;
+  - expected-revision mismatch;
+  - relay apply;
+  - full rollback;
+  - provisional-winner confirmation;
+  - concurrency on real PostgreSQL: the same run twice, two runs, apply against manual booking, apply against discard, and a held-open apply that blocks a second;
+  - tenant isolation.
+
+  Mutation checks: disabling the input-hash check fails the advancement and duration tests.
+
+  Workspace typecheck, lint and production build pass.
+
+- **Phase S5: admin scheduling planner UI.** See [ADR-027](../architecture/decisions.md#adr-027).
+
+  **Route.** `/admin/tournaments/:id/scheduling`, linked as "Perencana jadwal" from the tournament workspace. It uses the existing admin shell, cards, dialogs, tabs and toasts. Authorization is the API's tenant check; a refusal is shown, not data.
+
+  **Overview.** Revision, scheduled and unscheduled fixtures, available courts, active sessions, locked fixtures, and the latest run.
+
+  **Tabs:**
+  - **Papan jadwal (board):**
+    - courts × tournament-local time, one day at a time across multi-day sessions;
+    - each card is as tall as its booking (ties: rubbers × duration);
+    - locks and finished matches are marked;
+    - unscheduled fixtures are listed;
+    - a table view is the default below 768 px.
+    - A card opens a dialog with lock/unlock (revision-guarded), an explanation for in-progress or finished matches, and a link to the existing manual editor.
+  - **Pengaturan (settings):**
+    - rest and buffer, which never overwrite an unsaved edit and flag a concurrent change;
+    - category durations;
+    - sessions (add, edit, delete);
+    - court closures, showing the bookings they hit;
+    - all sent with `expectedScheduleRevision`; `STALE_REVISION` reloads and keeps the input.
+  - **Rencana otomatis (automatic plans):**
+    - **Generate:** seed, horizon in venue time, keep existing bookings, iteration budget (≤ 3000), four weights, and the policy for unknown knockout participants. The submit button is disabled while generating.
+    - **Runs:** a list with current/stale status.
+    - **Preview:** counts and filters per classification, previous and proposed booking per fixture, quality metrics stated as heuristic and not optimal, and a draft board.
+    - **Validate:** advisory, with blockers and warnings separated, stale status, and unresolved knockout participants.
+    - **Apply:** the dialog re-reads the preview when opened, shows the affected count and warnings, requires acknowledgement when asked, sends that fresh revision, and confirms only after the API succeeds. Stale errors offer "Buat ulang rencana", which regenerates from the run's own parameters.
+    - **Discard:** confirmed, and explains that published bookings stay.
+
+  **API (read-only).** `GET /admin/tournaments/:id/schedule-board` (`scheduleBoardSchema`): every non-rubber fixture with its booking, effective duration (captured or estimated), rubbers, lock, `movable`/`lockable` and team labels, plus courts, timezone, revision and the newest run, from one `REPEATABLE READ` snapshot.
+
+  **Time.** `apps/web/src/lib/schedule-time.ts` formats and parses in the tournament's IANA zone with `Intl`, including across DST changes, never in the browser's zone.
+
+  **Realtime.** Subscribes to the tournament room. Events, window focus and every write reload silently. A revision jump the admin did not cause shows a banner, and previews refetch, which drops older validation answers.
+
+  **Fixes found by the new tests:**
+  - The session form overflowed its half-width card (Playwright screenshot); now laid out in two rows.
+  - The planner Playwright spec uses its registration's session instead of logins, so the suite stays under the login rate limit (5).
+  - The apply dialog stayed busy while the planner reloaded after a successful apply, so it ignored close requests; it now releases as soon as the API answers (unit test fails without the fix).
+
+  **Validation:**
+
+  | Suite | Result |
+  |---|---|
+  | Scheduler | 88/88 |
+  | Domain | 584/584 |
+  | Contracts | 314/314 |
+  | Database | 30/30 |
+  | API | 125/125 (board endpoint) |
+  | Web | 140/140 (16 new: planner, grid scale, workspace link; one more assertion for the dialog fix) |
+  | Playwright | 11/11 (2 new: configure → generate → preview → validate → apply → public schedule with a phone-width check, and generate → change → stale apply → regenerate → apply) |
+
+  Workspace typecheck, lint and production build pass. 300 bookings render in about 340 ms in jsdom, so no virtualization.
+
+## Scheduling limitations (after Phase S5)
+
+- Knockout advancement (`propagateKnockout`) fills a booked later-round match without
+  re-validating it, and does not move the schedule revision; a newly known player may clash with a
+  booking in another category, and a draft run's participant assumptions may go out of date. Result
+  recording must never be blocked by scheduling. The S4 apply step must therefore re-validate against
+  the current state, not only compare revisions.
+- Pre-S2 bookings (no duration snapshot) follow the current estimate until rewritten.
+- Bookings use planned times only: a match that starts late is not considered (S6).
+- Session overlap is prevented by the application under the schedule lock, not by a database
+  constraint (no `btree_gist` on the target host).
+- Per-round durations are not modelled (one estimate per category); a possible extension.
+- Third-place matches are never generated by the current bracket path, so none are mapped.
+- The admin match page still offers the schedule form for started/finished matches (saving shows
+  the API's refusal), and its client-side clash hints are team-level only; the API is authoritative.
+- Auto-schedule emits one realtime event per match, as before.
+- The solver is heuristic. Plans are not proven optimal. A `HEURISTIC` unscheduled reason is not a proof, and `PROVEN` holds at the configured start granularity (default 5 minutes).
+- Generation runs on the request thread: about 1.3 s for 256 fixtures by default, and up to about 2.5 s at the caps. Worker threads are deferred (ADR-025).
+- The planner has no drag-and-drop: manual changes go through the existing match editor (a possible later enhancement).
+- The planner is as fresh as its last reload; realtime is best-effort, so it also reloads on focus and after every write.
+- A local development database must be migrated (`npm run db:migrate`) after new migrations; S2 left the dev database at 0015 on purpose, which made the dev API fail on scheduling columns until migrated (done on 2026-11-13, with a backup).
+- A PARTIAL run cannot be applied; partial apply is deliberately not offered (its semantics need a decision).
+- During a live tournament any started or finished match makes outstanding drafts stale (by design: the planning-input hash covers statuses and participants), so drafts are short-lived on match days.
+- Realtime events after an apply are best-effort (no outbox), like every other event; above 50 changed fixtures only tournament and category events are sent.
+- One audit row per apply carries every before/after booking; there are no per-match audit rows for an apply.
+- Cross-tenant run ids answer 403 while unknown ids answer 404 (the existing tenant-middleware convention).
+- Possible knockout winners are kept apart when room allows. Otherwise they are warnings, never guarantees, and the validator's advisories look one level deep.
+- No per-court eligibility data exists yet (any live court may host any category). The solver supports eligibility once it is modelled.
+- With default weights, the solver may finish slightly later in exchange for much shorter waits (for example, +55 minutes of makespan against −5 060 minutes of waiting at 256 fixtures). Organisers can raise the `makespan` weight.
+- The S1 category auto-scheduler (round-robin layout) is unchanged and independent of the solver.
+
 ## Current architecture
 
-The npm workspace contains `@tournament/domain`, `@tournament/contracts`, `@tournament/database`,
-`@tournament/api`, and `@tournament/web`. Domain remains dependency-free; contracts depends only on
+The npm workspace contains `@tournament/domain`, `@tournament/scheduler`, `@tournament/contracts`,
+`@tournament/database`, `@tournament/api`, and `@tournament/web`. Domain and scheduler remain
+dependency-free (the scheduler may not import any workspace package); contracts depends only on
 Zod at runtime; database owns schema, migrations, row mapping, configuration versions, refresh
 sessions, and idempotency records. The Express API owns authentication, tenant-scoped authorization,
 application transactions, use-case orchestration, DTO mapping, and the `/api/v1`
@@ -471,8 +804,8 @@ without it explicitly set to `true`, so the refresh cookie can no longer silentl
 
 ## Next phase
 
-Phase 12.9 is the next planning boundary. TEAM RELAY integration is complete; confirm the
-Phase 12.9 scope before implementing further work. Completed relay corrections and bulk squad
+Scheduler track: Phases S1, S1.5, S2, S2.1, S3, S4 and S5 are complete. Phase S6 starts only after approval. Tournament track: Phase 12.9 is the next planning boundary. TEAM RELAY
+integration is complete; confirm the Phase 12.9 scope before implementing further work. Completed relay corrections and bulk squad
 withdrawal remain subject to the explicit safety restrictions documented above.
 
 MatchEvent history, exact undo, offline scoring, Redis-backed horizontal realtime scaling, payments,

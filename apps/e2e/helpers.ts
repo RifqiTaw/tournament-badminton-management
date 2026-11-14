@@ -69,33 +69,48 @@ export async function activateGroupStageWithRandomDraw(page: Page): Promise<void
   await confirmDialog(page, page.getByRole('button', { name: 'Aktifkan fase grup', exact: true }));
 }
 
+/**
+ * Scorer screen: walkover, retirement, the set history and score correction live in the
+ * collapsed "Opsi pertandingan" region. Opens it unless it is already open.
+ */
+export async function openMatchOptions(page: Page): Promise<Locator> {
+  const region = page.getByRole('region', { name: 'Opsi pertandingan', exact: true });
+  const toggle = page.getByRole('button', { name: 'Opsi pertandingan', exact: true });
+  await expect(region.or(toggle)).toBeVisible();
+  if (!(await region.isVisible())) await toggle.click();
+  await expect(region).toBeVisible();
+  return region;
+}
+
 /** TeamOutcome (walkover/retirement): the dialog defaults to the home team; its confirm button is "Konfirmasi hasil". */
 export async function confirmOutcomeDialog(page: Page, triggerName: string): Promise<void> {
-  await page.getByRole('button', { name: triggerName, exact: true }).click();
+  const options = await openMatchOptions(page);
+  await options.getByRole('button', { name: triggerName, exact: true }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('button', { name: 'Konfirmasi hasil', exact: true }).click();
   await expect(dialog).toBeHidden();
 }
 
+/**
+ * Confirms the live set once its score meets the rules ("Konfirmasi hasil gim" only appears
+ * then, and the point buttons lock). When that set decides the match the server completes
+ * it at once and the screen shows "Hasil akhir"; if the match is still open with a winner,
+ * the scorer submits it explicitly ("Submit hasil pertandingan").
+ */
+export async function confirmSetResult(page: Page): Promise<void> {
+  await confirmDialog(page, page.getByRole('button', { name: 'Konfirmasi hasil gim', exact: true }));
+  const finalResult = page.getByRole('heading', { name: 'Hasil akhir' });
+  const submitMatch = page.getByRole('button', { name: 'Submit hasil pertandingan', exact: true });
+  await expect(finalResult.or(submitMatch)).toBeVisible({ timeout: 15_000 });
+  if (await submitMatch.isVisible()) await confirmDialog(page, submitMatch);
+  await expect(finalResult).toBeVisible({ timeout: 15_000 });
+}
+
+/** Scores three rallies for the first (home) side, then confirms the set and the match. */
 export async function scorePointsToWin(page: Page): Promise<void> {
   const homePoint = page.getByRole('button', { name: /^Poin untuk /, exact: false }).first();
   for (let i = 0; i < 3; i += 1) await homePoint.click();
-  await confirmDialog(page, page.getByRole('button', { name: 'Selesaikan gim', exact: true }));
-  // The scorer view's own ConfirmAction closes its dialog before awaiting the mutation
-  // (unlike the admin one), so right after "Selesaikan gim" the match may still be
-  // mid-transition. Completing the deciding set of a bestOf:1 match auto-completes the
-  // match itself, so poll for either outcome to settle before deciding what to do.
-  const finalResult = page.getByRole('heading', { name: 'Hasil akhir' });
-  const completeMatchButton = page.getByRole('button', { name: 'Selesaikan pertandingan', exact: true });
-  for (let attempt = 0; attempt < 50; attempt += 1) {
-    if (await finalResult.isVisible().catch(() => false)) break;
-    if (await completeMatchButton.isEnabled().catch(() => false)) break;
-    await page.waitForTimeout(100);
-  }
-  if (!(await finalResult.isVisible().catch(() => false))) {
-    await confirmDialog(page, completeMatchButton);
-  }
-  await expect(finalResult).toBeVisible({ timeout: 10_000 });
+  await confirmSetResult(page);
 }
 
 /**
