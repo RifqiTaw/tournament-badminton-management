@@ -295,6 +295,7 @@ describe('scoring consistency', () => {
     const scorer = await seedUser('scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
     const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -303,6 +304,8 @@ describe('scoring consistency', () => {
     const teamB = randomUUID();
     const teamC = randomUUID();
     await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'live-test', name: 'Live Test', drawSeed: 1 });
+    const courtId = randomUUID();
+    await connection.db.insert(courts).values({ id: courtId, tournamentId, name: 'Court 1' });
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([
       { id: teamA, categoryId, displayName: 'A' },
@@ -314,11 +317,11 @@ describe('scoring consistency', () => {
     const firstMatchId = randomUUID();
     const secondMatchId = randomUUID();
     await connection.db.insert(matches).values([
-      { id: firstMatchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId: teamA, awayTeamId: teamB, assignedScorerId: scorer.id, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring },
+      { id: firstMatchId, tournamentId, categoryId, stageId, groupId, courtId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId: teamA, awayTeamId: teamB, assignedScorerId: scorer.id, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring },
       { id: secondMatchId, tournamentId, categoryId, stageId, groupId, roundNumber: 2, roundLabel: 'Round 2', matchNumber: 2, homeTeamId: teamA, awayTeamId: teamC, assignedScorerId: scorer.id, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring },
     ]);
 
-    const assigned = await request(app).get('/api/v1/scorer/matches/assigned').set(bearer(token));
+    const assigned = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtId}/queue`).set(bearer(token));
     expect(assigned.status).toBe(200);
     expect(assigned.body.data[0].context).toMatchObject({
       tournament: { id: tournamentId, name: 'Live Test' },
@@ -344,6 +347,7 @@ describe('scoring consistency', () => {
     const scorer = await seedUser('scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
     const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -1228,11 +1232,15 @@ describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
       home: [`Skuad ${squads.indexOf(home)} Pemain 0`],
       away: [`Skuad ${squads.indexOf(away)} Pemain 0`],
     });
-    // Assigning a scorer to the tie assigns them to its rubbers; the tie itself is never theirs to score.
-    await request(app).post(`/api/v1/admin/matches/${tie.id}/assign-scorer`).set(headers).send({ userId }).expect(200);
-    const assigned = (await request(app).get('/api/v1/scorer/matches/assigned').set(headers)).body.data as Array<{ kind: string }>;
-    expect(assigned).toHaveLength(2); // the rubber already played is not reassigned
-    expect(assigned.every((match) => match.kind === 'RUBBER')).toBe(true);
+    // A court's queue lists the tie's rubbers still to play there, never the tie itself.
+    const { tournamentId } = (await connection.db.select({ tournamentId: matches.tournamentId }).from(matches).where(eq(matches.id, tie.id)))[0]!;
+    const courtId = randomUUID();
+    await connection.db.insert(courts).values({ id: courtId, tournamentId, name: 'Court 1' });
+    await request(app).patch(`/api/v1/admin/matches/${tie.id}/schedule`).set(headers).send({ courtId }).expect(200);
+    const queue = (await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtId}/queue`).set(headers)).body.data as Array<{ kind: string }>;
+    expect(queue).toHaveLength(2); // the rubber already played has left the queue
+    expect(queue.every((match) => match.kind === 'RUBBER')).toBe(true);
+    void userId;
   });
 
   it('keeps one community from fielding lineups or scoring rubbers in another community\'s tie', async () => {
@@ -1256,6 +1264,7 @@ describe('concurrency and failure handling', () => {
     const scorer = await seedUser('race-scorer@example.test');
     const { token } = await login(scorer.email, scorer.password);
     const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -1289,6 +1298,7 @@ describe('concurrency and failure handling', () => {
     const scorer = await seedUser('race-court@example.test');
     const { token } = await login(scorer.email, scorer.password);
     const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -1321,6 +1331,7 @@ describe('concurrency and failure handling', () => {
     const scorer = await seedUser('race-team@example.test');
     const { token } = await login(scorer.email, scorer.password);
     const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
     const stageId = randomUUID();
@@ -1391,7 +1402,7 @@ describe('concurrency and failure handling', () => {
     expect(teamRows).toHaveLength(1);
   });
 
-  it('forbids a scorer from acting on a match outside their assignment and leaves it unchanged', async () => {
+  it('forbids someone outside the organising community from scoring, and leaves the match unchanged', async () => {
     const assigned = await seedUser('assigned-scorer@example.test');
     const outsider = await seedUser('outsider-scorer@example.test');
     const { token } = await login(outsider.email, outsider.password);
@@ -1418,6 +1429,42 @@ describe('concurrency and failure handling', () => {
     expect(unchanged?.revision).toBe(0);
   });
 
+  it('locks a live match to the phone that started it until another phone takes it over', async () => {
+    const scorer = await seedUser('court-phones@example.test');
+    const { token } = await login(scorer.email, scorer.password);
+    const community = await seedCommunity();
+    await grantMembership(community.id, scorer.id, 'MEMBER');
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    const homeTeamId = randomUUID();
+    const awayTeamId = randomUUID();
+    const matchId = randomUUID();
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'device-lock', name: 'Device Lock', drawSeed: 1 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
+    await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId, awayTeamId, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+    const phoneA = { ...bearer(token), 'X-Scorer-Device': 'phone-aaaaaaaa' };
+    const phoneB = { ...bearer(token), 'X-Scorer-Device': 'phone-bbbbbbbb' };
+
+    const started = await request(app).post(`/api/v1/scorer/matches/${matchId}/start`).set(phoneA).send({ expectedRevision: 0 });
+    expect(started.status).toBe(200);
+    expect(started.body.data.scorerDeviceId).toBe('phone-aaaaaaaa');
+
+    const blocked = await request(app).post(`/api/v1/scorer/matches/${matchId}/sets/1/point`).set(phoneB).send({ team: 'HOME', expectedRevision: 1 });
+    expect(blocked.status).toBe(409);
+    expect(blocked.body.error.code).toBe('MATCH_LOCKED_BY_DEVICE');
+
+    const claimed = await request(app).post(`/api/v1/scorer/matches/${matchId}/claim`).set(phoneB).send({});
+    expect(claimed.body.data.scorerDeviceId).toBe('phone-bbbbbbbb');
+    await request(app).post(`/api/v1/scorer/matches/${matchId}/sets/1/point`).set(phoneB).send({ team: 'HOME', expectedRevision: 1 }).expect(200);
+    const evicted = await request(app).post(`/api/v1/scorer/matches/${matchId}/sets/1/point`).set(phoneA).send({ team: 'HOME', expectedRevision: 2 });
+    expect(evicted.body.error.code).toBe('MATCH_LOCKED_BY_DEVICE');
+  });
+
   it('rejects an invalid match lifecycle transition and leaves the match unchanged', async () => {
     const scorer = await seedUser('invalid-transition@example.test');
     const { token } = await login(scorer.email, scorer.password);
@@ -1430,6 +1477,7 @@ describe('concurrency and failure handling', () => {
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
     await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'invalid-transition', name: 'Invalid Transition', drawSeed: 1 });
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -1456,6 +1504,7 @@ describe('concurrency and failure handling', () => {
     const awayTeamId = randomUUID();
     const matchId = randomUUID();
     await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'broken-realtime', name: 'Broken Realtime', drawSeed: 1 });
+    await grantMembership(community.id, scorer.id, 'MEMBER');
     await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
@@ -2393,15 +2442,14 @@ describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
     expect(qualification.body.data.status).not.toBe('BLOCKED');
     expect((await command(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 3, awayScore: 4 })).status).toBe(409);
   });
-  it('serializes stale writes and prevents cross-tenant/unassigned access', async () => {
+  it('serializes stale writes and prevents cross-tenant access, with no per-match assignment needed', async () => {
     const f = await relayFixture(); const [row] = await fixtures(f); let match = await details(f.auth, row!.id);
     const stranger = await seedMember('OWNER', 'stranger@example.test'); const denied = bearer((await login(stranger.email, stranger.password)).token);
     await request(app).post(`/api/v1/admin/matches/${match.id}/relay`).set(denied).send({ expectedRevision: 0, command: lineup(match) }).expect(403);
     expect((await command(denied, match, lineup(match))).status).toBe(403);
+    // Any member of the organising community scores — the shared court-phone account.
     const scorer = await seedUser('scorer@example.test'); await grantMembership(f.owner.communityId, scorer.id, 'MEMBER');
     const scoringAuth = bearer((await login(scorer.email, scorer.password)).token);
-    expect((await command(scoringAuth, match, lineup(match))).status).toBe(403);
-    await f.send(`matches/${match.id}/assign-scorer`, { userId: scorer.id }); match = await details(f.auth, match.id);
     match = await play(scoringAuth, match, lineup(match));
     const results = await Promise.all([command(scoringAuth, match, { type: 'POINT', side: 'HOME' }), command(scoringAuth, match, { type: 'POINT', side: 'HOME' })]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);

@@ -8,17 +8,13 @@ import {
   type RealtimeSubscription,
   type RealtimeSubscriptionAck,
 } from '@tournament/contracts';
-import {
-  matches,
-  scorerAssignments,
-} from '@tournament/database';
-import { and, eq, isNull, or } from 'drizzle-orm';
+import { matches } from '@tournament/database';
 import { Server } from 'socket.io';
 
 import type { AuthService } from '../application/auth-service.js';
 import type { ApplicationContext, Principal } from '../application/context.js';
 import type { RealtimePublisher } from '../application/realtime-publisher.js';
-import { hasCommunityAdminAccess, resolveCommunityId } from '../application/tenant-access.js';
+import { getMembershipRole, resolveCommunityId } from '../application/tenant-access.js';
 
 interface ClientToServerEvents {
   [REALTIME_SUBSCRIBE_EVENT]: (
@@ -75,32 +71,17 @@ async function canSubscribe(
 ): Promise<'ALLOWED' | 'FORBIDDEN' | 'NOT_FOUND'> {
   const scope = await resolveScope(context, subscription);
   if (scope === undefined) return 'NOT_FOUND';
+  // Any member of the owning community — admins, and the shared court-phone account —
+  // follows its tournaments live, published or not.
   if (principal !== null) {
     const communityId = await resolveCommunityId(context.db, 'tournament', scope.tournamentId);
-    if (communityId !== undefined && await hasCommunityAdminAccess(context.db, principal.id, communityId)) return 'ALLOWED';
+    if (communityId !== undefined && await getMembershipRole(context.db, principal.id, communityId) !== undefined) return 'ALLOWED';
   }
 
   const tournament = await context.db.query.tournaments.findFirst({
     where: (table, operators) => operators.eq(table.id, scope.tournamentId),
   });
-  if (tournament?.publishedAt !== null && tournament?.publishedAt !== undefined) return 'ALLOWED';
-  if (principal === null || subscription.scope !== 'MATCH' || scope.match === undefined) return 'FORBIDDEN';
-
-  if (scope.match.assignedScorerId === principal.id) return 'ALLOWED';
-  const assignment = await context.db
-    .select({ id: scorerAssignments.id })
-    .from(scorerAssignments)
-    .where(and(
-      eq(scorerAssignments.userId, principal.id),
-      eq(scorerAssignments.tournamentId, scope.tournamentId),
-      or(
-        and(isNull(scorerAssignments.categoryId), isNull(scorerAssignments.courtId)),
-        eq(scorerAssignments.categoryId, scope.match.categoryId),
-        ...(scope.match.courtId === null ? [] : [eq(scorerAssignments.courtId, scope.match.courtId)]),
-      ),
-    ))
-    .limit(1);
-  return assignment.length > 0 ? 'ALLOWED' : 'FORBIDDEN';
+  return tournament?.publishedAt !== null && tournament?.publishedAt !== undefined ? 'ALLOWED' : 'FORBIDDEN';
 }
 
 function rejected(code: 'FORBIDDEN' | 'NOT_FOUND' | 'INVALID_SUBSCRIPTION', message: string): RealtimeSubscriptionAck {

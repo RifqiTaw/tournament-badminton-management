@@ -443,6 +443,19 @@ describe('configuration validation', () => {
       expect(plan.matchesPerGroup).toEqual([6, 6, 3, 3]);
     });
 
+    it('plans 16 groups of mixed 4s and 3s with the top 2 of each advancing', () => {
+      const sixteenGroups = config({
+        groupStage: { ...DEFAULT_EXAMPLE_CONFIGURATION.groupStage, groupCount: 16, teamsPerGroup: 4 },
+        qualification: { ...DEFAULT_EXAMPLE_CONFIGURATION.qualification, topNPerGroup: 2, includeBestThirds: false, bestThirdCount: 0 },
+      });
+      const plan = unwrap(validateAgainstTeamCount(sixteenGroups, 56));
+      expect(plan.groupSizes).toEqual([...Array(8).fill(4), ...Array(8).fill(3)]);
+      expect(plan.totalQualifiers).toBe(32);
+      expect(plan.bracketSize).toBe(32);
+      expect(plan.byeCount).toBe(0);
+      expect(plan.totalGroupMatches).toBe(8 * 6 + 8 * 3);
+    });
+
     it('requires an exact count under STRICT', () => {
       const strict = config({
         groupStage: {

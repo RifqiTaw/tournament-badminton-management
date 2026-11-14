@@ -44,8 +44,7 @@ import {
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
-import { communitiesApi } from "@/lib/api/communities";
-import { communityRoleLabel, matchStatusLabel } from "@/lib/labels";
+import { matchStatusLabel } from "@/lib/labels";
 import { rubberTitle } from "@/lib/team-tie";
 import { cn } from "@/lib/utils";
 
@@ -56,19 +55,12 @@ const OPEN_STATUSES: readonly MatchSummary["status"][] = [
 ];
 
 export function MatchDetailView({ matchId }: { matchId: string }) {
-  const { api, currentCommunityId } = useAuth();
+  const { api } = useAuth();
   const resource = useAdminResource(async () => {
     const match = await adminApi.matches.get(api, matchId);
     // Courts and names come from the match's own category → tournament, so the page
     // works whichever link it was opened from.
-    const [members, lookups] = await Promise.all([
-      currentCommunityId
-        ? communitiesApi.members
-            .list(api, currentCommunityId)
-            .then((page) => page.data)
-        : Promise.resolve([]),
-      loadMatchLookups(api, { categoryId: match.categoryId }),
-    ]);
+    const lookups = await loadMatchLookups(api, { categoryId: match.categoryId });
     // The tournament's other bookings and its match length tell which courts are free.
     const [courts, bookings, tournament] = lookups
       ? await Promise.all([
@@ -103,13 +95,12 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
       rubbers,
       tie,
       match,
-      members,
       courts,
       bookings,
       durationMinutes: tournament?.matchDurationMinutes ?? 30,
       lookups,
     };
-  }, [api, currentCommunityId, matchId]);
+  }, [api, matchId]);
   // A tie changes whenever one of its rubbers does, yet its own revision moves only when
   // its result does, and a rubber's page shows its tie's score: both watch the whole
   // category and refetch on any event, rather than trusting one match's revision.
@@ -126,7 +117,6 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
   const mutation = useAdminMutation();
   const [courtId, setCourtId] = useState("");
   const [scheduledAt, setScheduledAt] = useState("");
-  const [scorerId, setScorerId] = useState("");
   useEffect(() => {
     if (resource.data) {
       setCourtId(resource.data.match.courtId ?? "");
@@ -135,7 +125,6 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
           ? toLocalInput(resource.data.match.scheduledAt)
           : "",
       );
-      setScorerId(resource.data.match.assignedScorerId ?? "");
     }
   }, [resource.data]);
   if (!resource.data)
@@ -144,7 +133,7 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
     ) : (
       <LoadingState label="Memuat pertandingan…" />
     );
-  const { match, courts, bookings, durationMinutes, members, lookups, teams, rubbers, tie } =
+  const { match, courts, bookings, durationMinutes, lookups, teams, rubbers, tie } =
     resource.data;
   const isTieMatch = match.kind === "TIE";
   const isRubberMatch = match.kind === "RUBBER";
@@ -223,16 +212,6 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
     const updated = await mutation.run(
       () => adminApi.matches.schedule(api, match.id, parsed.data),
       "Jadwal pertandingan disimpan.",
-    );
-    if (updated) resource.setData({ ...resource.data!, match: updated });
-  }
-  async function assignScorer() {
-    const updated = await mutation.run(
-      () =>
-        adminApi.matches.assignScorer(api, match.id, {
-          userId: scorerId || null,
-        }),
-      "Pencatat skor disimpan.",
     );
     if (updated) resource.setData({ ...resource.data!, match: updated });
   }
@@ -439,31 +418,19 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
           <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
             <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
               <CardTitle className="flex items-center gap-2"><ClipboardList aria-hidden="true" className="size-5 text-brand-700" />Pencatat skor</CardTitle>
-              <CardDescription>Pilih petugas yang akan mencatat skor pertandingan ini.</CardDescription>
+              <CardDescription>Tidak perlu menugaskan wasit.</CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4 p-5">
-              <Field label="Pencatat skor">
-                <select
-                  className={selectClassName}
-                  value={scorerId}
-                  onChange={(event) => setScorerId(event.target.value)}
-                >
-                  <option value="">Belum ditentukan</option>
-                  {members.map((member) => (
-                    <option key={member.userId} value={member.userId}>
-                      {member.fullName} · {communityRoleLabel[member.role]}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Button
-                className="min-h-11 w-full gap-2 rounded-xl shadow-sm"
-                disabled={mutation.pending}
-                onClick={() => void assignScorer()}
-              >
-                <Save aria-hidden="true" className="size-4" />
-                Simpan pencatat skor
-              </Button>
+            <CardContent className="space-y-2 p-5 text-sm text-slate-600">
+              <p>
+                Semua anggota komunitas bisa mencatat skor dari halaman <strong>/scorer</strong>.
+                Wasit memilih lapangan di HP-nya, lalu pertandingan di lapangan itu muncul
+                berurutan sesuai jadwal.
+              </p>
+              <p>
+                {match.courtId
+                  ? `Pertandingan ini ada di antrean ${courts.find((court) => court.id === match.courtId)?.name ?? "lapangannya"}.`
+                  : "Tentukan lapangan dan jam agar pertandingan ini muncul di antrean wasit."}
+              </p>
             </CardContent>
           </Card>
           <Feedback error={mutation.error} success={mutation.success} />

@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 
+import { LiveMatchDetail } from "@/components/public/live-match-detail";
 import { MatchDetailView } from "@/components/public/public-views";
 import { RealtimeRefreshBoundary } from "@/components/realtime/realtime-refresh-boundary";
 import { ApiClientError } from "@/lib/api/client";
@@ -11,6 +12,9 @@ export const dynamic = "force-dynamic";
 // A tie page refetches five-plus resources, every public page's requests share one
 // per-minute budget, and category events arrive with every point: coalesce them.
 const TEAM_REFRESH_GAP_MS = 4000;
+// A single match's score is kept live in the browser (LiveMatchDetail); the page itself
+// only needs re-rendering now and then, for changes beyond the score.
+const SINGLE_REFRESH_GAP_MS = 5000;
 
 export default async function MatchPage({
   params,
@@ -50,18 +54,26 @@ export default async function MatchPage({
             ? { scope: "CATEGORY", id: match.categoryId }
             : { scope: "MATCH", id: matchId }
         }
-        {...(teamMatch
-          ? { throttleMs: TEAM_REFRESH_GAP_MS }
-          : { revision: match.revision })}
+        throttleMs={teamMatch ? TEAM_REFRESH_GAP_MS : SINGLE_REFRESH_GAP_MS}
+        {...(teamMatch ? {} : { revision: match.revision })}
       >
-        <MatchDetailView
-          match={match}
-          category={category}
-          tournament={tournament}
-          teams={teams.data}
-          rubbers={rubbers}
-          tie={tie}
-        />
+        {teamMatch ? (
+          <MatchDetailView
+            match={match}
+            category={category}
+            tournament={tournament}
+            teams={teams.data}
+            rubbers={rubbers}
+            tie={tie}
+          />
+        ) : (
+          <LiveMatchDetail
+            match={match}
+            category={category}
+            tournament={tournament}
+            teams={teams.data}
+          />
+        )}
       </RealtimeRefreshBoundary>
     );
   } catch (error) {

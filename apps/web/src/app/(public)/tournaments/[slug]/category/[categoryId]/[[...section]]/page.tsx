@@ -16,13 +16,20 @@ import { createServerApiClient } from "@/lib/api/server";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * Score cards patch themselves from the browser on every rally (see PublicMatchFilters),
+ * so a full server re-render is only needed for slower changes — results, standings, new
+ * fixtures — and is kept to one every few seconds to spare the API rate limit.
+ */
+const SCHEDULE_REFRESH_GAP_MS = 5000;
+
 export default async function CategoryPage({
   params,
 }: {
   params: Promise<{ slug: string; categoryId: string; section?: string[] }>;
 }) {
   const { slug, categoryId, section } = await params;
-  const active = section?.[0] ?? "overview";
+  const active = section?.[0] ?? "matches";
   if (
     !["overview", "groups", "standings", "matches", "bracket"].includes(
       active,
@@ -94,6 +101,7 @@ export default async function CategoryPage({
     return (
       <RealtimeRefreshBoundary
         subscription={{ scope: "CATEGORY", id: categoryId }}
+        throttleMs={SCHEDULE_REFRESH_GAP_MS}
       >
         <CategoryHeader
           tournament={tournament}

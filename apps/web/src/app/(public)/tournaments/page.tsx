@@ -12,7 +12,7 @@ export default async function TournamentsPage() {
   const tournaments = await publicApi.tournaments(createServerApiClient());
   return (
     <>
-      <TournamentsHero tournaments={tournaments.data} />
+      <TournamentsHero />
       <TournamentList tournaments={tournaments.data} />
     </>
   );

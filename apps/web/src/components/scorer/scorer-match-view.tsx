@@ -1,9 +1,11 @@
 "use client";
 
 import type { ScorerMatch } from "@tournament/contracts";
-import { Activity, ArrowLeft, MapPin, Plus, RefreshCw, Trophy, Wifi, WifiOff } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, MapPin, Plus, RefreshCw, Smartphone, Trophy, Wifi, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+
+import { classifyLiveError, useOnline, type LiveProblem } from "@/hooks/use-live-matches";
 
 import { RelayPanel } from "@/components/relay-panel";
 import { errorMessage, Feedback } from "@/components/admin/feedback";
@@ -33,13 +35,21 @@ import { ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { ApiClientError } from "@/lib/api/client";
-import { scorerApi } from "@/lib/api/scorer";
+import { scorerApi, scorerDeviceId } from "@/lib/api/scorer";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
 
 const REALTIME_LABEL = {
   connected: "tersambung",
   disconnected: "terputus",
 } as const;
+
+const NOT_SAVED: Record<LiveProblem, string> = {
+  offline: "Belum tersimpan: HP ini tidak tersambung ke internet.",
+  unreachable: "Belum tersimpan: server tidak bisa dihubungi (koneksi lambat atau terputus).",
+  server: "Belum tersimpan: server sedang bermasalah.",
+  "rate-limited": "Belum tersimpan: server sedang sibuk. Tunggu beberapa detik lalu coba lagi.",
+  disconnected: "Belum tersimpan.",
+};
 
 function teamName(match: ScorerMatch, teamId: string | null) {
   if (teamId === match.homeTeamId)
@@ -74,6 +84,21 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       void resource.reload();
     },
   );
+  const online = useOnline();
+  // A phone whose screen locked has dropped its socket and missed events: resync on return.
+  const reloadRef = useRef(resource.reload);
+  reloadRef.current = resource.reload;
+  useEffect(() => {
+    const resync = () => {
+      if (document.visibilityState === "visible") void reloadRef.current();
+    };
+    document.addEventListener("visibilitychange", resync);
+    window.addEventListener("online", resync);
+    return () => {
+      document.removeEventListener("visibilitychange", resync);
+      window.removeEventListener("online", resync);
+    };
+  }, []);
   const [pending, setPending] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const locked = useRef(false);
@@ -99,7 +124,14 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       resource.setData(updated);
       setNotice(success);
     } catch (cause) {
-      if (cause instanceof ApiClientError && cause.code === "STALE_REVISION") {
+      if (cause instanceof ApiClientError && cause.code === "MATCH_LOCKED_BY_DEVICE") {
+        setFailure(errorMessage(cause));
+        try {
+          resource.setData(await scorerApi.get(api, matchId));
+        } catch {
+          // The lock message above already says what to do.
+        }
+      } else if (cause instanceof ApiClientError && cause.code === "STALE_REVISION") {
         try {
           resource.setData(await scorerApi.get(api, matchId));
           setFailure(
@@ -111,7 +143,12 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           );
         }
       } else {
-        setFailure(errorMessage(cause));
+        // Say plainly that the change did not land, and whose problem it is.
+        const problem =
+          cause instanceof ApiClientError && cause.status < 500 && cause.status !== 429
+            ? null
+            : classifyLiveError(cause);
+        setFailure(problem ? `${NOT_SAVED[problem]} ${errorMessage(cause)}` : errorMessage(cause));
       }
     } finally {
       locked.current = false;
@@ -148,10 +185,33 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     );
 
   const match = resource.data;
+  // Another court phone is scoring this live match: this one only watches until it
+  // takes the match over.
+  const lockedElsewhere =
+    match.status === "IN_PROGRESS" &&
+    !!match.scorerDeviceId &&
+    match.scorerDeviceId !== scorerDeviceId();
+  const offlineNotice = online ? null : (
+    <div role="alert" className="flex items-start gap-3 rounded-2xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">
+      <WifiOff aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+      <div>
+        <p className="font-semibold">HP ini tidak tersambung ke internet</p>
+        <p className="mt-0.5 text-xs">Poin tidak bisa disimpan sampai koneksi kembali. Skor di layar dimuat ulang otomatis begitu tersambung.</p>
+      </div>
+    </div>
+  );
+  const takeOver = (
+    <DeviceLock
+      pending={pending}
+      onTakeOver={() =>
+        void mutate(() => scorerApi.claim(api, matchId), "Pertandingan diambil alih oleh HP ini.")
+      }
+    />
+  );
   if (match.relay)
     return (
       <div className="space-y-4">
-        <Link href="/scorer">Tugas saya</Link>
+        <Link href="/scorer">Antrean lapangan</Link>
         <p>Live {REALTIME_LABEL[realtime.status]}</p>
         <Button
           variant="outline"
@@ -160,8 +220,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         >
           Muat ulang
         </Button>
+        {offlineNotice}
         <Feedback error={failure} success={notice} />
-        <RelayPanel
+        {lockedElsewhere ? takeOver : null}
+        {lockedElsewhere ? null : <RelayPanel
           match={match}
           home={match.context.homeTeam?.displayName ?? "Kandang"}
           away={match.context.awayTeam?.displayName ?? "Tamu"}
@@ -177,7 +239,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
               "Estafet diperbarui",
             )
           }
-        />
+        />}
+        {match.status === "COMPLETED" || match.status === "CANCELLED" ? <NextMatchButton /> : null}
       </div>
     );
   const activeSet = match.sets.find((set) => set.status === "IN_PROGRESS");
@@ -194,13 +257,13 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     match.kind === "RUBBER" &&
     match.status === "CANCELLED" &&
     match.context.tie?.status === "COMPLETED";
-  const focus = match.status === "IN_PROGRESS" && activeSet !== undefined;
+  const focus = match.status === "IN_PROGRESS" && activeSet !== undefined && !lockedElsewhere;
   const targetWins = Math.floor(match.scoringRules.bestOf / 2) + 1;
-  const canSubmit = match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
+  const canSubmit = !lockedElsewhere && match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
   const lastCompletedSet = [...match.sets].filter((set) => set.status === "COMPLETED").sort((a, b) => b.setNumber - a.setNumber)[0];
   const canStart = match.status === "SCHEDULED" || match.status === "READY";
   const canReportOutcome =
-    !isTerminal && match.homeTeamId !== null && match.awayTeamId !== null;
+    !isTerminal && !lockedElsewhere && match.homeTeamId !== null && match.awayTeamId !== null;
 
   return (
     <div className="min-w-0 space-y-5">
@@ -208,7 +271,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         <Button asChild variant="ghost">
           <Link href="/scorer">
             <ArrowLeft className="size-4" />
-            Tugas saya
+            Antrean lapangan
           </Link>
         </Button>
         <div className="flex flex-wrap items-center gap-2">
@@ -275,6 +338,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
 
       {!focus ? <RubberContext match={match} home={home} away={away} /> : null}
 
+      {offlineNotice}
       <Feedback error={failure} success={focus ? null : notice} />
       {focus ? <p role="status" className="text-center text-xs text-slate-500">{pending ? "Menyimpan skor..." : notice ?? "Poin tersimpan setiap kali tombol ditekan."}</p> : null}
 
@@ -307,6 +371,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </Card>
       ) : null}
 
+      {isTerminal ? <NextMatchButton /> : null}
+
+      {lockedElsewhere ? takeOver : null}
+
       {canStart ? (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
@@ -333,7 +401,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </Card>
       ) : null}
 
-      {match.status === "IN_PROGRESS" && activeSet === undefined && !canSubmit ? (
+      {match.status === "IN_PROGRESS" && activeSet === undefined && !canSubmit && !lockedElsewhere ? (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader>
             <CardTitle>Gim berikutnya</CardTitle>
@@ -359,7 +427,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </Card>
       ) : null}
 
-      {match.status === "IN_PROGRESS" && activeSet ? (
+      {match.status === "IN_PROGRESS" && activeSet && !lockedElsewhere ? (
         <LiveSet
           match={match}
           setNumber={activeSet.setNumber}
@@ -463,6 +531,44 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       ) : null}
       </section> : null}
     </div>
+  );
+}
+
+/** Back to this phone's court, where the next match is waiting. */
+function NextMatchButton() {
+  return (
+    <Button asChild size="lg" className="min-h-14 w-full rounded-2xl text-lg font-bold">
+      <Link href="/scorer">
+        Pertandingan berikutnya
+        <ArrowRight aria-hidden="true" className="size-5" />
+      </Link>
+    </Button>
+  );
+}
+
+function DeviceLock({ pending, onTakeOver }: { pending: boolean; onTakeOver: () => void }) {
+  return (
+    <Card className="overflow-hidden rounded-3xl border-amber-200 bg-amber-50/70">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-amber-950">
+          <Smartphone aria-hidden="true" className="size-5" />
+          Dicatat dari HP lain
+        </CardTitle>
+        <CardDescription className="text-amber-900">
+          Skor pertandingan ini sedang dicatat dari HP lain, jadi tombol skor di HP ini dikunci.
+          Ambil alih hanya jika HP tersebut mati atau tidak dipakai lagi.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ConfirmAction
+          label="Ambil alih di HP ini"
+          title="Ambil alih pencatatan?"
+          description="HP yang sekarang mencatat tidak akan bisa mengubah skor lagi, kecuali mengambil alih kembali."
+          disabled={pending}
+          onConfirm={onTakeOver}
+        />
+      </CardContent>
+    </Card>
   );
 }
 

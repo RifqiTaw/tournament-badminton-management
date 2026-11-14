@@ -1,0 +1,32 @@
+"use client";
+
+import type { ComponentProps } from "react";
+
+import { MatchDetailView } from "@/components/public/public-views";
+import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
+import { useLiveMatches } from "@/hooks/use-live-matches";
+
+/**
+ * A single match's public page, kept current from the visitor's browser: every point
+ * refetches this one match instead of re-rendering the page on the web server, whose API
+ * calls share one rate-limit bucket among all viewers.
+ */
+export function LiveMatchDetail(props: ComponentProps<typeof MatchDetailView>) {
+  const { match } = props;
+  const live = useLiveMatches({
+    ids: [match.id],
+    liveIds: match.status === "IN_PROGRESS" ? [match.id] : [],
+    subscriptions: [{ scope: "MATCH", id: match.id }],
+    revisions: { [match.id]: match.revision },
+  });
+  const latest = live.matches[match.id];
+  const current = latest && latest.revision > match.revision ? latest : match;
+  return (
+    <div className="space-y-4">
+      {current.status === "IN_PROGRESS" ? (
+        <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
+      ) : null}
+      <MatchDetailView {...props} match={current} />
+    </div>
+  );
+}

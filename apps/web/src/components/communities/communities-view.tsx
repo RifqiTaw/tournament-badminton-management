@@ -59,8 +59,8 @@ export function CommunitiesView() {
   } = useAuth();
   const router = useRouter();
   const [open, setOpen] = useState(false);
-  const assignedMatches = useAdminResource(
-    () => scorerApi.assigned(api).then((result) => result.data),
+  const scorerCourts = useAdminResource(
+    () => scorerApi.courts(api).then((result) => result.data),
     [api],
   );
 
@@ -69,7 +69,7 @@ export function CommunitiesView() {
     router.push("/admin");
   }
 
-  const assignedCount = assignedMatches.data?.length ?? 0;
+  const courtCount = (scorerCourts.data ?? []).reduce((total, tournament) => total + tournament.courts.length, 0);
   const managedCount = communities.filter(
     (community) => community.role === "OWNER" || community.role === "ADMIN",
   ).length;
@@ -77,7 +77,7 @@ export function CommunitiesView() {
   const stats = [
     { label: "Komunitas", value: communities.length, icon: Building2 },
     { label: "Anda kelola", value: managedCount, icon: ShieldCheck },
-    { label: "Tugas Wasit", value: assignedCount, icon: ClipboardList },
+    { label: "Lapangan aktif", value: courtCount, icon: ClipboardList },
   ];
 
   return (
@@ -138,7 +138,7 @@ export function CommunitiesView() {
         </div>
       </section>
 
-      {assignedCount > 0 && (
+      {courtCount > 0 && (
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-accent-300 bg-accent-100 p-5">
           <div className="flex items-center gap-4">
             <span className="grid size-11 shrink-0 place-items-center rounded-xl bg-accent-400 text-slate-950">
@@ -146,11 +146,11 @@ export function CommunitiesView() {
             </span>
             <div>
               <p className="font-bold text-slate-950">
-                Anda ditugaskan di {assignedCount} pertandingan
+                Mode wasit: {courtCount} lapangan siap dicatat
               </p>
               <p className="text-sm text-slate-700">
-                Buka halaman skor untuk mulai atau melanjutkan
-                pencatatan.
+                Pilih lapangan di HP wasit, lalu tekan Mulai saat
+                pertandingan berikutnya siap.
               </p>
             </div>
           </div>

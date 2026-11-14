@@ -1,22 +1,60 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { AssignedMatchesView } from '@/components/scorer/assigned-matches-view';
+import { CourtQueueView } from '@/components/scorer/court-queue-view';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
 import { ApiClientError, ApiNetworkError } from '@/lib/api/client';
 import { scorerApi } from '@/lib/api/scorer';
 
-import { assignedMatch, collection, liveMatch, renderAsScorer, scheduledMatch } from './scorer-support';
+import { assignedMatch, collection, liveMatch, onCourtOne, renderAsScorer, scheduledMatch, scorerCourts } from './scorer-support';
 
 describe('scorer workflow', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('lists assigned matches with context and an open-match action', async () => {
-    vi.spyOn(scorerApi, 'assigned').mockResolvedValue(collection([assignedMatch]));
-    renderAsScorer(<AssignedMatchesView />);
+  it('asks a new phone for its court, then remembers the choice', async () => {
+    window.localStorage.clear();
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    const queue = vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([assignedMatch]));
+    renderAsScorer(<CourtQueueView />);
+    fireEvent.click(await screen.findByRole('button', { name: /Lapangan 1/ }));
+    expect(await screen.findByRole('button', { name: 'Mulai' })).toBeInTheDocument();
+    expect(queue).toHaveBeenCalledWith(expect.anything(), 'tournament-1', 'court-1');
+    expect(JSON.parse(window.localStorage.getItem('scorer-court')!)).toEqual({ tournamentId: 'tournament-1', courtId: 'court-1' });
+  });
+
+  it("starts the court's next match with one tap and lists what follows", async () => {
+    onCourtOne();
+    const later = { ...assignedMatch, id: 'match-2', scheduledAt: '2026-10-01T10:00:00.000Z', context: { ...assignedMatch.context, homeTeam: { id: 'team-c', displayName: 'Charlie' }, awayTeam: { id: 'team-d', displayName: 'Delta' } } };
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([assignedMatch, later]));
+    const start = vi.spyOn(scorerApi, 'start').mockResolvedValue({ ...scheduledMatch, status: 'IN_PROGRESS', revision: 1 });
+    renderAsScorer(<CourtQueueView />);
     expect(await screen.findByText('Alpha')).toBeInTheDocument();
-    expect(screen.getByText('Lapangan 1')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Buka pertandingan' })).toHaveAttribute('href', '/scorer/matches/match-1');
+    expect(screen.getByText('Charlie vs Delta')).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Mulai' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Mulai' }));
+    await waitFor(() => expect(start).toHaveBeenCalledWith(expect.anything(), 'match-1', 0));
+  });
+
+  it('says a point was not saved, and why, when the server cannot be reached', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    vi.spyOn(scorerApi, 'point').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+    expect(await screen.findByText(/Belum tersimpan: server tidak bisa dihubungi/)).toBeInTheDocument();
+  });
+
+  it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, scorerDeviceId: 'another-phone' });
+    const claim = vi.spyOn(scorerApi, 'claim').mockResolvedValue({ ...liveMatch, scorerDeviceId: null });
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByText('Dicatat dari HP lain')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Ambil alih di HP ini' }));
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Ya, lanjutkan' }));
+    await waitFor(() => expect(claim).toHaveBeenCalledWith(expect.anything(), 'match-1'));
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeInTheDocument();
   });
 
   it('starts a match with its current revision', async () => {

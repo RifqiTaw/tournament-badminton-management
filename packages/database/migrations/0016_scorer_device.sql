@@ -1,0 +1,1 @@
+ALTER TABLE "matches" ADD COLUMN "scorer_device_id" text;

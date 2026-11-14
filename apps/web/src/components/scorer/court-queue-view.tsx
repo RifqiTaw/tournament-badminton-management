@@ -1,0 +1,297 @@
+"use client";
+
+import type { ScorerMatchSummary, ScorerTournamentCourts } from "@tournament/contracts";
+import { Activity, ArrowRight, CalendarClock, MapPin, Play, RefreshCw, Repeat, Smartphone } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+
+import { errorMessage, Feedback } from "@/components/admin/feedback";
+import { useAuth } from "@/components/auth/auth-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
+import { useAdminResource } from "@/hooks/use-admin-resource";
+import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
+import {
+  saveScorerCourt,
+  savedScorerCourt,
+  scorerApi,
+  scorerDeviceId,
+  type ScorerCourtChoice,
+} from "@/lib/api/scorer";
+import { rubberTitle } from "@/lib/team-tie";
+
+/**
+ * The court phone's home screen. The phone is set up once for one court; from then on
+ * it shows that court's live match, or the next one to play there with a single
+ * "Mulai" button. Everything else — schedule, courts, rules — is the organiser's.
+ */
+export function CourtQueueView() {
+  const { api } = useAuth();
+  const courts = useAdminResource(() => scorerApi.courts(api).then((result) => result.data), [api]);
+  const [choice, setChoice] = useState<ScorerCourtChoice | null>(null);
+  const [restored, setRestored] = useState(false);
+
+  useEffect(() => {
+    setChoice(savedScorerCourt());
+    setRestored(true);
+  }, []);
+
+  function choose(next: ScorerCourtChoice | null) {
+    saveScorerCourt(next);
+    setChoice(next);
+  }
+
+  if (!restored || (courts.data === null && courts.loading)) return <LoadingState label="Memuat lapangan…" />;
+  if (courts.data === null)
+    return (
+      <div className="space-y-3">
+        <ErrorState title="Lapangan tidak bisa dimuat" description={errorMessage(courts.error)} />
+        <Button onClick={() => void courts.reload()}>Coba lagi</Button>
+      </div>
+    );
+
+  const tournament = choice ? courts.data.find((item) => item.id === choice.tournamentId) : undefined;
+  const court = tournament?.courts.find((item) => item.id === choice?.courtId);
+  if (!tournament || !court) return <CourtPicker tournaments={courts.data} onChoose={choose} />;
+  return <CourtQueue tournament={tournament} court={court} onChangeCourt={() => choose(null)} />;
+}
+
+function CourtPicker({
+  tournaments,
+  onChoose,
+}: {
+  tournaments: ScorerTournamentCourts[];
+  onChoose: (choice: ScorerCourtChoice) => void;
+}) {
+  if (tournaments.length === 0)
+    return (
+      <EmptyState
+        title="Belum ada lapangan"
+        description="Belum ada turnamen aktif dengan lapangan di komunitas akun ini. Minta panitia menambahkan lapangan di pengaturan turnamen."
+      />
+    );
+  return (
+    <div className="mx-auto max-w-2xl space-y-6">
+      <div>
+        <p className="text-xs font-bold uppercase tracking-widest text-brand-700">Mode wasit</p>
+        <h1 className="mt-2 text-2xl font-black tracking-tight text-slate-950">Pilih lapangan HP ini</h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Cukup sekali. Pertandingan di lapangan ini akan muncul berurutan sesuai jadwal.
+        </p>
+      </div>
+      {tournaments.map((tournament) => (
+        <section key={tournament.id} className="space-y-3" aria-label={tournament.name}>
+          <h2 className="font-bold text-slate-900">{tournament.name}</h2>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {tournament.courts.map((court) => (
+              <Button
+                key={court.id}
+                variant="outline"
+                disabled={court.status === "UNAVAILABLE"}
+                className="h-auto min-h-20 flex-col gap-1 rounded-2xl border-slate-200 bg-white text-base font-bold shadow-sm hover:border-brand-300 hover:bg-brand-50"
+                onClick={() => onChoose({ tournamentId: tournament.id, courtId: court.id })}
+              >
+                <MapPin aria-hidden="true" className="size-5 text-brand-700" />
+                {court.name}
+                {court.status === "UNAVAILABLE" ? (
+                  <span className="text-xs font-normal text-slate-500">Ditutup</span>
+                ) : null}
+              </Button>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function CourtQueue({
+  tournament,
+  court,
+  onChangeCourt,
+}: {
+  tournament: ScorerTournamentCourts;
+  court: ScorerTournamentCourts["courts"][number];
+  onChangeCourt: () => void;
+}) {
+  const { api } = useAuth();
+  const router = useRouter();
+  const queue = useAdminResource(
+    () => scorerApi.queue(api, tournament.id, court.id).then((result) => result.data),
+    [api, tournament.id, court.id],
+  );
+  useRealtimeInvalidation({ scope: "TOURNAMENT", id: tournament.id }, () => {
+    void queue.reload();
+  });
+  const [pending, setPending] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  const timeOf = (iso: string | null) =>
+    iso
+      ? new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", timeZone: tournament.timezone })
+      : "Jam belum ditentukan";
+
+  async function start(match: ScorerMatchSummary) {
+    setPending(true);
+    setFailure(null);
+    try {
+      await scorerApi.start(api, match.id, match.revision);
+      router.push(`/scorer/matches/${match.id}`);
+    } catch (cause) {
+      setFailure(errorMessage(cause));
+      void queue.reload();
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const [current, ...upcoming] = queue.data ?? [];
+  const device = scorerDeviceId();
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="truncate text-xs font-bold uppercase tracking-widest text-brand-700">{tournament.name}</p>
+          <h1 className="mt-1 flex items-center gap-2 text-2xl font-black tracking-tight text-slate-950">
+            <MapPin aria-hidden="true" className="size-6 text-brand-700" />
+            {court.name}
+          </h1>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" className="rounded-xl bg-white" disabled={queue.loading} onClick={() => void queue.reload()}>
+            <RefreshCw aria-hidden="true" className={`size-4 ${queue.loading ? "motion-safe:animate-spin" : ""}`} />
+            <span className="sr-only sm:not-sr-only">Muat ulang</span>
+          </Button>
+          <Button variant="outline" className="rounded-xl bg-white" onClick={onChangeCourt}>
+            <Repeat aria-hidden="true" className="size-4" />
+            Ganti lapangan
+          </Button>
+        </div>
+      </div>
+
+      <Feedback error={failure} success={null} />
+
+      {queue.data === null && queue.loading ? <LoadingState label="Memuat antrean…" /> : null}
+      {queue.data === null && queue.error ? (
+        <ErrorState title="Antrean tidak bisa dimuat" description={errorMessage(queue.error)} />
+      ) : null}
+      {queue.data?.length === 0 ? (
+        <EmptyState
+          title="Antrean kosong"
+          description="Tidak ada pertandingan lagi di lapangan ini. Pertandingan baru akan muncul otomatis begitu panitia menjadwalkannya."
+        />
+      ) : null}
+
+      {current ? (
+        <Card className={`overflow-hidden rounded-3xl shadow-lg shadow-slate-900/5 ${current.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-white"}`}>
+          <CardHeader className="gap-2 bg-gradient-to-br from-brand-50 to-white p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Badge variant={current.status === "IN_PROGRESS" ? "default" : "secondary"} className="gap-1.5">
+                {current.status === "IN_PROGRESS" ? (
+                  <>
+                    <Activity aria-hidden="true" className="size-3.5 motion-safe:animate-pulse" />
+                    Sedang berlangsung
+                  </>
+                ) : (
+                  "Pertandingan berikutnya"
+                )}
+              </Badge>
+              <span className="flex items-center gap-1.5 text-sm font-semibold tabular-nums text-slate-700">
+                <CalendarClock aria-hidden="true" className="size-4 text-brand-700" />
+                {timeOf(current.scheduledAt)}
+              </span>
+            </div>
+            <CardTitle className="text-base">{matchTitle(current)}</CardTitle>
+            <CardDescription>{current.context.category.name}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-5 p-5">
+            <Teams match={current} />
+            {current.status === "IN_PROGRESS" ? (
+              <>
+                {current.scorerDeviceId && current.scorerDeviceId !== device ? (
+                  <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                    <Smartphone aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+                    Pertandingan ini sedang dicatat dari HP lain. Buka untuk melihat skor, atau ambil alih jika HP tersebut tidak dipakai lagi.
+                  </p>
+                ) : null}
+                <Button asChild size="lg" className="min-h-14 w-full rounded-2xl text-lg font-bold">
+                  <Link href={`/scorer/matches/${current.id}`}>
+                    Lanjutkan pencatatan
+                    <ArrowRight aria-hidden="true" className="size-5" />
+                  </Link>
+                </Button>
+              </>
+            ) : (
+              <>
+                {current.kind === "RUBBER" && current.context.lineup === null ? (
+                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                    Susunan pemain partai ini belum diisi panitia. Minta panitia mengisinya dulu.
+                  </p>
+                ) : null}
+                <Button
+                  size="lg"
+                  className="min-h-16 w-full rounded-2xl text-xl font-black"
+                  disabled={pending || (current.kind === "RUBBER" && current.context.lineup === null)}
+                  onClick={() => void start(current)}
+                >
+                  <Play aria-hidden="true" className="size-6" />
+                  {pending ? "Memulai…" : "Mulai"}
+                </Button>
+              </>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {upcoming.length > 0 ? (
+        <section aria-label="Antrean berikutnya" className="space-y-2">
+          <h2 className="px-1 text-sm font-bold text-slate-700">Setelah ini</h2>
+          <ol className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+            {upcoming.map((match) => (
+              <li key={match.id} className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3 text-sm">
+                <span className="w-14 font-bold tabular-nums text-slate-900">{timeOf(match.scheduledAt).replace("Jam belum ditentukan", "–")}</span>
+                <span className="min-w-0">
+                  <span className="block truncate font-medium text-slate-900">
+                    {match.context.homeTeam?.displayName ?? "Belum ditentukan"} vs {match.context.awayTeam?.displayName ?? "Belum ditentukan"}
+                  </span>
+                  <span className="block truncate text-xs text-slate-500">
+                    {match.context.category.name} · {matchTitle(match)}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function matchTitle(match: ScorerMatchSummary) {
+  return match.kind === "RUBBER" && match.context.tie
+    ? `${match.context.tie.roundLabel} · ${rubberTitle(match)}`
+    : match.roundLabel;
+}
+
+function Teams({ match }: { match: ScorerMatchSummary }) {
+  const lineup = match.context.lineup;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl bg-slate-50 p-4 text-center">
+      <div className="min-w-0 break-words">
+        <p className="font-bold text-slate-900">{match.context.homeTeam?.displayName ?? "Belum ditentukan"}</p>
+        {lineup ? <p className="mt-1 text-xs text-slate-500">{lineup.home.join(" / ")}</p> : null}
+        {match.status === "IN_PROGRESS" ? <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">{match.homeSetsWon}</p> : null}
+      </div>
+      <span className="text-xs font-semibold uppercase text-slate-400">vs</span>
+      <div className="min-w-0 break-words">
+        <p className="font-bold text-slate-900">{match.context.awayTeam?.displayName ?? "Belum ditentukan"}</p>
+        {lineup ? <p className="mt-1 text-xs text-slate-500">{lineup.away.join(" / ")}</p> : null}
+        {match.status === "IN_PROGRESS" ? <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">{match.awaySetsWon}</p> : null}
+      </div>
+    </div>
+  );
+}

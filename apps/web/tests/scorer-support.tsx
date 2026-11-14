@@ -1,6 +1,6 @@
 import type { ScorerMatch, ScorerMatchSummary, User } from '@tournament/contracts';
-import { render } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import { render, type RenderOptions } from '@testing-library/react';
+import type { ReactElement, ReactNode } from 'react';
 
 import { AuthProvider } from '@/components/auth/auth-provider';
 import { RealtimeProvider } from '@/components/realtime/realtime-provider';
@@ -46,4 +46,24 @@ export function renderAsScorer(ui: ReactElement) {
 
 export function collection<T>(data: T[]) {
   return { data, meta: { requestId: 'request-1', pagination: { page: 1, pageSize: Math.max(1, data.length), total: data.length, totalPages: data.length === 0 ? 0 : 1 } } };
+}
+
+/** The tournament and court a court phone can pick; matches the fixtures' context. */
+export const scorerCourts = [{
+  id: 'tournament-1', name: 'City Open', slug: 'city-open', timezone: 'Asia/Jakarta',
+  courts: [{ id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE' as const }],
+}];
+
+/** Sets this phone up for court 1, as the court picker would. */
+export function onCourtOne() {
+  window.localStorage.setItem('scorer-court', JSON.stringify({ tournamentId: 'tournament-1', courtId: 'court-1' }));
+}
+
+function AppProviders({ children }: { children: ReactNode }) {
+  return <AuthProvider initialSession={{ accessToken: 'token', user: scorerUser }}><RealtimeProvider>{children}</RealtimeProvider></AuthProvider>;
+}
+
+/** Renders inside the providers the root layout gives every page; `rerender` keeps them. */
+export function renderWithProviders(ui: ReactElement, options?: Omit<RenderOptions, 'wrapper'>) {
+  return render(ui, { wrapper: AppProviders, ...options });
 }

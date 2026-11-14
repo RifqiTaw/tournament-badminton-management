@@ -33,6 +33,6 @@ export const apiEndpoints = {
     match: (id: string) => `/public/matches/${encodeURIComponent(id)}`,
   },
   scorer: {
-    assignedMatches: '/scorer/matches/assigned',
+    courts: '/scorer/courts',
   },
 } as const;

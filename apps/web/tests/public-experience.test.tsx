@@ -1,9 +1,11 @@
 import type { BracketView as BracketViewData, CategoryDetail, CategoryStandings, Group, MatchDetail, MatchSummary, Stage, Team, TournamentDetail, TournamentSummary } from '@tournament/contracts';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { BracketView, CategoryCards, CategoryHeader, CategoryOverview, GroupsView, MatchDetailView, PublicMatches, StandingsView, TournamentList, TournamentOverview } from '@/components/public/public-views';
 import { ErrorState, LoadingState } from '@/components/ui/states';
+
+import { renderWithProviders as render } from './scorer-support';
 
 const tournament: TournamentDetail = {
   id: 'event-1', slug: 'city-open', name: 'City Open', status: 'IN_PROGRESS', startDate: '2026-10-01', endDate: '2026-10-03', venue: 'Sports Hall', organizerName: 'Association', timezone: 'Asia/Makassar', description: 'Annual city championship', publishedAt: '2026-09-01T00:00:00.000Z', categoryCount: 1,
@@ -45,15 +47,17 @@ describe('public tournament experience', () => {
     if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
-  it('searches players and teams, combines court filters, and displays category links', () => {
+  it('searches players, teams and clubs without a court filter, and displays category links', () => {
     render(<PublicMatches matches={[scheduled, { ...scheduled, id: 'unassigned', courtId: null }]} teams={teams} courts={tournament.courts} slug={tournament.slug} categories={[category]} />);
     expect(screen.getAllByRole('link', { name: 'Open Singles' })[0]).toHaveAttribute('href', '/tournaments/city-open/category/category-1');
     const search = screen.getByRole('searchbox', { name: 'Cari pemain atau tim' });
     fireEvent.change(search, { target: { value: '  ALICE  ' } });
     expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
-    fireEvent.click(screen.getByRole('combobox', { name: 'Lapangan' }));
-    fireEvent.click(screen.getByRole('option', { name: 'Belum ditentukan' }));
-    expect(screen.getByRole('link', { name: 'Detail pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/unassigned');
+    expect(screen.queryByRole('combobox', { name: 'Lapangan' })).not.toBeInTheDocument();
+    expect(screen.getAllByText('Alice')).toHaveLength(2);
+    expect(screen.getAllByText('North Club')).toHaveLength(2);
+    fireEvent.change(search, { target: { value: 'North Club' } });
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
     fireEvent.change(search, { target: { value: 'nobody' } });
     expect(screen.getByText('Tidak ada pertandingan yang cocok')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Reset filter' }));
@@ -81,9 +85,32 @@ describe('public tournament experience', () => {
     ];
     render(<PublicMatches matches={matches} teams={teams} courts={tournament.courts} slug={tournament.slug} mode={mode} timezone="Asia/Makassar" />);
     expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop())).toEqual(['early', 'same-time', 'late', 'next-day', 'no-time']);
-    expect(screen.getAllByText('08.00')).toHaveLength(3);
-    expect(screen.getByText('12.00')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { name: 'Pukul 08.00' })).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Pukul 12.00' })).toBeInTheDocument();
     expect(matches[0].id).toBe('no-time');
+  });
+
+  it('combines category, local day and status filters across grid and list while retaining filters after refresh', () => {
+    const other = { ...category, id: 'category-2', name: 'Mixed Doubles' };
+    const live: MatchSummary = { ...scheduled, id: 'local-next-day', status: 'IN_PROGRESS', categoryId: other.id, scheduledAt: '2026-10-01T17:00:00Z' };
+    const renderMatches = (items: MatchSummary[]) => <PublicMatches matches={items} teams={teams} courts={tournament.courts} slug={tournament.slug} categories={[category, other]} timezone="Asia/Makassar" />;
+    const { rerender } = render(renderMatches([scheduled, completed, live]));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Mixed Doubles' } });
+    expect(screen.getByRole('status')).toHaveTextContent('Menampilkan 1 dari 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filter' }));
+    fireEvent.change(screen.getByLabelText('Kategori'), { target: { value: other.id } });
+    fireEvent.change(screen.getByLabelText('Hari pertandingan'), { target: { value: '2026-10-02' } });
+    fireEvent.change(screen.getByLabelText('Status pertandingan'), { target: { value: 'IN_PROGRESS' } });
+    expect(screen.getByRole('link', { name: 'Detail pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/local-next-day');
+    fireEvent.click(screen.getByRole('button', { name: 'List' }));
+    expect(screen.getByRole('button', { name: 'List' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('link', { name: /Detail pertandingan/ })).toHaveAttribute('href', '/tournaments/city-open/matches/local-next-day');
+    rerender(renderMatches([scheduled, completed, { ...live, status: 'COMPLETED' }]));
+    expect(screen.getByText('Tidak ada pertandingan yang cocok')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Status pertandingan'), { target: { value: 'COMPLETED' } });
+    expect(screen.getByRole('status')).toHaveTextContent('Menampilkan 1 dari 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(screen.getByRole('link', { name: 'Detail pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/local-next-day');
   });
 
   it('renders tournament discovery and its empty state', () => {

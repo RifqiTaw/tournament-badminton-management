@@ -1,0 +1,39 @@
+import type { MatchSummary } from '@tournament/contracts';
+
+import { isTie, scoreOf, showsScore } from './team-tie';
+
+export interface LiveScoreFields {
+  status: MatchSummary['status'];
+  /** "2–1", or "2–1 partai" for a tie; null while there is nothing to show. */
+  score: string | null;
+  /** Points per game; empty for walkovers, ties and relays. */
+  sets: { home: number; away: number; live: boolean }[];
+  winner: 'home' | 'away' | null;
+}
+
+/** List cards print a score once there is one: results, and every match while it is live. */
+export const hasCardScore = (match: MatchSummary): boolean =>
+  showsScore(match) || (match.status === 'IN_PROGRESS' && match.resultType !== 'WALKOVER');
+
+/**
+ * The score-bearing fields of a public match card. Shared by the server render and the
+ * browser, which patches a single card in place when that match changes rather than
+ * re-rendering the whole page for every rally.
+ */
+export function liveScoreFields(match: MatchSummary): LiveScoreFields {
+  const { home, away } = scoreOf(match);
+  return {
+    status: match.status,
+    score: hasCardScore(match) ? `${home}–${away}${isTie(match) ? ' partai' : ''}` : null,
+    sets:
+      match.resultType === 'WALKOVER' || isTie(match) || match.relay
+        ? []
+        : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
+    winner:
+      match.winnerTeamId && match.winnerTeamId === match.homeTeamId
+        ? 'home'
+        : match.winnerTeamId && match.winnerTeamId === match.awayTeamId
+          ? 'away'
+          : null,
+  };
+}

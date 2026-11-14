@@ -818,6 +818,12 @@ export const matches = pgTable(
     awaySetsWon: smallint('away_sets_won').notNull().default(0),
     scoringRulesSnapshot: jsonb('scoring_rules_snapshot').notNull(),
     assignedScorerId: uuid('assigned_scorer_id').references(() => users.id, { onDelete: 'set null' }),
+    /**
+     * The scorer device (a random id kept by the browser) scoring this match. Every
+     * court phone shares one community account, so the device — not the user — is
+     * what keeps two phones from scoring the same match (migration 0016).
+     */
+    scorerDeviceId: text('scorer_device_id'),
     revision: integer('revision').notNull().default(0),
     // TEAM NORMAL (migration 0014). A TIE is the fixture that occupies the group slot
     // or bracket slot and advances; its RUBBERs are the matches actually scored, and
