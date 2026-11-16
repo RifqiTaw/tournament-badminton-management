@@ -16,6 +16,7 @@ import { useState, type DragEvent, type ReactNode } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
+import { FixtureOrderEditor } from "@/components/admin/fixture-order-editor";
 import { selectClassName } from "@/components/admin/form-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -300,6 +301,17 @@ function GroupStagePanel({
         ) : structure.data && structure.data.groups.length > 0 ? (
           <>
             <GroupsView groups={structure.data.groups} teamNames={teamNames} />
+            {stage.status === "ACTIVE" &&
+            stage.configSnapshot?.groupStage.orderingMethod === "MANUAL" ? (
+              <FixtureOrderEditor
+                api={api}
+                stageId={stage.id}
+                matches={structure.data.matches}
+                groups={structure.data.groups}
+                teamNames={teamNames}
+                onSaved={() => structure.reload()}
+              />
+            ) : null}
             <FixturesView
               matches={structure.data.matches}
               teamNames={teamNames}
@@ -896,6 +908,8 @@ function BracketPlacementBoard({
       return { qualification, groupNames: new Map(), size: 0 };
     const preview = await adminApi.stages.previewBracket(api, stage.id, {
       seedingStrategy: "RANDOM",
+      // Only the size is wanted here; a manual bye policy would need picks first.
+      byePolicy: "TOP_SEEDS",
       drawSeed: 1,
     });
     return {
@@ -905,6 +919,7 @@ function BracketPlacementBoard({
     };
   }, [api, category.id, groupStageId, stage.id]);
   const [board, setBoard] = useState<Record<number, string | null>>({});
+  const [byePicks, setByePicks] = useState<string[]>([]);
   const [hoverSlot, setHoverSlot] = useState<number | null | undefined>(
     undefined,
   );
@@ -941,6 +956,19 @@ function BracketPlacementBoard({
     (qualifier) => slotOf(qualifier.teamId) === null,
   );
   const slots = Array.from({ length: size }, (_, index) => index + 1);
+  const byeCount = Math.max(0, size - qualifiers.length);
+  const byePolicy = category.configuration.knockout.byePolicy ?? "TOP_SEEDS";
+  const picksByes = byePolicy === "MANUAL" && byeCount > 0;
+
+  function toggleBye(teamId: string) {
+    setByePicks((current) =>
+      current.includes(teamId)
+        ? current.filter((id) => id !== teamId)
+        : current.length >= byeCount
+          ? current
+          : [...current, teamId],
+    );
+  }
 
   /**
    * Moves a team into a slot. A team already in that slot swaps into the slot the
@@ -970,11 +998,24 @@ function BracketPlacementBoard({
         : configured === "MANUAL"
           ? "CROSS_GROUP"
           : configured;
+    if (picksByes && byePicks.length !== byeCount) {
+      await mutation.run(
+        () =>
+          Promise.reject(
+            new Error(
+              `Pilih ${byeCount} tim penerima bye dulu (baru ${byePicks.length}).`,
+            ),
+          ),
+        "",
+      );
+      return;
+    }
     const preview = await mutation.run(
       () =>
         adminApi.stages.previewBracket(api, stage.id, {
           seedingStrategy,
           drawSeed: randomSeed(),
+          ...(picksByes ? { byeTeamIds: byePicks } : {}),
         }),
       strategy === "RANDOM"
         ? "Bagan acak sudah dipasang — seret untuk menyesuaikan, lalu buat bagan."
@@ -1115,6 +1156,54 @@ function BracketPlacementBoard({
           </Button>
         </div>
       </div>
+      {byeCount > 0 ? (
+        picksByes ? (
+          <div className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
+            <div>
+              <p className="text-sm font-semibold text-amber-900">
+                Pilih penerima bye ({byePicks.length}/{byeCount})
+              </p>
+              <p className="mt-1 text-xs text-amber-800">
+                Aturan bye kategori ini manual. Tim yang dipilih langsung lolos ke
+                babak berikutnya. Pilih dulu, lalu tekan Otomatis atau Acak.
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {qualifiers.map((qualifier) => {
+                const picked = byePicks.includes(qualifier.teamId);
+                return (
+                  <button
+                    key={qualifier.teamId}
+                    type="button"
+                    aria-pressed={picked}
+                    disabled={!picked && byePicks.length >= byeCount}
+                    onClick={() => toggleBye(qualifier.teamId)}
+                    className={cn(
+                      "min-h-10 rounded-full border px-3 py-1.5 text-left text-xs disabled:opacity-40",
+                      picked
+                        ? "border-amber-500 bg-amber-500 font-semibold text-white"
+                        : "border-amber-200 bg-white text-slate-700",
+                    )}
+                  >
+                    {teamNames.get(qualifier.teamId) ?? qualifier.teamId}
+                    <span className={picked ? "text-amber-50" : "text-slate-400"}>
+                      {" · "}
+                      {qualifierLabel(qualifier, groupNames)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-slate-600">
+            {byeCount} tim mendapat bye —{" "}
+            {byePolicy === "RANDOM"
+              ? "dipilih acak saat menekan Otomatis atau Acak."
+              : "diberikan ke unggulan teratas."}
+          </p>
+        )
+      ) : null}
       <div className="grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
         <DropColumn
           title={`Tim lolos yang belum ditempatkan (${unplaced.length})`}

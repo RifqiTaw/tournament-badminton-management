@@ -2,6 +2,7 @@ import type {
   CreateStagePlanRequest,
   ExecuteDrawRequest,
   GenerateBracketRequest,
+  ReorderGroupFixturesRequest,
   ResetStageRequest,
   UpdateBracketSlotRequest,
   UpdateGroupMembershipsRequest,
@@ -85,6 +86,33 @@ export function createStageService(context: ApplicationContext, standings: Stand
     return row;
   }
 
+  /**
+   * Numbers a group stage's fixtures in play order; a tie's rubbers share its number.
+   *
+   * Without an explicit order, fixtures go round by round across all groups (round 1
+   * of every group, then round 2, …). Numbering group by group instead put a group's
+   * round 1 and round 2 side by side, and auto-scheduling — which follows these
+   * numbers — then booked one team on two courts at once.
+   */
+  async function renumberGroupFixtures(transaction: Transaction, stageId: string, order?: readonly string[]) {
+    const rows = await transaction
+      .select({ id: matches.id, roundNumber: matches.roundNumber, matchNumber: matches.matchNumber, groupOrder: groups.displayOrder })
+      .from(matches)
+      .innerJoin(groups, eq(groups.id, matches.groupId))
+      .where(and(eq(matches.stageId, stageId), ne(matches.kind, 'RUBBER')));
+    if (rows.length === 0) return;
+    const ordered = order === undefined
+      ? [...rows].sort((a, b) => a.roundNumber - b.roundNumber || a.groupOrder - b.groupOrder || a.matchNumber - b.matchNumber)
+      : order.map((id) => rows.find((row) => row.id === id)!);
+    const first = Math.min(...rows.map((row) => row.matchNumber));
+    for (const [index, row] of ordered.entries()) {
+      const matchNumber = first + index;
+      if (row.matchNumber === matchNumber) continue;
+      await transaction.update(matches).set({ matchNumber, updatedAt: context.now().toISOString() }).where(eq(matches.id, row.id));
+      await transaction.update(matches).set({ matchNumber }).where(eq(matches.parentMatchId, row.id));
+    }
+  }
+
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
     if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
@@ -158,6 +186,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
       size: sizing.size,
       strategy,
       rng: createSeededRng(seed),
+      byePolicy: input.byePolicy ?? configuration.knockout.byePolicy,
+      ...(input.byeTeamIds === undefined ? {} : { byeTeamIds: input.byeTeamIds }),
       ...(input.manualPlacement === undefined ? {} : { manualPlacement: new Map(Object.entries(input.manualPlacement).map(([slot, teamId]) => [Number(slot), teamId])) }),
     }));
     const structure = unwrapDomain(generateBracketStructure(sizing.size, { thirdPlaceMatch: configuration.knockout.thirdPlaceMatch }));
@@ -262,6 +292,8 @@ export function createStageService(context: ApplicationContext, standings: Stand
             })), planned.rubbers, context.id));
           }
         }
+        // Both orderings start round by round; a manual order is then the organiser's edit.
+        await renumberGroupFixtures(transaction, stageId);
         await transaction.update(tournamentCategories).set({ status: 'GROUP_STAGE', updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
         await writeAudit(context, transaction, actor, { action: 'ACTIVATE', entityType: 'STAGE', entityId: stageId, tournamentId: planned.category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, requestId });
         return { stage: stageDto(after), draw: planned.result };
@@ -361,10 +393,37 @@ export function createStageService(context: ApplicationContext, standings: Stand
           roundNumber: fixture.roundNumber, roundLabel: `Putaran ${fixture.roundNumber}`, matchNumber: matchNumber++,
           homeTeamId: fixture.homeTeamId, awayTeamId: fixture.awayTeamId, scoringRulesSnapshot: configuration.scoring,
         })), rubbers, context.id));
+        // Automatic order re-interleaves the regenerated group; a manual order keeps the
+        // organiser's sequence and appends the new fixtures for them to place.
+        if (configuration.groupStage.orderingMethod !== 'MANUAL') await renumberGroupFixtures(transaction, group.stageId);
         await writeAudit(context, transaction, actor, { action: 'UPDATE_MEMBERSHIPS', entityType: 'GROUP', entityId: groupId, tournamentId: category.tournamentId, categoryId: group.categoryId, afterState: input.memberships, reason: input.reason, requestId });
       });
       await context.realtime.categoryChanged(group.categoryId);
       return this.groups(group.stageId);
+    },
+
+    /** Sets the play order of a manually ordered group stage's fixtures. */
+    async reorderFixtures(stageId: string, input: ReorderGroupFixturesRequest, actor: Principal, requestId?: string) {
+      const stage = await loadStage(stageId);
+      if (stage.type !== 'GROUP') fail('INVALID_STATE_TRANSITION', 'Urutan pertandingan hanya untuk fase grup');
+      if (stage.status !== 'ACTIVE') fail('INVALID_STATE_TRANSITION', 'Aktifkan fase grup dulu; urutan disusun dari pertandingan yang sudah dibuat');
+      const configuration = stage.configSnapshot as TournamentConfiguration | null;
+      if (configuration?.groupStage.orderingMethod !== 'MANUAL') {
+        fail('INVALID_STATE_TRANSITION', 'Urutan jadwal grup kategori ini "Otomatis". Ubah ke "Manual" di Format & aturan untuk menyusunnya sendiri.');
+      }
+      const category = await loadCategory(stage.categoryId);
+      await context.db.transaction(async (transaction) => {
+        await transaction.select({ id: stages.id }).from(stages).where(eq(stages.id, stageId)).for('update');
+        const fixtures = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.stageId, stageId), ne(matches.kind, 'RUBBER')));
+        const known = new Set(fixtures.map((fixture) => fixture.id));
+        if (input.matchIds.length !== known.size || input.matchIds.some((id) => !known.has(id))) {
+          fail('VALIDATION_FAILED', 'Urutan harus memuat setiap pertandingan fase grup tepat sekali. Muat ulang lalu susun lagi.', { expected: known.size, received: input.matchIds.length });
+        }
+        await renumberGroupFixtures(transaction, stageId, input.matchIds);
+        await writeAudit(context, transaction, actor, { action: 'REORDER_FIXTURES', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: stage.categoryId, afterState: input.matchIds, requestId });
+      });
+      await context.realtime.categoryChanged(stage.categoryId);
+      return { reordered: input.matchIds.length };
     },
 
     async previewBracket(stageId: string, input: GenerateBracketRequest) {
@@ -397,7 +456,10 @@ export function createStageService(context: ApplicationContext, standings: Stand
         await transaction.insert(brackets).values(records.bracket);
         await transaction.insert(bracketRounds).values([...records.rounds]);
         await transaction.insert(bracketSlots).values([...records.slots]);
-        let matchNumber = 1;
+        // Knockout numbering continues after the group stage, so "Partai #1" never
+        // names two different matches of the same category.
+        const numbered = await transaction.select({ value: max(matches.matchNumber) }).from(matches).where(eq(matches.categoryId, planned.stage.categoryId));
+        let matchNumber = (numbered[0]?.value ?? 0) + 1;
         const matchRows: Array<typeof matches.$inferInsert> = [];
         for (let roundNumber = 1; roundNumber <= planned.bracket.roundCount; roundNumber += 1) {
           const sourceIds = matchSourceSlots(planned.bracket, roundNumber);
@@ -406,6 +468,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
             const opponent = planned.bracket.slots.find((slot) => slot.section === source?.section && slot.roundNumber === roundNumber && slot.slotIndex === (source?.slotIndex ?? 0) + 1);
             if (source === undefined || opponent === undefined) continue;
             if (roundNumber === 1 && (source.teamId === null || opponent.teamId === null)) continue;
+            // A later pairing fed by two empty positions (possible with manual placement)
+            // is a bye too: its team already moved on, so there is nothing to play.
+            if (source.isBye || opponent.isBye) continue;
             matchRows.push({
               id: context.id(),
               tournamentId: planned.category.tournamentId,

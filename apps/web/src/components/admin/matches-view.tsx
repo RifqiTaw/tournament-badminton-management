@@ -1,11 +1,18 @@
 "use client";
 
 import type { MatchSummary } from "@tournament/contracts";
-import { ArrowUpRight, CalendarDays, Clock3, MapPin, Swords } from "lucide-react";
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Clock3,
+  MapPin,
+  Swords,
+} from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
+import { AutoSchedulePanel } from "@/components/admin/auto-schedule-panel";
 import { errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
@@ -75,6 +82,7 @@ export function MatchesView() {
   const tournamentId = searchParams.get("tournamentId") ?? undefined;
   const categoryId = searchParams.get("categoryId") ?? undefined;
   const [status, setStatus] = useState("");
+  const [shownCategory, setShownCategory] = useState("");
   const hasFilter = tournamentId !== undefined || categoryId !== undefined;
   const resource = useAdminResource(async () => {
     if (!hasFilter) return null;
@@ -119,7 +127,31 @@ export function MatchesView() {
   return (
     <>
       {heading}
-      <div className="mb-5 max-w-xs">
+      {resource.data?.lookups ? (
+        <AutoSchedulePanel
+          tournamentId={resource.data.lookups.tournamentId}
+          onSaved={() => void resource.reload()}
+        />
+      ) : null}
+      <div className="mb-5 grid max-w-xl gap-4 sm:grid-cols-2">
+        {categoryId === undefined ? (
+          <Field label="Filter kategori">
+            <select
+              className={selectClassName}
+              value={shownCategory}
+              onChange={(event) => setShownCategory(event.target.value)}
+            >
+              <option value="">Semua kategori</option>
+              {[...(resource.data?.lookups?.categories ?? [])].map(
+                ([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ),
+              )}
+            </select>
+          </Field>
+        ) : null}
         <Field label="Filter status">
           <select
             className={selectClassName}
@@ -145,7 +177,13 @@ export function MatchesView() {
         <EmptyState title="Tidak ada pertandingan" />
       ) : (
         <MatchTable
-          matches={resource.data.matches}
+          matches={
+            shownCategory
+              ? resource.data.matches.filter(
+                  (match) => match.categoryId === shownCategory,
+                )
+              : resource.data.matches
+          }
           lookups={resource.data.lookups}
         />
       )}
@@ -164,20 +202,38 @@ function MatchTable({
     id === null
       ? "Belum ditentukan"
       : (lookups?.teams.get(id) ?? "Tim tidak dikenal");
-  const sorted = [...matches].sort((a, b) =>
-    (a.scheduledAt ?? "9999").localeCompare(b.scheduledAt ?? "9999"),
+  // By time first; within the same time (or none yet), by category in the tournament's
+  // order and then by match number, so unscheduled matches read in playing order.
+  const categoryOrder = new Map(
+    [...(lookups?.categories.keys() ?? [])].map((id, index) => [id, index]),
+  );
+  const sorted = [...matches].sort(
+    (a, b) =>
+      (a.scheduledAt ?? "9999").localeCompare(b.scheduledAt ?? "9999") ||
+      (categoryOrder.get(a.categoryId) ?? 999) -
+        (categoryOrder.get(b.categoryId) ?? 999) ||
+      (a.matchNumber ?? 0) - (b.matchNumber ?? 0),
   );
   return (
     <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
         <div className="flex items-start gap-3">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700"><Swords aria-hidden="true" className="size-5" /></span>
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+            <Swords aria-hidden="true" className="size-5" />
+          </span>
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Daftar pertandingan</h2>
-            <p className="mt-1 text-xs leading-relaxed text-slate-500">Diurutkan dari jadwal paling awal. Pertandingan tanpa jadwal ada di bagian akhir.</p>
+            <h2 className="text-lg font-semibold text-slate-900">
+              Daftar pertandingan
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">
+              Diurutkan dari jadwal paling awal, lalu per kategori dan nomor
+              partai. Pertandingan tanpa jadwal ada di bagian akhir.
+            </p>
           </div>
         </div>
-        <Badge variant="outline" className="bg-white">{matches.length} pertandingan</Badge>
+        <Badge variant="outline" className="bg-white">
+          {matches.length} pertandingan
+        </Badge>
       </div>
       <CardContent className="p-0">
         <Table className="min-w-[850px]">
@@ -192,39 +248,56 @@ function MatchTable({
           </TableHeader>
           <TableBody>
             {sorted.map((match) => (
-              <TableRow key={match.id} className={match.status === "IN_PROGRESS" ? "bg-sky-50/40 hover:bg-sky-50/70" : undefined}>
+              <TableRow
+                key={match.id}
+                className={
+                  match.status === "IN_PROGRESS"
+                    ? "bg-sky-50/40 hover:bg-sky-50/70"
+                    : undefined
+                }
+              >
                 <TableCell className="w-48 align-top">
                   <p className="font-semibold leading-relaxed text-slate-900">
                     {lookups?.categories.get(match.categoryId) ?? "Kategori"}
                   </p>
                   <p className="mt-2 text-xs text-slate-500">
+                    {match.matchNumber ? `#${match.matchNumber} · ` : ""}
                     {match.roundLabel}
                     {isTie(match) ? " · beregu" : ""}
                   </p>
                 </TableCell>
                 <TableCell className="min-w-64 max-w-96">
                   <div className="rounded-xl border border-slate-200/80 bg-white px-3 py-2.5 shadow-sm">
-                  <p
-                    className={
-                      match.winnerTeamId === match.homeTeamId &&
-                      match.winnerTeamId !== null
-                        ? "break-words font-semibold leading-relaxed text-brand-700"
-                        : "break-words font-medium leading-relaxed text-slate-700"
-                    }
-                  >
-                    {team(match.homeTeamId)}
-                  </p>
-                  <div aria-hidden="true" className="my-1.5 flex items-center gap-2"><span className="h-px flex-1 bg-slate-100" /><span className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">vs</span><span className="h-px flex-1 bg-slate-100" /></div>
-                  <p
-                    className={
-                      match.winnerTeamId === match.awayTeamId &&
-                      match.winnerTeamId !== null
-                        ? "break-words font-semibold leading-relaxed text-brand-700"
-                        : "break-words font-medium leading-relaxed text-slate-700"
-                    }
-                  >
-                    {team(match.awayTeamId)}
-                  </p>
+                    <p
+                      className={
+                        match.winnerTeamId === match.homeTeamId &&
+                        match.winnerTeamId !== null
+                          ? "break-words font-semibold leading-relaxed text-brand-700"
+                          : "break-words font-medium leading-relaxed text-slate-700"
+                      }
+                    >
+                      {team(match.homeTeamId)}
+                    </p>
+                    <div
+                      aria-hidden="true"
+                      className="my-1.5 flex items-center gap-2"
+                    >
+                      <span className="h-px flex-1 bg-slate-100" />
+                      <span className="text-[9px] font-semibold uppercase tracking-widest text-slate-400">
+                        vs
+                      </span>
+                      <span className="h-px flex-1 bg-slate-100" />
+                    </div>
+                    <p
+                      className={
+                        match.winnerTeamId === match.awayTeamId &&
+                        match.winnerTeamId !== null
+                          ? "break-words font-semibold leading-relaxed text-brand-700"
+                          : "break-words font-medium leading-relaxed text-slate-700"
+                      }
+                    >
+                      {team(match.awayTeamId)}
+                    </p>
                   </div>
                 </TableCell>
                 <TableCell>
@@ -249,10 +322,30 @@ function MatchTable({
                 <TableCell className="min-w-44">
                   {match.scheduledAt ? (
                     <div className="space-y-1.5">
-                      <p className="flex items-center gap-2 text-xs text-slate-500"><CalendarDays aria-hidden="true" className="size-3.5 shrink-0" />{new Date(match.scheduledAt).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}</p>
-                      <p className="flex items-center gap-2 font-semibold tabular-nums text-slate-900"><Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-slate-400" />{new Date(match.scheduledAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</p>
+                      <p className="flex items-center gap-2 text-xs text-slate-500">
+                        <CalendarDays
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0"
+                        />
+                        {new Date(match.scheduledAt).toLocaleDateString(
+                          "id-ID",
+                          { day: "numeric", month: "short", year: "numeric" },
+                        )}
+                      </p>
+                      <p className="flex items-center gap-2 font-semibold tabular-nums text-slate-900">
+                        <Clock3
+                          aria-hidden="true"
+                          className="size-3.5 shrink-0 text-slate-400"
+                        />
+                        {new Date(match.scheduledAt).toLocaleTimeString(
+                          "id-ID",
+                          { hour: "2-digit", minute: "2-digit" },
+                        )}
+                      </p>
                     </div>
-                  ) : <p className="text-xs text-slate-500">Belum dijadwalkan</p>}
+                  ) : (
+                    <p className="text-xs text-slate-500">Belum dijadwalkan</p>
+                  )}
                   <p className="mt-2 flex items-center gap-2 text-xs text-slate-500">
                     <MapPin aria-hidden="true" className="size-3.5 shrink-0" />
                     {match.courtId
@@ -261,7 +354,12 @@ function MatchTable({
                   </p>
                 </TableCell>
                 <TableCell className="text-right">
-                  <Button asChild size="sm" variant="outline" className="min-h-10 gap-2 rounded-xl border-brand-200 bg-white text-brand-800 shadow-sm hover:bg-brand-50">
+                  <Button
+                    asChild
+                    size="sm"
+                    variant="outline"
+                    className="min-h-10 gap-2 rounded-xl border-brand-200 bg-white text-brand-800 shadow-sm hover:bg-brand-50"
+                  >
                     <Link
                       href={`/admin/matches/${match.id}${lookups ? `?tournamentId=${encodeURIComponent(lookups.tournamentId)}` : ""}`}
                     >
@@ -274,7 +372,9 @@ function MatchTable({
             ))}
           </TableBody>
         </Table>
-        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:hidden">Geser tabel untuk melihat jadwal dan tombol kelola.</p>
+        <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:hidden">
+          Geser tabel untuk melihat jadwal dan tombol kelola.
+        </p>
       </CardContent>
     </Card>
   );

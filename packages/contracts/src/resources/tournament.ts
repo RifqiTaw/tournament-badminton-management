@@ -56,6 +56,48 @@ export type UpdateCourtRequest = z.infer<typeof updateCourtRequestSchema>;
 // Tournament
 // ---------------------------------------------------------------------------
 
+/** The Indonesian time zones an organiser picks from, as IANA names. */
+export const TOURNAMENT_TIME_ZONES = [
+  { id: 'Asia/Jakarta', label: 'WIB (Asia/Jakarta, UTC+7)' },
+  { id: 'Asia/Makassar', label: 'WITA (Asia/Makassar, UTC+8)' },
+  { id: 'Asia/Jayapura', label: 'WIT (Asia/Jayapura, UTC+9)' },
+] as const;
+
+const TIME_ZONE_ALIASES: Record<string, string> = {
+  WIB: 'Asia/Jakarta',
+  WITA: 'Asia/Makassar',
+  WIT: 'Asia/Jayapura',
+};
+
+const isKnownTimeZone = (value: string): boolean => {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A time zone usable for formatting: the stored value when the platform knows it, the
+ * IANA name behind "WIB"/"WITA"/"WIT", and otherwise Asia/Jakarta — so a value typed
+ * before validation existed never crashes a page.
+ */
+export function resolveTimeZone(value: string | null | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  const aliased = TIME_ZONE_ALIASES[trimmed.toUpperCase()] ?? trimmed;
+  return aliased !== '' && isKnownTimeZone(aliased) ? aliased : 'Asia/Jakarta';
+}
+
+/** Accepts an IANA name or WIB/WITA/WIT, and stores the IANA name. */
+export const timeZoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .transform((value) => TIME_ZONE_ALIASES[value.toUpperCase()] ?? value)
+  .refine(isKnownTimeZone, { message: 'Zona waktu tidak dikenal. Pilih WIB, WITA, atau WIT.' });
+
 /** The public projection: never carries PII or internal configuration. */
 export const tournamentSummarySchema = z.object({
   id: entityIdSchema,
@@ -107,7 +149,7 @@ export const createTournamentRequestSchema = z
     endDate: isoDateSchema.optional(),
     venue: z.string().max(200).optional(),
     organizerName: z.string().max(200).optional(),
-    timezone: z.string().min(1).max(64).default('Asia/Jakarta'),
+    timezone: timeZoneSchema.default('Asia/Jakarta'),
     /** Omitted means the application layer picks one and records it. */
     drawSeed: drawSeedSchema.optional(),
   })
@@ -128,7 +170,7 @@ export const updateTournamentRequestSchema = z
     endDate: isoDateSchema.optional(),
     venue: z.string().max(200).optional(),
     organizerName: z.string().max(200).optional(),
-    timezone: z.string().min(1).max(64).optional(),
+    timezone: timeZoneSchema.optional(),
     matchDurationMinutes: matchDurationMinutesSchema.optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {

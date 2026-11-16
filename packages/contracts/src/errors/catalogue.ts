@@ -282,6 +282,18 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'The court is marked unavailable and cannot take matches',
     retryable: true,
   },
+  PLAYER_ALREADY_REGISTERED: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'A player is already registered in this category',
+    retryable: false,
+  },
+  SCORE_CONFLICT: {
+    status: 409,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'The live score changed on the server since the scorer last synced',
+    retryable: false,
+  },
   MATCH_LOCKED_BY_DEVICE: {
     status: 409,
     category: ErrorCategory.STATE_CONFLICT,

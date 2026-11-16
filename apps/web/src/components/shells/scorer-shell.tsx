@@ -21,7 +21,7 @@ export function ScorerShell({ children }: { children: ReactNode }) {
             </span>
             <div className="min-w-0">
               <p className="truncate font-bold text-slate-950">
-                Meja skor
+                Wasit
               </p>
               <p className="hidden truncate text-xs text-slate-500 sm:block">
                 Skor langsung tersimpan

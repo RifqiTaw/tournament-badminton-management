@@ -71,7 +71,7 @@ export const setRulesSchema = z.object({
 export const scoringRulesSchema = setRulesSchema
   .extend({
     bestOf: positiveIntSchema.refine((value) => value % 2 === 1, {
-      message: 'Jumlah gim (best of) harus ganjil',
+      message: 'Jumlah gim (best of) di bagian Penilaian harus ganjil: 1, 3, atau 5',
     }),
     decidingSetRules: setRulesSchema.nullable(),
     walkoverPolicy: walkoverPolicySchema,
@@ -138,7 +138,7 @@ export const qualificationConfigurationSchema = z
 export const roundScoringOverrideSchema = z.object({
   roundNumber: positiveIntSchema,
   bestOf: positiveIntSchema
-    .refine((value) => value % 2 === 1, { message: 'Jumlah gim (best of) harus ganjil' })
+    .refine((value) => value % 2 === 1, { message: 'Best of di "Aturan skor per babak" harus ganjil: 1, 3, atau 5' })
     .optional(),
   pointsToWin: positiveIntSchema.optional(),
   winBy: positiveIntSchema.optional(),

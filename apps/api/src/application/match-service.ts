@@ -3,6 +3,7 @@ import type { RelayCommandRequest } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
+  AutoScheduleTournamentOptions,
   CorrectMatchRequest,
   ListMatchesQuery,
   ScheduleMatchRequest,
@@ -22,7 +23,9 @@ import {
   persistRelayState,
   players,
   communityMemberships,
+  stages,
   standingsSnapshots,
+  teamMembers,
   teamRosterMembers,
   teams,
   tournamentCategories,
@@ -47,6 +50,7 @@ import { toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { readSnapshot } from './player-directory-service.js';
+import { planSchedule } from './schedule-planner.js';
 import {
   OPEN_MATCH_STATUSES,
   assertRubberCanStart,
@@ -71,6 +75,8 @@ export function matchSummary(row: typeof matches.$inferSelect) {
     bracketSlotId: row.bracketSlotId,
     roundNumber: row.roundNumber,
     roundLabel: row.roundLabel,
+    matchNumber: row.matchNumber,
+    updatedAt: toIsoStringOrNull(row.updatedAt) ?? undefined,
     homeTeamId: row.homeTeamId,
     awayTeamId: row.awayTeamId,
     courtId: row.courtId,
@@ -365,6 +371,7 @@ export function createMatchService(context: ApplicationContext) {
     audit?: { action: string; reason: string; requestId?: string | undefined },
     scorerView = false,
     device?: string,
+    guard?: (row: typeof matches.$inferSelect, sets: (typeof matchSets.$inferSelect)[]) => 'noop' | void,
   ) {
     const current = await loadMatch(id);
     const isCommunityAdmin = await assertScorerAccess(principal, current);
@@ -374,6 +381,7 @@ export function createMatchService(context: ApplicationContext) {
     }
     // Every other match touched in this transaction — the parent tie, cancelled rubbers.
     const related = new Set<string>();
+    let noop = false;
     const updated = await context.db.transaction(async (transaction) => {
       const now = context.now().toISOString();
       // Tie before rubber, on every path, so concurrent writes can never deadlock.
@@ -387,6 +395,12 @@ export function createMatchService(context: ApplicationContext) {
         fail('INVALID_MATCH_TRANSITION', 'Partai ini tidak bisa dibuka kembali karena pertandingan beregunya sudah selesai');
       }
       const setRows = await transaction.select().from(matchSets).where(eq(matchSets.matchId, id)).orderBy(asc(matchSets.setNumber));
+      // A court phone replays its queue after a dropped connection; a step that already
+      // landed is answered with the current state instead of an error.
+      if (guard?.(row, setRows) === 'noop') {
+        noop = true;
+        return row;
+      }
       if (setNumber !== undefined) {
         const active = setRows.find((set) => set.status === 'IN_PROGRESS');
         if (active?.setNumber !== setNumber) fail('INVALID_SCORE', 'Gim ini bukan gim yang sedang berjalan', { setNumber });
@@ -445,7 +459,7 @@ export function createMatchService(context: ApplicationContext) {
       return after;
     });
     // Published only after commit: HTTP stays authoritative, events only invalidate.
-    await context.realtime.matchChanged(id);
+    if (!noop) await context.realtime.matchChanged(id);
     for (const relatedId of related) await context.realtime.matchChanged(relatedId);
     return scorerView ? scorerDetail(updated) : detail(updated, isCommunityAdmin);
   }
@@ -588,8 +602,26 @@ export function createMatchService(context: ApplicationContext) {
     start(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'startMatch' }, expectedRevision, principal, undefined, undefined, true, device);
     },
-    startSet(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
-      return command(id, { type: 'startSet' }, expectedRevision, principal, undefined, undefined, true, device);
+    startSet(id: string, expectedRevision: number | undefined, principal: Principal, device?: string, intendedSetNumber?: number) {
+      // A replayed start of a set that already exists has nothing left to do.
+      const guard = intendedSetNumber === undefined ? undefined : (_row: unknown, sets: { setNumber: number }[]) => (sets.some((set) => set.setNumber === intendedSetNumber) ? 'noop' as const : undefined);
+      return command(id, { type: 'startSet' }, expectedRevision, principal, undefined, undefined, true, device, guard);
+    },
+    /**
+     * The court phone's live score for the set in play. The same score twice is one
+     * change, and it lands only while the server still holds the score this phone last
+     * synced: anything else means an organiser corrected it, and the server wins.
+     */
+    syncScore(id: string, setNumber: number, input: { homeScore: number; awayScore: number; previousHomeScore: number; previousAwayScore: number }, principal: Principal, device?: string) {
+      return command(id, { type: 'updateSetScore', setNumber, homeScore: input.homeScore, awayScore: input.awayScore }, undefined, principal, setNumber, undefined, true, device, (row, sets) => {
+        const set = sets.find((candidate) => candidate.setNumber === setNumber);
+        if (set === undefined) return undefined;
+        if (set.homeScore === input.homeScore && set.awayScore === input.awayScore) return 'noop';
+        if (set.status === 'IN_PROGRESS' && (set.homeScore !== input.previousHomeScore || set.awayScore !== input.previousAwayScore)) {
+          fail('SCORE_CONFLICT', `Skor gim ${setNumber} di server sudah diubah (${set.homeScore}-${set.awayScore}), kemungkinan dikoreksi panitia. Skor di HP disesuaikan dengan server.`, { setNumber, server: { homeScore: set.homeScore, awayScore: set.awayScore }, revision: row.revision });
+        }
+        return undefined;
+      });
     },
     updateScore(id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'updateSetScore', setNumber, homeScore, awayScore }, expectedRevision, principal, setNumber, undefined, true, device);
@@ -601,10 +633,11 @@ export function createMatchService(context: ApplicationContext) {
       return command(id, { type: 'undoLastPoint' }, expectedRevision, principal, setNumber, undefined, true, device);
     },
     completeSet(id: string, setNumber: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
-      return command(id, { type: 'completeSet' }, expectedRevision, principal, setNumber, undefined, true, device);
+      // A replayed completion of a set that already finished has nothing left to do.
+      return command(id, { type: 'completeSet' }, expectedRevision, principal, setNumber, undefined, true, device, (_row, sets) => (sets.some((set) => set.setNumber === setNumber && set.status === 'COMPLETED') ? 'noop' : undefined));
     },
     complete(id: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
-      return command(id, { type: 'completeMatch' }, expectedRevision, principal, undefined, undefined, true, device);
+      return command(id, { type: 'completeMatch' }, expectedRevision, principal, undefined, undefined, true, device, (row) => (row.status === 'COMPLETED' ? 'noop' : undefined));
     },
     walkover(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);
@@ -775,6 +808,108 @@ export function createMatchService(context: ApplicationContext) {
       await Promise.all([...rows.map((row) => row.id), ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
       const updated = await context.db.select().from(matches).where(and(eq(matches.categoryId, categoryId), ne(matches.kind, 'RUBBER'))).orderBy(asc(matches.scheduledAt), asc(matches.matchNumber));
       return Promise.all(updated.map((row) => matchSummaryWithRelay(context.db, row)));
+    },
+
+    /**
+     * Schedules the open matches of several categories over the chosen courts in one
+     * go (see schedule-planner). `save: false` only reports the plan.
+     */
+    async autoScheduleTournament(tournamentId: string, input: AutoScheduleTournamentOptions, save: boolean) {
+      const categoryRows = await context.db.select({ id: tournamentCategories.id }).from(tournamentCategories).where(and(eq(tournamentCategories.tournamentId, tournamentId), inArray(tournamentCategories.id, input.categoryIds)));
+      if (categoryRows.length !== input.categoryIds.length) fail('NOT_FOUND', 'Satu atau lebih kategori bukan milik turnamen ini');
+      const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, tournamentId), inArray(courts.id, input.courtIds), isNull(courts.deletedAt)));
+      if (courtRows.length !== input.courtIds.length) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
+      for (const courtId of input.courtIds) await assertCourtUsable(context.db, courtId);
+
+      // Every open, bookable match of the tournament: the ones to place, and the rest
+      // as fixed bookings the plan must work around.
+      const openRows = await context.db
+        .select({ match: matches, stageSequence: stages.sequence, stageType: stages.type })
+        .from(matches)
+        .leftJoin(stages, eq(stages.id, matches.stageId))
+        .where(and(eq(matches.tournamentId, tournamentId), ne(matches.kind, 'RUBBER'), inArray(matches.status, [...OPEN_STATUSES])));
+      const chosen = new Set(input.categoryIds);
+      const toPlace = openRows.filter(({ match }) =>
+        chosen.has(match.categoryId) &&
+        match.status !== 'IN_PROGRESS' &&
+        (input.scope === 'ALL_OPEN' || match.scheduledAt === null));
+      const placing = new Set(toPlace.map(({ match }) => match.id));
+
+      const teamIds = [...new Set(openRows.flatMap(({ match }) => [match.homeTeamId, match.awayTeamId]).filter((id): id is string => id !== null))];
+      const [pairMembers, rosterMembers] = teamIds.length === 0
+        ? [[], []]
+        : await Promise.all([
+          context.db.select({ teamId: teamMembers.teamId, playerId: teamMembers.playerId }).from(teamMembers).where(inArray(teamMembers.teamId, teamIds)),
+          context.db.select({ teamId: teamRosterMembers.teamId, playerId: teamRosterMembers.playerId }).from(teamRosterMembers).where(inArray(teamRosterMembers.teamId, teamIds)),
+        ]);
+      const playersOf = new Map<string, string[]>();
+      for (const member of [...pairMembers, ...rosterMembers]) {
+        playersOf.set(member.teamId, [...(playersOf.get(member.teamId) ?? []), member.playerId]);
+      }
+      // A team without known players still must not clash with itself.
+      const people = (row: typeof matches.$inferSelect) => [...new Set([row.homeTeamId, row.awayTeamId]
+        .filter((id): id is string => id !== null)
+        .flatMap((id) => playersOf.get(id) ?? [`team:${id}`]))];
+      const phaseOf = (sequence: number | null, type: string | null, roundNumber: number | null) =>
+        (sequence ?? 0) * 1000 + (type === 'KNOCKOUT' ? (roundNumber ?? 0) : 0);
+
+      const durationMs = input.matchDurationMinutes * 60_000;
+      const plan = planSchedule({
+        matches: toPlace.map(({ match, stageSequence, stageType }) => ({
+          id: match.id,
+          categoryId: match.categoryId,
+          matchNumber: match.matchNumber,
+          phase: phaseOf(stageSequence, stageType, match.roundNumber),
+          playerIds: people(match),
+        })),
+        categoryIds: input.categoryIds,
+        courtIds: input.courtIds,
+        startMs: new Date(input.startAt).getTime(),
+        durationMs,
+        bufferMs: input.bufferMinutes * 60_000,
+        restSlots: input.restSlots,
+        mode: input.mode,
+        ...(input.dailyWindowMinutes === undefined ? {} : { dayWindowMs: input.dailyWindowMinutes * 60_000 }),
+        external: openRows
+          .filter(({ match }) => !placing.has(match.id) && match.scheduledAt !== null)
+          .map(({ match, stageSequence, stageType }) => ({
+            courtId: match.courtId,
+            categoryId: match.categoryId,
+            phase: phaseOf(stageSequence, stageType, match.roundNumber),
+            startMs: new Date(match.scheduledAt!).getTime(),
+            playerIds: people(match),
+          })),
+      });
+      if (plan.unplaced.length > 0) fail('COURT_OCCUPIED',`${plan.unplaced.length} pertandingan tidak bisa dijadwalkan. Tambah lapangan atau kurangi jeda istirahat.`);
+
+      const byId = new Map(toPlace.map(({ match }) => [match.id, match]));
+      const assignments = plan.assignments.map((slot) => {
+        const match = byId.get(slot.matchId)!;
+        return { matchId: slot.matchId, categoryId: match.categoryId, matchNumber: match.matchNumber, courtId: slot.courtId, scheduledAt: new Date(slot.startMs).toISOString() };
+      });
+      const summary = {
+        assignments,
+        categories: input.categoryIds.map((categoryId) => {
+          const own = assignments.filter((item) => item.categoryId === categoryId).map((item) => item.scheduledAt).sort();
+          return { categoryId, matchCount: own.length, firstAt: own[0] ?? null, lastAt: own.at(-1) ?? null };
+        }),
+        endsAt: plan.assignments.length === 0 ? null : new Date(Math.max(...plan.assignments.map((slot) => slot.startMs)) + durationMs).toISOString(),
+        saved: save,
+      };
+      if (!save) return summary;
+
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        // Clash checks measure bookings by this length, so it has to match the plan.
+        await transaction.update(tournaments).set({ matchDurationMinutes: input.matchDurationMinutes, updatedAt: context.now().toISOString() }).where(eq(tournaments.id, tournamentId));
+        const cascaded: string[] = [];
+        for (const item of assignments) {
+          await transaction.update(matches).set({ courtId: item.courtId, scheduledAt: item.scheduledAt, revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, item.matchId));
+          if (byId.get(item.matchId)?.kind === 'TIE') cascaded.push(...await cascadeToRubbers(transaction, item.matchId, { courtId: item.courtId, scheduledAt: item.scheduledAt }));
+        }
+        return cascaded;
+      });
+      await Promise.all([...assignments.map((item) => item.matchId), ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      return summary;
     },
   };
 

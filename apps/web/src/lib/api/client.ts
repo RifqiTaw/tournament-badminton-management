@@ -14,6 +14,12 @@ export interface ApiClientOptions {
   baseUrl: string;
   fetcher?: Fetcher;
   getAccessToken?: () => string | null;
+  /**
+   * Called once when an authenticated request is refused with 401 (an expired access
+   * token): renews the session and returns the new access token, or null when the
+   * session is really over. The request is then retried once with the new token.
+   */
+  onUnauthorized?: () => Promise<string | null>;
   timeoutMs?: number;
 }
 
@@ -81,12 +87,14 @@ export class ApiClient {
   private readonly baseUrl: string;
   private readonly fetcher: Fetcher;
   private readonly getAccessToken: () => string | null;
+  private readonly onUnauthorized: (() => Promise<string | null>) | undefined;
   private readonly timeoutMs: number;
 
   constructor(options: ApiClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl);
     this.fetcher = options.fetcher ?? fetch.bind(globalThis);
     this.getAccessToken = options.getAccessToken ?? (() => null);
+    this.onUnauthorized = options.onUnauthorized;
     this.timeoutMs = options.timeoutMs ?? 15_000;
   }
 
@@ -116,7 +124,7 @@ export class ApiClient {
     return parsed.data;
   }
 
-  private async send(path: string, options: ApiRequestOptions): Promise<unknown> {
+  private async send(path: string, options: ApiRequestOptions, retried = false): Promise<unknown> {
     const { auth = false, body, headers: initialHeaders, ...init } = options;
     const headers = new Headers(initialHeaders);
     headers.set('Accept', 'application/json');
@@ -151,6 +159,13 @@ export class ApiClient {
       clearTimeout(timeout);
       sourceSignal?.removeEventListener('abort', abortFromSource);
     }
+    // An access token lives minutes; a form can take longer to fill. Renew and retry once
+    // rather than failing the save and pushing the user to a reload that loses their input.
+    if (response.status === 401 && auth && !retried && this.onUnauthorized !== undefined) {
+      const renewed = await this.onUnauthorized().catch(() => null);
+      if (renewed !== null) return this.send(path, options, true);
+    }
+
     const payload = await decodeJson(response);
 
     if (!response.ok) {

@@ -1,7 +1,8 @@
 import type { AdminMatchDetail, AdminTeam, Court, MatchSummary } from '@tournament/contracts';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { AutoSchedulePanel } from '@/components/admin/auto-schedule-panel';
 import { MatchDetailView } from '@/components/admin/match-detail-view';
 import { adminApi } from '@/lib/api/admin';
 import { ApiClientError } from '@/lib/api/client';
@@ -45,6 +46,52 @@ function mockMatchPage({ courts = [] as Court[], bookings = [] as MatchSummary[]
   vi.spyOn(adminApi.matches, 'list').mockResolvedValue(collection(bookings));
   vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30 });
 }
+
+describe('tournament auto scheduling', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('previews a plan for the chosen categories and courts, then saves exactly that', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30, startDate: '2026-12-01' });
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([category]));
+    vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([court('court-1', 'Lapangan 1'), court('court-2', 'Lapangan 2', 'UNAVAILABLE')]));
+    const plan = {
+      assignments: [{ matchId: 'match-1', categoryId: category.id, matchNumber: 1, courtId: 'court-1', scheduledAt: '2026-12-01T01:00:00.000Z' }],
+      categories: [{ categoryId: category.id, matchCount: 1, firstAt: '2026-12-01T01:00:00.000Z', lastAt: '2026-12-01T01:00:00.000Z' }],
+      endsAt: '2026-12-01T01:30:00.000Z',
+      saved: false,
+    };
+    const schedule = vi.spyOn(adminApi.matches, 'autoScheduleTournament').mockImplementation(async (_api, _id, _body, save) => ({ ...plan, saved: save }));
+    const saved = vi.fn();
+    renderAsAdmin(<AutoSchedulePanel tournamentId={tournament.id} onSaved={saved} />);
+
+    fireEvent.click(screen.getByRole('button', { name: /Jadwalkan otomatis/ }));
+    // A closed court cannot be picked.
+    expect(await screen.findByRole('checkbox', { name: /Lapangan 2/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: /Lihat pratinjau/ }));
+
+    expect(await screen.findByText(/1 pertandingan · selesai sekitar/)).toBeInTheDocument();
+    const body = schedule.mock.calls[0]![2];
+    expect(schedule.mock.calls[0]![3]).toBe(false);
+    expect(body).toMatchObject({ categoryIds: [category.id], courtIds: ['court-1'], matchDurationMinutes: 30, bufferMinutes: 5, restSlots: 1, mode: 'SEQUENTIAL', scope: 'ALL_OPEN', dailyWindowMinutes: 14 * 60 });
+    expect(body.startAt).toBe(new Date('2026-12-01T08:00').toISOString());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan jadwal' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
+    await waitFor(() => expect(saved).toHaveBeenCalled());
+    expect(schedule.mock.calls[1]).toEqual([expect.anything(), tournament.id, body, true]);
+  });
+
+  it('asks for a court before it can preview', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30 });
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([category]));
+    vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([court('court-1', 'Lapangan 1')]));
+    renderAsAdmin(<AutoSchedulePanel tournamentId={tournament.id} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Jadwalkan otomatis/ }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Lapangan 1/ }));
+    expect(screen.getByText('Pilih minimal satu lapangan.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lihat pratinjau/ })).toBeDisabled();
+  });
+});
 
 describe('admin match operations', () => {
   afterEach(() => vi.restoreAllMocks());

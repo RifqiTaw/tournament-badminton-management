@@ -1,3 +1,4 @@
+import { resolveTimeZone } from "@tournament/contracts";
 import { RelayPanel } from "@/components/relay-panel";
 import type {
   BracketView,
@@ -1841,7 +1842,7 @@ export function MatchDetailView({
                 ? new Date(match.scheduledAt).toLocaleString("id-ID", {
                     dateStyle: "medium",
                     timeStyle: "short",
-                    timeZone: tournament.timezone,
+                    timeZone: resolveTimeZone(tournament.timezone),
                   })
                 : "Jam belum dijadwalkan"}{" "}
               · {court}

@@ -11,6 +11,7 @@ import { useState } from "react";
 
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
+import { TimeZoneSelect } from "@/components/admin/time-zone-select";
 import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
 import { PageHeading } from "@/components/page-heading";
 import { Badge } from "@/components/ui/badge";
@@ -232,11 +233,9 @@ export function TournamentsView() {
                     </Field>
                   </div>
                   <Field label="Zona waktu">
-                    <Input
+                    <TimeZoneSelect
                       value={form.timezone}
-                      onChange={(event) =>
-                        setForm({ ...form, timezone: event.target.value })
-                      }
+                      onChange={(timezone) => setForm({ ...form, timezone })}
                     />
                   </Field>
                   <Feedback error={create.error} success={create.success} />

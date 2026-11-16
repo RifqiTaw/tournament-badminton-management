@@ -1,0 +1,359 @@
+"use client";
+
+import type { AutoSchedulePlan, AutoScheduleTournamentRequest } from "@tournament/contracts";
+import { ArrowDown, ArrowUp, CalendarCog, ChevronDown, Eye } from "lucide-react";
+import { useState } from "react";
+
+import { ConfirmAction } from "@/components/admin/confirm-action";
+import { errorMessage, Feedback } from "@/components/admin/feedback";
+import { Field, selectClassName } from "@/components/admin/form-field";
+import { useAuth } from "@/components/auth/auth-provider";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ErrorState, LoadingState } from "@/components/ui/states";
+import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { adminApi } from "@/lib/api/admin";
+
+const pad = (value: number) => String(value).padStart(2, "0");
+
+/** `datetime-local` value for 08:00 on the tournament's first day (or tomorrow). */
+function defaultStart(startDate: string | null): string {
+  if (startDate) return `${startDate}T08:00`;
+  const tomorrow = new Date(Date.now() + 86_400_000);
+  return `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T08:00`;
+}
+
+const clock = (iso: string | null) =>
+  iso
+    ? new Date(iso).toLocaleString("id-ID", {
+        weekday: "short",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "—";
+
+/**
+ * Schedules many matches at once: the organiser picks categories (in priority order),
+ * courts and a start time, previews the plan, then saves it. Times are the browser's
+ * local wall time, like every other schedule field in the admin.
+ */
+export function AutoSchedulePanel({
+  tournamentId,
+  onSaved,
+}: {
+  tournamentId: string;
+  onSaved: () => void;
+}) {
+  const { api } = useAuth();
+  const [open, setOpen] = useState(false);
+  const setup = useAdminResource(async () => {
+    if (!open) return null;
+    const [tournament, categories, courts] = await Promise.all([
+      adminApi.tournaments.get(api, tournamentId),
+      adminApi.categories.list(api, tournamentId),
+      adminApi.courts.list(api, tournamentId),
+    ]);
+    return { tournament, categories: categories.data, courts: courts.data };
+  }, [api, tournamentId, open]);
+
+  return (
+    <Card className="mb-5 overflow-hidden rounded-3xl shadow-sm">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="flex w-full items-center justify-between gap-4 p-5 text-left sm:p-6"
+      >
+        <span className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-100 text-brand-700">
+            <CalendarCog aria-hidden="true" className="size-5" />
+          </span>
+          <span>
+            <span className="block text-lg font-semibold text-slate-900">Jadwalkan otomatis</span>
+            <span className="mt-1 block text-xs leading-relaxed text-slate-500">
+              Atur jam dan lapangan semua pertandingan sekaligus. Bisa dilihat dulu sebelum disimpan.
+            </span>
+          </span>
+        </span>
+        <ChevronDown aria-hidden="true" className={`size-5 shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+      </button>
+      {open ? (
+        <CardContent className="border-t border-slate-100 p-5 sm:p-6">
+          {!setup.data ? (
+            setup.error ? (
+              <ErrorState description={errorMessage(setup.error)} />
+            ) : (
+              <LoadingState label="Memuat kategori dan lapangan…" />
+            )
+          ) : (
+            <ScheduleForm
+              tournamentId={tournamentId}
+              {...setup.data}
+              onSaved={() => {
+                onSaved();
+              }}
+            />
+          )}
+        </CardContent>
+      ) : null}
+    </Card>
+  );
+}
+
+type SetupData = {
+  tournament: { matchDurationMinutes: number; startDate: string | null };
+  categories: { id: string; name: string }[];
+  courts: { id: string; name: string; status: string }[];
+};
+
+function ScheduleForm({
+  tournamentId,
+  tournament,
+  categories,
+  courts,
+  onSaved,
+}: SetupData & { tournamentId: string; onSaved: () => void }) {
+  const { api } = useAuth();
+  const mutation = useAdminMutation();
+  const [order, setOrder] = useState(() => categories.map((category) => category.id));
+  const [picked, setPicked] = useState(() => new Set(categories.map((category) => category.id)));
+  const [courtIds, setCourtIds] = useState(() =>
+    new Set(courts.filter((court) => court.status !== "UNAVAILABLE").map((court) => court.id)),
+  );
+  const [startAt, setStartAt] = useState(() => defaultStart(tournament.startDate));
+  const [duration, setDuration] = useState(String(tournament.matchDurationMinutes));
+  const [buffer, setBuffer] = useState("5");
+  const [dayEnd, setDayEnd] = useState("22:00");
+  const [restSlots, setRestSlots] = useState("1");
+  const [mode, setMode] = useState<"SEQUENTIAL" | "INTERLEAVED">("SEQUENTIAL");
+  const [scope, setScope] = useState<"ALL_OPEN" | "UNSCHEDULED">("ALL_OPEN");
+  const [plan, setPlan] = useState<AutoSchedulePlan | null>(null);
+
+  const names = new Map(categories.map((category) => [category.id, category.name]));
+  const courtNames = new Map(courts.map((court) => [court.id, court.name]));
+  // Any change makes the shown preview stale.
+  const edit = <T,>(setter: (value: T) => void) => (value: T) => {
+    setter(value);
+    setPlan(null);
+  };
+
+  function move(id: string, by: -1 | 1) {
+    setOrder((current) => {
+      const index = current.indexOf(id);
+      const target = index + by;
+      if (target < 0 || target >= current.length) return current;
+      const next = [...current];
+      [next[index], next[target]] = [next[target]!, next[index]!];
+      return next;
+    });
+    setPlan(null);
+  }
+
+  function toggle<T>(set: Set<T>, value: T): Set<T> {
+    const next = new Set(set);
+    if (next.has(value)) next.delete(value);
+    else next.add(value);
+    return next;
+  }
+
+  // The playing day runs from the start's time of day to the daily end time.
+  const minutesOf = (time: string) => {
+    const [hours, minutes] = time.split(":").map(Number);
+    return (hours ?? 0) * 60 + (minutes ?? 0);
+  };
+  const dailyWindow = dayEnd ? minutesOf(dayEnd) - minutesOf(startAt.slice(11, 16)) : null;
+
+  const body = (): AutoScheduleTournamentRequest => ({
+    ...(dailyWindow === null ? {} : { dailyWindowMinutes: dailyWindow }),
+    categoryIds: order.filter((id) => picked.has(id)),
+    courtIds: courts.filter((court) => courtIds.has(court.id)).map((court) => court.id),
+    startAt: new Date(startAt).toISOString(),
+    matchDurationMinutes: Number(duration),
+    bufferMinutes: Number(buffer || 0),
+    restSlots: Number(restSlots),
+    mode,
+    scope,
+  });
+
+  const problem =
+    picked.size === 0
+      ? "Pilih minimal satu kategori."
+      : courtIds.size === 0
+        ? "Pilih minimal satu lapangan."
+        : !startAt || Number.isNaN(new Date(startAt).getTime())
+          ? "Isi jam mulai."
+          : !(Number(duration) >= 5 && Number(duration) <= 240)
+            ? "Durasi pertandingan 5–240 menit."
+            : !(Number(buffer || 0) >= 0 && Number(buffer || 0) <= 120)
+              ? "Jeda antar pertandingan 0–120 menit."
+              : dailyWindow !== null && dailyWindow < Math.max(30, Number(duration))
+                ? "Jam selesai harian harus setelah jam mulai, cukup untuk minimal satu pertandingan."
+                : null;
+
+  async function preview() {
+    const result = await mutation.run(() => adminApi.matches.autoScheduleTournament(api, tournamentId, body(), false), "");
+    if (result) setPlan(result);
+  }
+
+  async function save() {
+    const result = await mutation.run(
+      () => adminApi.matches.autoScheduleTournament(api, tournamentId, body(), true),
+      `${plan?.assignments.length ?? 0} pertandingan dijadwalkan.`,
+    );
+    if (result) {
+      setPlan(null);
+      onSaved();
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="grid gap-6 lg:grid-cols-2">
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-slate-800">Kategori dan urutannya</legend>
+          <p className="text-xs text-slate-500">Kategori teratas mendapat jam paling awal.</p>
+          <ul className="space-y-2">
+            {order.map((id, index) => (
+              <li key={id} className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                <label className="flex min-h-10 flex-1 items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-brand-600"
+                    checked={picked.has(id)}
+                    onChange={() => edit(setPicked)(toggle(picked, id))}
+                  />
+                  {names.get(id)}
+                </label>
+                <Button type="button" variant="ghost" size="sm" aria-label={`Naikkan ${names.get(id)}`} disabled={index === 0} onClick={() => move(id, -1)}>
+                  <ArrowUp className="size-4" />
+                </Button>
+                <Button type="button" variant="ghost" size="sm" aria-label={`Turunkan ${names.get(id)}`} disabled={index === order.length - 1} onClick={() => move(id, 1)}>
+                  <ArrowDown className="size-4" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </fieldset>
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-medium text-slate-800">Lapangan yang dipakai</legend>
+          {courts.length === 0 ? (
+            <p className="text-sm text-amber-800">Belum ada lapangan. Tambahkan dulu di halaman Lapangan.</p>
+          ) : (
+            <div className="grid gap-2 sm:grid-cols-2">
+              {courts.map((court) => (
+                <label key={court.id} className="flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-brand-600"
+                    disabled={court.status === "UNAVAILABLE"}
+                    checked={courtIds.has(court.id)}
+                    onChange={() => edit(setCourtIds)(toggle(courtIds, court.id))}
+                  />
+                  {court.name}
+                  {court.status === "UNAVAILABLE" ? <span className="text-xs text-slate-400">(ditutup)</span> : null}
+                </label>
+              ))}
+            </div>
+          )}
+        </fieldset>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Field label="Jam mulai">
+          <Input type="datetime-local" value={startAt} onChange={(event) => edit(setStartAt)(event.target.value)} />
+        </Field>
+        <Field label="Jam selesai harian" hint="Sisa pertandingan lanjut besok di jam mulai yang sama. Kosongkan jika tanpa batas.">
+          <Input type="time" value={dayEnd} onChange={(event) => edit(setDayEnd)(event.target.value)} />
+        </Field>
+        <Field label="Durasi 1 pertandingan (menit)" hint="Juga dipakai untuk cek bentrok.">
+          <Input type="number" min={5} max={240} value={duration} onChange={(event) => edit(setDuration)(event.target.value)} />
+        </Field>
+        <Field label="Jeda antar pertandingan (menit)" hint="Waktu ganti pemain di lapangan.">
+          <Input type="number" min={0} max={120} value={buffer} onChange={(event) => edit(setBuffer)(event.target.value)} />
+        </Field>
+        <Field label="Istirahat pemain">
+          <select className={selectClassName} value={restSlots} onChange={(event) => edit(setRestSlots)(event.target.value)}>
+            <option value="0">Boleh langsung main lagi</option>
+            <option value="1">Minimal 1 giliran istirahat</option>
+            <option value="2">Minimal 2 giliran istirahat</option>
+          </select>
+        </Field>
+        <Field label="Antar kategori">
+          <select className={selectClassName} value={mode} onChange={(event) => edit(setMode)(event.target.value as typeof mode)}>
+            <option value="SEQUENTIAL">Berurutan — kategori atas dulu</option>
+            <option value="INTERLEAVED">Bergantian — semua kategori jalan bersama</option>
+          </select>
+        </Field>
+        <Field label="Pertandingan yang diatur">
+          <select className={selectClassName} value={scope} onChange={(event) => edit(setScope)(event.target.value as typeof scope)}>
+            <option value="ALL_OPEN">Semua yang belum dimulai (jadwal lama ditimpa)</option>
+            <option value="UNSCHEDULED">Hanya yang belum punya jadwal</option>
+          </select>
+        </Field>
+      </div>
+
+      <p className="text-xs leading-relaxed text-slate-500">
+        Pertandingan yang sedang atau sudah dimainkan tidak diubah. Satu tim tidak akan dijadwalkan di dua lapangan
+        sekaligus, pemain yang ikut dua kategori juga dijaga, dan babak gugur menunggu babak sebelumnya selesai.
+      </p>
+
+      <Feedback error={problem ?? mutation.error} />
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="outline" disabled={mutation.pending || problem !== null} onClick={() => void preview()}>
+          <Eye className="size-4" />
+          {mutation.pending && !plan ? "Menghitung…" : "Lihat pratinjau"}
+        </Button>
+      </div>
+
+      {plan ? (
+        <div className="space-y-4 rounded-2xl border border-brand-200 bg-brand-50/50 p-4">
+          {plan.assignments.length === 0 ? (
+            <p className="text-sm text-slate-700">Tidak ada pertandingan yang perlu dijadwalkan di kategori ini.</p>
+          ) : (
+            <>
+              <div>
+                <p className="text-sm font-semibold text-brand-900">
+                  {plan.assignments.length} pertandingan · selesai sekitar {clock(plan.endsAt)}
+                </p>
+                <ul className="mt-2 space-y-1 text-sm text-slate-700">
+                  {plan.categories.map((item) => (
+                    <li key={item.categoryId}>
+                      <span className="font-medium">{names.get(item.categoryId)}</span>: {item.matchCount} partai,{" "}
+                      {clock(item.firstAt)} – {clock(item.lastAt)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <details className="text-sm">
+                <summary className="cursor-pointer font-medium text-brand-800">Lihat rincian per pertandingan</summary>
+                <ol className="mt-2 max-h-72 space-y-1 overflow-y-auto rounded-xl bg-white p-3 text-xs tabular-nums text-slate-700">
+                  {[...plan.assignments]
+                    .sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || (courtNames.get(a.courtId) ?? "").localeCompare(courtNames.get(b.courtId) ?? ""))
+                    .map((item) => (
+                      <li key={item.matchId}>
+                        {clock(item.scheduledAt)} · {courtNames.get(item.courtId)} · {names.get(item.categoryId)} #{item.matchNumber}
+                      </li>
+                    ))}
+                </ol>
+              </details>
+              <ConfirmAction
+                label="Simpan jadwal"
+                title={`Jadwalkan ${plan.assignments.length} pertandingan?`}
+                description={
+                  scope === "ALL_OPEN"
+                    ? "Jam dan lapangan pertandingan yang belum dimulai di kategori terpilih akan diganti sesuai pratinjau ini."
+                    : "Pertandingan yang belum punya jadwal akan diberi jam dan lapangan sesuai pratinjau ini."
+                }
+                pending={mutation.pending}
+                onConfirm={save}
+              />
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}

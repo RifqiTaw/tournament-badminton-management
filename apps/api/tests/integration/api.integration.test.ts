@@ -33,7 +33,7 @@ import {
 import { bracketViewSchema, matchDetailSchema, type MatchDetail, type RelayCommandRequest } from '@tournament/contracts';
 import { DEFAULT_EXAMPLE_CONFIGURATION } from '@tournament/domain';
 import argon2 from 'argon2';
-import { eq, sql } from 'drizzle-orm';
+import { asc, eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -385,6 +385,59 @@ describe('scoring consistency', () => {
     const replay = await request(app).post(`/api/v1/scorer/matches/${matchId}/walkover`).set(bearer(token)).send({ walkoverAgainstTeamId: teamB, expectedRevision: 0 });
     expect(replay.status).toBe(409);
     expect(replay.body.error.code).toBe('STALE_REVISION');
+  });
+});
+
+describe('group fixture order', () => {
+  async function groupStage(orderingMethod: 'CIRCLE' | 'MANUAL') {
+    const admin = await seedMember('ADMIN', `order-${orderingMethod.toLowerCase()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: `Order ${orderingMethod}`, slug: `order-${orderingMethod.toLowerCase()}`, communityId: admin.communityId });
+    const tournamentId = tournament.body.data.id as string;
+    const configuration = {
+      ...twoTeamConfiguration(),
+      groupStage: { ...twoTeamConfiguration().groupStage, groupCount: 2, teamsPerGroup: 4, orderingMethod },
+    };
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Open', code: 'O', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 8, configuration });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    const categoryId = category.body.data.id as string;
+    await connection.db.insert(teams).values(Array.from({ length: 8 }, (_, index) => ({ id: randomUUID(), categoryId, displayName: `Tim ${index + 1}` })));
+    const plan = await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({});
+    const stageId = (plan.body.data as Array<{ id: string; type: string }>).find((stage) => stage.type === 'GROUP')!.id;
+    const activated = await request(app).post(`/api/v1/admin/stages/${stageId}/activate`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ drawSeed: 5 });
+    expect(activated.status, JSON.stringify(activated.body) + JSON.stringify(plan.body)).toBe(200);
+    const fixtures = async () => (await request(app).get('/api/v1/admin/matches').query({ stageId }).set(headers)).body.data as Array<{ id: string; groupId: string; roundNumber: number; matchNumber: number; homeTeamId: string; awayTeamId: string }>;
+    return { headers, stageId, fixtures };
+  }
+
+  it('numbers fixtures round by round across groups, so no team is booked into consecutive slots', async () => {
+    const { fixtures } = await groupStage('CIRCLE');
+    const played = (await fixtures()).sort((a, b) => a.matchNumber - b.matchNumber);
+    expect(played.map((fixture) => fixture.roundNumber)).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+    // Each round of four is four distinct pairs: two groups × two matches, no team twice.
+    for (let start = 0; start < played.length; start += 4) {
+      const teamIds = played.slice(start, start + 4).flatMap((fixture) => [fixture.homeTeamId, fixture.awayTeamId]);
+      expect(new Set(teamIds).size).toBe(8);
+    }
+  });
+
+  it('lets a manually ordered stage set its own play order, and only with every fixture once', async () => {
+    const { headers, stageId, fixtures } = await groupStage('MANUAL');
+    const reversed = (await fixtures()).sort((a, b) => b.matchNumber - a.matchNumber).map((fixture) => fixture.id);
+    const saved = await request(app).put(`/api/v1/admin/stages/${stageId}/fixture-order`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ matchIds: reversed });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await fixtures()).sort((a, b) => a.matchNumber - b.matchNumber).map((fixture) => fixture.id)).toEqual(reversed);
+
+    const partial = await request(app).put(`/api/v1/admin/stages/${stageId}/fixture-order`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ matchIds: reversed.slice(1) });
+    expect(partial.status).toBe(400);
+    expect(partial.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('keeps an automatically ordered stage automatic', async () => {
+    const { headers, stageId, fixtures } = await groupStage('CIRCLE');
+    const ids = (await fixtures()).map((fixture) => fixture.id);
+    const refused = await request(app).put(`/api/v1/admin/stages/${stageId}/fixture-order`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ matchIds: ids });
+    expect(refused.status).toBe(409);
   });
 });
 
@@ -1429,6 +1482,56 @@ describe('concurrency and failure handling', () => {
     expect(unchanged?.revision).toBe(0);
   });
 
+  it('syncs a court phone\'s live score safely: repeats are one change, and an organiser correction wins', async () => {
+    const owner = await seedMember('OWNER', 'court-sync@example.test');
+    const { token } = await login(owner.email, owner.password);
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    const homeTeamId = randomUUID();
+    const awayTeamId = randomUUID();
+    const matchId = randomUUID();
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: owner.communityId, slug: 'court-sync', name: 'Court Sync', drawSeed: 1 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
+    await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId, awayTeamId, scoringRulesSnapshot: { ...DEFAULT_EXAMPLE_CONFIGURATION.scoring, bestOf: 1 } });
+    const phone = { ...bearer(token), 'X-Scorer-Device': 'court-phone-1' };
+    const sync = (home: number, away: number, previousHome: number, previousAway: number) => request(app)
+      .put(`/api/v1/scorer/matches/${matchId}/sets/1/score`).set(phone)
+      .send({ homeScore: home, awayScore: away, previousHomeScore: previousHome, previousAwayScore: previousAway });
+
+    await request(app).post(`/api/v1/scorer/matches/${matchId}/start`).set(phone).send({}).expect(200);
+    await request(app).post(`/api/v1/scorer/matches/${matchId}/sets`).set(phone).send({ setNumber: 1 }).expect(200);
+    // A start replayed after a lost response is answered, not refused.
+    await request(app).post(`/api/v1/scorer/matches/${matchId}/sets`).set(phone).send({ setNumber: 1 }).expect(200);
+
+    // Several taps sent as one score; the same score again changes nothing.
+    const first = await sync(5, 3, 0, 0);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const revision = first.body.data.revision as number;
+    const replay = await sync(5, 3, 0, 0);
+    expect(replay.status).toBe(200);
+    expect(replay.body.data.revision).toBe(revision);
+
+    // The organiser corrects the score while the phone is offline: the phone's next
+    // score, built on 5-3, is refused and the server's 6-3 stands.
+    await request(app).patch(`/api/v1/scorer/matches/${matchId}/sets/1`).set(bearer(token)).send({ homeScore: 6, awayScore: 3 }).expect(200);
+    const conflict = await sync(7, 3, 5, 3);
+    expect(conflict.status).toBe(409);
+    expect(conflict.body.error.code).toBe('SCORE_CONFLICT');
+    const [set] = await connection.db.select().from(matchSets).where(eq(matchSets.matchId, matchId));
+    expect(set).toMatchObject({ homeScore: 6, awayScore: 3 });
+
+    // Finishing the set ends a best-of-1 match; a replayed completion is answered too.
+    await sync(21, 3, 6, 3).expect(200);
+    const completed = await request(app).post(`/api/v1/scorer/matches/${matchId}/sets/1/complete`).set(phone).send({});
+    expect(completed.body.data.status).toBe('COMPLETED');
+    await request(app).post(`/api/v1/scorer/matches/${matchId}/sets/1/complete`).set(phone).send({}).expect(200);
+  });
+
   it('locks a live match to the phone that started it until another phone takes it over', async () => {
     const scorer = await seedUser('court-phones@example.test');
     const { token } = await login(scorer.email, scorer.password);
@@ -1781,6 +1884,22 @@ describe('player directory (global players)', () => {
     expect(stewards).toEqual([expect.objectContaining({ communityId: bedahulu.communityId, grantReason: 'CREATED' })]);
     expect(await connection.db.select().from(registrations)).toHaveLength(0);
     expect(await connection.db.select().from(teams)).toHaveLength(0);
+  });
+
+  it('refuses a second registration for a player already registered in the category, by name', async () => {
+    const owner = await organiser('one-place@example.test');
+    const [a, b, c] = await Promise.all(['Ana Lestari', 'Bima Sakti', 'Citra Dewi'].map(async (fullName) => (await createPlayer(owner, { fullName })).body.data.id as string));
+    const categoryId = await categoryFor(owner, 'DOUBLES');
+    const first = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(owner.headers).send({ playerOneId: a, playerTwoId: b });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+
+    const again = await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(owner.headers).send({ playerOneId: c, playerTwoId: b });
+    expect(again.status).toBe(409);
+    expect(again.body.error).toMatchObject({ code: 'PLAYER_ALREADY_REGISTERED', message: expect.stringContaining('Bima Sakti') });
+
+    // A rejected registration frees its players again.
+    await request(app).post(`/api/v1/admin/registrations/${first.body.data.id as string}/reject`).set({ ...owner.headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Salah pasangan' }).expect(200);
+    await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(owner.headers).send({ playerOneId: c, playerTwoId: b }).expect(201);
   });
 
   it('lets another community find and register the same player without duplicating it or gaining stewardship', async () => {
@@ -2325,8 +2444,40 @@ describe('court availability', () => {
       homeTeamId: teamIds[pairs[index]![0]], awayTeamId: teamIds[pairs[index]![1]], scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
     })));
     const schedule = (matchId: string, body: { courtId?: string | null; scheduledAt?: string | null }) => request(app).patch(`/api/v1/admin/matches/${matchId}/schedule`).set(bearer(token)).send(body);
-    return { token, matchIds, courts: { open, other, closed }, schedule };
+    return { token, tournamentId, categoryId, matchIds, courts: { open, other, closed }, schedule };
   }
+
+  it('previews a tournament-wide plan without writing, then saves it with no court or team clash', async () => {
+    const { token, tournamentId, categoryId, matchIds, courts: court } = await scheduleFixture();
+    const body = { categoryIds: [categoryId], courtIds: [court.open, court.other], startAt: '2026-11-04T02:00:00.000Z', matchDurationMinutes: 40, bufferMinutes: 5, restSlots: 0 };
+
+    const preview = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule/auto/preview`).set(bearer(token)).send(body);
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.data.saved).toBe(false);
+    expect(preview.body.data.assignments).toHaveLength(4);
+    expect((await connection.db.select().from(matches).where(inArray(matches.id, matchIds))).every((row) => row.scheduledAt === null)).toBe(true);
+
+    const saved = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule/auto`).set({ ...bearer(token), 'Idempotency-Key': `auto-${tournamentId}` }).send(body);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const rows = await connection.db.select().from(matches).where(inArray(matches.id, matchIds)).orderBy(asc(matches.matchNumber));
+    // Two courts, 45-minute slots: matches 1 and 2 first; match 4 shares a team with match 1, so it waits.
+    expect(rows.map((row) => [row.courtId, row.scheduledAt && new Date(row.scheduledAt).toISOString()])).toEqual([
+      [court.open, '2026-11-04T02:00:00.000Z'],
+      [court.other, '2026-11-04T02:00:00.000Z'],
+      [court.open, '2026-11-04T02:45:00.000Z'],
+      [court.other, '2026-11-04T02:45:00.000Z'],
+    ]);
+    // The tournament now measures clashes by the planned match length.
+    expect((await connection.db.select().from(tournaments).where(eq(tournaments.id, tournamentId)))[0]?.matchDurationMinutes).toBe(40);
+  });
+
+  it('refuses categories and courts from another tournament', async () => {
+    const first = await scheduleFixture();
+    const second = await scheduleFixture();
+    const foreign = await request(app).post(`/api/v1/admin/tournaments/${first.tournamentId}/schedule/auto/preview`).set(bearer(first.token))
+      .send({ categoryIds: [first.categoryId], courtIds: [second.courts.open], startAt: '2026-11-04T02:00:00.000Z', matchDurationMinutes: 30 });
+    expect(foreign.status).toBe(404);
+  });
 
   it('refuses a closed court and a booking that overlaps one match length on the same court', async () => {
     const { matchIds, courts: court, schedule } = await scheduleFixture();

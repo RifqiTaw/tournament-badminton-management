@@ -48,6 +48,10 @@ export const matchSummarySchema = z.object({
   bracketSlotId: entityIdSchema.nullable(),
   roundNumber: positiveIntSchema,
   roundLabel: nonEmptyTextSchema,
+  /** Play order within the category; auto-scheduling books fixtures in this order. */
+  matchNumber: positiveIntSchema.optional(),
+  /** When the match last changed — for a live match, roughly when the last score arrived. */
+  updatedAt: isoDateTimeSchema.optional(),
   homeTeamId: entityIdSchema.nullable(),
   awayTeamId: entityIdSchema.nullable(),
   courtId: entityIdSchema.nullable(),
@@ -174,8 +178,28 @@ export const revisionGuardSchema = z.object({
 export const startMatchRequestSchema = revisionGuardSchema;
 export type StartMatchRequest = z.infer<typeof startMatchRequestSchema>;
 
-/** `POST /scorer/matches/:id/sets` — start the next set. */
-export const startSetRequestSchema = revisionGuardSchema;
+/**
+ * `POST /scorer/matches/:id/sets` — start the next set. A court phone replaying its
+ * queue names the set it means to start, so a repeat of a start that already landed
+ * is recognised and answered rather than refused.
+ */
+export const startSetRequestSchema = revisionGuardSchema.extend({
+  setNumber: positiveIntSchema.optional(),
+});
+
+/**
+ * `PUT /scorer/matches/:id/sets/:setNumber/score` — the court phone's live score for
+ * the set being played. Safe to send again: the same score twice is one change. It
+ * applies only while the server still holds `previous*` — the score this phone last
+ * synced — so an organiser's correction made meanwhile is never overwritten.
+ */
+export const syncSetScoreRequestSchema = z.object({
+  homeScore: countSchema,
+  awayScore: countSchema,
+  previousHomeScore: countSchema,
+  previousAwayScore: countSchema,
+});
+export type SyncSetScoreRequest = z.infer<typeof syncSetScoreRequestSchema>;
 export type StartSetRequest = z.infer<typeof startSetRequestSchema>;
 
 /** `PATCH /scorer/matches/:id/sets/:setNumber` — correct a live score to a value. */
@@ -327,6 +351,58 @@ export const autoScheduleRequestSchema = z.object({
   courtIds: z.array(entityIdSchema).min(1),
 });
 export type AutoScheduleRequest = z.infer<typeof autoScheduleRequestSchema>;
+
+/**
+ * `POST /admin/tournaments/:id/schedule/auto[/preview]` — lays out the open matches of
+ * several categories over the chosen courts in one go. Preview persists nothing.
+ */
+export const autoScheduleTournamentRequestSchema = z.object({
+  /** In priority order: earlier categories take the earlier slots. */
+  categoryIds: z.array(entityIdSchema).min(1).refine((ids) => new Set(ids).size === ids.length, 'Kategori tidak boleh dobel'),
+  courtIds: z.array(entityIdSchema).min(1).refine((ids) => new Set(ids).size === ids.length, 'Lapangan tidak boleh dobel'),
+  startAt: isoDateTimeSchema,
+  /** Becomes the tournament's estimated match length, which clash checks rely on. */
+  matchDurationMinutes: z.number().int().min(5).max(240),
+  bufferMinutes: z.number().int().min(0).max(120).default(0),
+  /** Free slots a player gets between two matches; 0 allows back-to-back. */
+  restSlots: z.number().int().min(0).max(3).default(1),
+  /** SEQUENTIAL finishes a category before the next; INTERLEAVED alternates them. */
+  mode: z.enum(['SEQUENTIAL', 'INTERLEAVED']).default('SEQUENTIAL'),
+  /**
+   * How long each playing day lasts from the start's time of day (e.g. 08:00–22:00 is
+   * 840). Matches that would end later move to the next day. Omitted: no daily end.
+   */
+  dailyWindowMinutes: z.number().int().min(30).max(1440).optional(),
+  /** ALL_OPEN re-lays every match not started yet; UNSCHEDULED fills only the gaps. */
+  scope: z.enum(['ALL_OPEN', 'UNSCHEDULED']).default('ALL_OPEN'),
+});
+export type AutoScheduleTournamentRequest = z.input<typeof autoScheduleTournamentRequestSchema>;
+/** The request after validation, every default filled in. */
+export type AutoScheduleTournamentOptions = z.infer<typeof autoScheduleTournamentRequestSchema>;
+
+export const autoSchedulePlanSchema = z.object({
+  assignments: z.array(
+    z.object({
+      matchId: entityIdSchema,
+      categoryId: entityIdSchema,
+      matchNumber: positiveIntSchema,
+      courtId: entityIdSchema,
+      scheduledAt: isoDateTimeSchema,
+    }),
+  ),
+  categories: z.array(
+    z.object({
+      categoryId: entityIdSchema,
+      matchCount: countSchema,
+      firstAt: isoDateTimeSchema.nullable(),
+      lastAt: isoDateTimeSchema.nullable(),
+    }),
+  ),
+  /** When the last scheduled match is expected to end. */
+  endsAt: isoDateTimeSchema.nullable(),
+  saved: z.boolean(),
+});
+export type AutoSchedulePlan = z.infer<typeof autoSchedulePlanSchema>;
 
 // ---------------------------------------------------------------------------
 // Queries

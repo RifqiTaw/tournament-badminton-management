@@ -4,6 +4,7 @@ import {
   assignScorerRequestSchema,
   assignSeedsRequestSchema,
   autoScheduleRequestSchema,
+  autoScheduleTournamentRequestSchema,
   cancelMatchRequestSchema,
   cancelTournamentRequestSchema,
   confirmRegistrationRequestSchema,
@@ -32,6 +33,7 @@ import {
   reopenTournamentRequestSchema,
   replaceConfigurationRequestSchema,
   replaceTeamRosterRequestSchema,
+  reorderGroupFixturesRequestSchema,
   resetStageRequestSchema,
   scheduleMatchRequestSchema,
   setRubberLineupRequestSchema,
@@ -172,6 +174,7 @@ export function adminRoutes(
   router.post('/stages/:id/complete', validate('params', idParams), tenant('stage'), idem, async (request, response) => success(response, await stages.complete(String(request.params.id), request.principal!, request.requestId)));
   router.post('/stages/:id/reset', validate('params', idParams), validate('body', resetStageRequestSchema), tenant('stage'), idem, async (request, response) => success(response, await stages.reset(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.get('/stages/:id/groups', validate('params', idParams), tenant('stage'), async (request, response) => collection(response, await stages.groups(String(request.params.id))));
+  router.put('/stages/:id/fixture-order', validate('params', idParams), validate('body', reorderGroupFixturesRequestSchema), tenant('stage'), idem, async (request, response) => success(response, await stages.reorderFixtures(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.patch('/groups/:groupId/memberships', validate('params', groupParams), validate('body', updateGroupMembershipsRequestSchema), tenant('group', 'groupId'), idem, async (request, response) => collection(response, await stages.updateMemberships(String(request.params.groupId), request.body, request.principal!, request.requestId)));
   router.post('/groups/:groupId/tie-break', validate('params', groupParams), validate('body', recordTieBreakRequestSchema), tenant('group', 'groupId'), idem, async (request, response) => success(response, await standings.recordTieBreak(String(request.params.groupId), request.body, request.principal!, request.requestId)));
   router.post('/categories/:id/standings/recompute', validate('params', idParams), tenant('category'), idem, async (request, response) => success(response, await standings.recompute(String(request.params.id))));
@@ -218,6 +221,8 @@ export function adminRoutes(
   router.post('/matches/:id/correct', validate('params', idParams), validate('body', correctMatchRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.correct(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/reopen', validate('params', idParams), validate('body', reopenMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.reopen(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.post('/categories/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleRequestSchema), tenant('category'), idem, async (request, response) => collection(response, await matches.autoSchedule(String(request.params.id), request.body)));
+  router.post('/tournaments/:id/schedule/auto/preview', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, false)));
+  router.post('/tournaments/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, true)));
 
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));
   router.post('/tournaments/:id/courts', validate('params', idParams), validate('body', createCourtRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.createCourt(String(request.params.id), request.body), 201));

@@ -1,0 +1,1237 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<title>Panduan Penggunaan CourtControl</title>
+<style>
+  @page {
+    size: A4; margin: 20mm 18mm 18mm 18mm;
+    @top-left { content: "CourtControl · Panduan Penggunaan Aplikasi"; font-family: "Segoe UI", Arial, sans-serif; font-size: 7.5pt; color: #64748b; vertical-align: bottom; padding-bottom: 3mm; }
+    @top-right { content: "Versi 1.0 · November 2026"; font-family: "Segoe UI", Arial, sans-serif; font-size: 7.5pt; color: #64748b; vertical-align: bottom; padding-bottom: 3mm; }
+    @bottom-right { content: "Halaman " counter(page) " dari " counter(pages); font-family: "Segoe UI", Arial, sans-serif; font-size: 7.5pt; color: #64748b; vertical-align: top; padding-top: 3mm; }
+  }
+  @page :first { margin: 0; @top-left { content: none; } @top-right { content: none; } @bottom-right { content: none; } }
+  :root {
+    --brand: #0f766e; --brand-dark: #134e4a; --brand-soft: #e6f4f1; --ink: #0f172a; --muted: #475569;
+    --line: #d9e2e7; --amber: #b45309; --amber-soft: #fff7e6; --rose: #be123c; --rose-soft: #fff1f3;
+    --sky: #0369a1; --sky-soft: #eef7fd;
+  }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: var(--ink); font-size: 10.3pt; line-height: 1.55; margin: 0; background: #fff; }
+  h1, h2, h3, h4 { color: var(--ink); line-height: 1.25; break-after: avoid; }
+  h1.chapter { font-size: 22pt; margin: 0 0 4mm; padding-top: 2mm; }
+  .chapter-no { color: var(--brand); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; font-size: 9pt; margin-bottom: 1mm; }
+  .chapter-intro { color: var(--muted); font-size: 11pt; margin: 0 0 6mm; border-left: 3px solid var(--brand); padding-left: 4mm; }
+  section.chapter { break-before: page; }
+  h2 { font-size: 14pt; margin: 8mm 0 2.5mm; padding-bottom: 1.5mm; border-bottom: 1.5px solid var(--line); }
+  h3 { font-size: 11.5pt; margin: 5mm 0 2mm; color: var(--brand-dark); }
+  h4 { font-size: 10.5pt; margin: 4mm 0 1.5mm; }
+  p { margin: 0 0 2.5mm; }
+  ul, ol { margin: 0 0 3mm; padding-left: 6mm; }
+  li { margin-bottom: 1.2mm; }
+  .ui { display: inline-block; font-weight: 600; font-size: 9.2pt; background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 4px; padding: 0 1.6mm; line-height: 1.5; white-space: nowrap; }
+  .ui.primary { background: var(--brand); border-color: var(--brand); color: #fff; }
+  .path { font-family: Consolas, monospace; font-size: 9pt; background: #f8fafc; border: 1px solid var(--line); padding: 0 1.2mm; border-radius: 3px; }
+  .badge { display: inline-block; font-size: 8.4pt; font-weight: 700; padding: 0 2mm; border-radius: 999px; border: 1px solid; white-space: nowrap; }
+  .b-grey { color:#475569; background:#f1f5f9; border-color:#cbd5e1; }
+  .b-green { color:#065f46; background:#e7f7ef; border-color:#a7e3c4; }
+  .b-amber { color:#92400e; background:#fff6e0; border-color:#f5d28a; }
+  .b-blue { color:#075985; background:#eaf5fc; border-color:#a9d4ef; }
+  .b-red { color:#9f1239; background:#fff0f3; border-color:#f5b4c2; }
+  .b-dark { color:#fff; background:#134e4a; border-color:#134e4a; }
+
+  table { width: 100%; border-collapse: collapse; margin: 2mm 0 4mm; font-size: 9.4pt; break-inside: auto; }
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; }
+  th { background: var(--brand-dark); color: #fff; text-align: left; font-weight: 600; padding: 1.8mm 2.4mm; }
+  td { border-bottom: 1px solid var(--line); padding: 1.8mm 2.4mm; vertical-align: top; }
+  tr:nth-child(even) td { background: #f8fafb; }
+  td.k { font-weight: 600; width: 32%; }
+  .yes { color: #047857; font-weight: 700; }
+  .no { color: #b91c1c; font-weight: 700; }
+  .part { color: #b45309; font-weight: 700; }
+
+  .callout { border-radius: 6px; padding: 3mm 4mm; margin: 3mm 0 4mm; break-inside: avoid; border-left: 4px solid; }
+  .callout .t { font-weight: 700; display: block; margin-bottom: 1mm; }
+  .callout p:last-child, .callout ul:last-child { margin-bottom: 0; }
+  .tip { background: var(--brand-soft); border-color: var(--brand); }
+  .tip .t { color: var(--brand-dark); }
+  .warn { background: var(--amber-soft); border-color: var(--amber); }
+  .warn .t { color: var(--amber); }
+  .danger { background: var(--rose-soft); border-color: var(--rose); }
+  .danger .t { color: var(--rose); }
+  .info { background: var(--sky-soft); border-color: var(--sky); }
+  .info .t { color: var(--sky); }
+
+  ol.steps { list-style: none; padding-left: 0; counter-reset: s; margin: 2mm 0 4mm; }
+  ol.steps > li { counter-increment: s; position: relative; padding-left: 10mm; margin-bottom: 2.4mm; break-inside: avoid; }
+  ol.steps > li::before { content: counter(s); position: absolute; left: 0; top: 0.2mm; width: 6.5mm; height: 6.5mm; border-radius: 50%; background: var(--brand); color: #fff; font-weight: 700; font-size: 9pt; display: flex; align-items: center; justify-content: center; }
+
+  .flow { display: flex; flex-wrap: wrap; align-items: center; gap: 1.5mm; margin: 3mm 0 4mm; break-inside: avoid; }
+  .flow .node { border: 1.5px solid var(--brand); background: var(--brand-soft); color: var(--brand-dark); border-radius: 6px; padding: 1.5mm 2.6mm; font-weight: 600; font-size: 9pt; text-align: center; }
+  .flow .node small { display: block; font-weight: 400; color: var(--muted); font-size: 7.8pt; }
+  .flow .node.alt { border-color: #94a3b8; background: #f8fafc; color: #334155; }
+  .flow .node.end { background: var(--brand-dark); color: #fff; border-color: var(--brand-dark); }
+  .flow .node.end small { color: #cde9e4; }
+  .flow .arr { color: var(--brand); font-weight: 700; font-size: 12pt; }
+
+  .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; margin: 2mm 0 4mm; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 3.5mm 4mm; break-inside: avoid; background: #fff; }
+  .card h4 { margin-top: 0; }
+  .card p:last-child, .card ul:last-child { margin-bottom: 0; }
+
+  .mock { border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; margin: 3mm 0 4mm; break-inside: avoid; font-size: 9pt; }
+  .mock .bar { background: #0f172a; color: #e2e8f0; padding: 1.6mm 3mm; font-weight: 600; font-size: 8.5pt; display: flex; justify-content: space-between; }
+  .mock .body { padding: 3mm; background: #f5f5f4; }
+  .mock .row { display: flex; gap: 2mm; flex-wrap: wrap; align-items: center; margin-bottom: 1.5mm; }
+  .mock .row:last-child { margin-bottom: 0; }
+  .mock .box { background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; padding: 1.6mm 2.4mm; }
+  .mock .side { flex: 1; text-align: center; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 2.5mm; }
+  .mock .side .score { font-size: 22pt; font-weight: 800; line-height: 1.1; }
+  .caption { font-size: 8.5pt; color: var(--muted); margin: -2mm 0 4mm; font-style: italic; }
+
+  /* Cover */
+  .cover { height: 297mm; width: 210mm; position: relative; overflow: hidden; background: linear-gradient(160deg, #0f172a 0%, #0f2f2d 55%, #134e4a 100%); color: #fff; padding: 30mm 22mm; }
+  .cover .court { position: absolute; right: -30mm; bottom: -20mm; width: 170mm; height: 120mm; border: 2px solid rgba(255,255,255,.08); transform: rotate(-12deg); }
+  .cover .court::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; border-left: 2px solid rgba(255,255,255,.08); }
+  .cover .court::after { content: ""; position: absolute; left: 12%; right: 12%; top: 18%; bottom: 18%; border: 2px solid rgba(255,255,255,.08); }
+  .cover .brand { font-size: 13pt; font-weight: 700; letter-spacing: .04em; display: flex; align-items: center; gap: 3mm; }
+  .cover .logo { width: 11mm; height: 11mm; border-radius: 3mm; background: linear-gradient(135deg, #2dd4bf, #0f766e); display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 12pt; }
+  .cover h1 { color: #fff; font-size: 34pt; margin: 55mm 0 5mm; line-height: 1.1; }
+  .cover .sub { font-size: 14pt; color: #a7f3d0; margin-bottom: 14mm; max-width: 140mm; }
+  .cover .roles { display: flex; flex-wrap: wrap; gap: 2.5mm; max-width: 150mm; }
+  .cover .roles span { border: 1px solid rgba(255,255,255,.3); border-radius: 999px; padding: 1.2mm 4mm; font-size: 10pt; background: rgba(255,255,255,.06); }
+  .cover .meta { position: absolute; left: 22mm; bottom: 24mm; font-size: 10pt; color: #cbd5e1; line-height: 1.7; }
+
+  /* TOC */
+  .toc { break-before: page; }
+  .toc h1 { font-size: 20pt; margin: 0 0 4mm; }
+  #toc { columns: 2; column-gap: 9mm; font-size: 8.6pt; }
+  .toc-block { break-inside: avoid; margin-bottom: 3mm; }
+  .toc-row { display: flex; align-items: baseline; gap: 1mm; line-height: 1.45; }
+  .toc-row .toc-t { padding-left: 4mm; max-width: 88%; }
+  .toc-row .toc-dots { flex: 1; border-bottom: 1px dotted #94a3b8; transform: translateY(-1mm); min-width: 3mm; }
+  .toc-row .toc-p { min-width: 5mm; text-align: right; color: #334155; }
+  .toc-ch { font-weight: 700; color: var(--brand-dark); font-size: 9.2pt; margin-bottom: .6mm; }
+  .toc-ch .toc-t { padding-left: 0; }
+
+  .lead { font-size: 11pt; }
+  .small { font-size: 8.8pt; color: var(--muted); }
+  .avoid { break-inside: avoid; }
+  hr.sep { border: 0; border-top: 1px dashed var(--line); margin: 5mm 0; }
+</style>
+</head>
+<body>
+
+<!-- ======================= COVER ======================= -->
+<div class="cover">
+  <div class="court"></div>
+  <div class="brand"><div class="logo">CC</div> CourtControl</div>
+  <h1>Panduan Penggunaan<br>Aplikasi</h1>
+  <div class="sub">Sistem Manajemen Turnamen Bulu Tangkis — panduan lengkap untuk setiap peran pengguna</div>
+  <div class="roles">
+    <span>Pengunjung Publik</span><span>Pengguna Terdaftar</span><span>Pemilik Komunitas</span><span>Admin Komunitas</span><span>Anggota</span><span>Pencatat Skor (Wasit)</span>
+  </div>
+  <div class="meta">
+    Versi dokumen 1.0 · 7 November 2026<br>
+    Berlaku untuk CourtControl (fitur hingga Fase 12.8: perorangan, beregu normal, dan beregu estafet)
+  </div>
+</div>
+
+<!-- ======================= TOC ======================= -->
+<div class="toc">
+  <h1>Daftar Isi</h1>
+  <div id="toc"></div>
+</div>
+<script>
+  window.buildToc = function (pages) {
+    pages = pages || {};
+    const norm = (s) => s.replace(/\s+/g, ' ').trim();
+    const root = document.getElementById('toc');
+    root.innerHTML = '';
+    document.querySelectorAll('section.chapter').forEach((sec) => {
+      const no = sec.querySelector('.chapter-no').textContent.split('·')[0].trim();
+      const title = norm(sec.querySelector('h1.chapter').textContent);
+      const block = document.createElement('div');
+      block.className = 'toc-block';
+      const head = document.createElement('div');
+      head.className = 'toc-row toc-ch';
+      head.innerHTML = '<span class="toc-t">' + no + ' — ' + title + '</span><span class="toc-dots"></span><span class="toc-p">' + (pages[title] || '') + '</span>';
+      block.appendChild(head);
+      sec.querySelectorAll('h2').forEach((h) => {
+        const t = norm(h.textContent);
+        const row = document.createElement('div');
+        row.className = 'toc-row';
+        row.innerHTML = '<span class="toc-t">' + t + '</span><span class="toc-dots"></span><span class="toc-p">' + (pages[t] || '') + '</span>';
+        block.appendChild(row);
+      });
+      root.appendChild(block);
+    });
+  };
+  buildToc(window.__PAGES__);
+</script>
+
+<!-- ======================= BAB 1 ======================= -->
+<section class="chapter" id="bab1">
+  <div class="chapter-no">Bab 1</div>
+  <h1 class="chapter">Pengenalan Aplikasi</h1>
+  <p class="chapter-intro">Bab ini menjelaskan apa itu CourtControl, siapa saja penggunanya, dan konsep dasar yang dipakai di seluruh panduan. Baca bab ini terlebih dahulu sebelum masuk ke panduan per peran.</p>
+
+  <h2>1.1 Tentang CourtControl</h2>
+  <p>CourtControl adalah aplikasi web untuk mengelola turnamen bulu tangkis dari awal sampai akhir: pendaftaran peserta, undian grup, pertandingan setengah kompetisi (<i>round robin</i>), klasemen, kualifikasi, bagan sistem gugur, pencatatan skor langsung dari lapangan, hingga penentuan juara.</p>
+  <p>Ciri utama aplikasi ini:</p>
+  <ul>
+    <li><b>Aturan bisa diatur sendiri.</b> Jumlah grup, jumlah tim per grup, poin per gim, berapa tim yang lolos, urutan penentu peringkat, dan lainnya adalah <i>pengaturan</i>, bukan sesuatu yang tetap. Turnamen yang berbeda cukup memakai pengaturan yang berbeda.</li>
+    <li><b>Perhitungan dilakukan server.</b> Klasemen, pemenang gim, kelolosan, dan pengisian bagan dihitung otomatis oleh sistem sehingga hasilnya konsisten di semua layar.</li>
+    <li><b>Waktu nyata (realtime).</b> Saat pencatat skor menekan tombol poin, layar admin dan halaman publik ikut berubah tanpa perlu memuat ulang.</li>
+    <li><b>Banyak komunitas.</b> Satu akun bisa bergabung ke beberapa komunitas (klub, PB, atau penyelenggara) dengan peran yang berbeda-beda di masing-masing komunitas.</li>
+    <li><b>Tiga mode kompetisi:</b> <b>Perorangan</b> (tunggal/ganda), <b>Beregu normal</b> (pertandingan beregu yang terdiri dari beberapa partai), dan <b>Beregu estafet</b> (skor kumulatif berganti pemain di setiap <i>checkpoint</i>).</li>
+  </ul>
+
+  <h3>Format pertandingan yang didukung</h3>
+  <table>
+    <thead><tr><th>Format</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Fase grup + sistem gugur</td><td>Tim dibagi ke beberapa grup dan bermain setengah kompetisi. Tim teratas tiap grup lolos ke bagan gugur yang menentukan juara.</td></tr>
+      <tr><td class="k">Fase grup saja</td><td>Hanya setengah kompetisi di grup. Juara ditentukan dari klasemen grup, tanpa babak gugur.</td></tr>
+      <tr><td class="k">Sistem gugur saja</td><td>Semua tim langsung masuk bagan gugur. Kalah sekali langsung tersingkir.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1.2 Peran Pengguna</h2>
+  <p>Di CourtControl, peran <b>tidak melekat pada akun</b>, melainkan pada <b>keanggotaan di komunitas</b>. Artinya, Anda bisa menjadi <i>Pemilik</i> di Komunitas A sekaligus <i>Anggota</i> biasa di Komunitas B. Tugas <b>pencatat skor</b> juga bukan peran tetap, melainkan penugasan per pertandingan.</p>
+
+  <div class="grid2">
+    <div class="card"><h4>👁 Pengunjung Publik</h4><p>Siapa saja, <b>tanpa akun</b>. Bisa melihat daftar turnamen yang sudah dipublikasikan, kategori, peserta, grup, jadwal, skor live, klasemen, bagan, dan juara.</p><p class="small">Panduan: Bab 8</p></div>
+    <div class="card"><h4>👤 Pengguna Terdaftar</h4><p>Siapa saja yang sudah membuat akun. Bisa membuat komunitas baru (otomatis menjadi Pemilik) dan menerima undangan bergabung ke komunitas lain.</p><p class="small">Panduan: Bab 2</p></div>
+    <div class="card"><h4>👑 Pemilik (Owner)</h4><p>Pembuat komunitas atau anggota yang diberi peran Pemilik. Memiliki seluruh hak Admin <b>ditambah</b> hak mengatur peran Pemilik (menunjuk/mencabut Pemilik lain).</p><p class="small">Panduan: Bab 3–6</p></div>
+    <div class="card"><h4>🛠 Admin</h4><p>Pengelola operasional turnamen: membuat turnamen, kategori, lapangan, pemain, pendaftaran, undian, jadwal, menunjuk pencatat skor, dan memutuskan hasil seri. Bisa mengundang anggota dan mengatur peran Admin/Anggota.</p><p class="small">Panduan: Bab 3–6</p></div>
+    <div class="card"><h4>🙋 Anggota (Member)</h4><p>Anggota komunitas tanpa hak admin. Tidak bisa membuka area admin, tetapi bisa <b>ditugaskan</b> sebagai pencatat skor dan melihat daftar anggota komunitasnya.</p><p class="small">Panduan: Bab 2, 7</p></div>
+    <div class="card"><h4>📋 Pencatat Skor (Wasit)</h4><p>Anggota, Admin, atau Pemilik yang ditunjuk Admin untuk mencatat skor suatu pertandingan. Mengoperasikan <b>Meja skor</b>: mulai pertandingan, tambah poin, tutup gim, koreksi skor, walkover, dan mundur.</p><p class="small">Panduan: Bab 7</p></div>
+  </div>
+
+  <h2>1.3 Matriks Hak Akses</h2>
+  <table>
+    <thead><tr><th style="width:38%">Kegiatan</th><th>Publik</th><th>Terdaftar</th><th>Anggota</th><th>Admin</th><th>Pemilik</th></tr></thead>
+    <tbody>
+      <tr><td>Melihat turnamen publik, jadwal, skor live, klasemen, bagan</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Membuat akun, masuk, keluar</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Membuat komunitas baru</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Menerima undangan komunitas</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Melihat daftar anggota komunitas</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Mencatat skor pertandingan</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="part">Jika ditugaskan</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Membuka area admin (turnamen, kategori, pemain, pertandingan, dll.)</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Mengundang anggota &amp; mencabut undangan</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Mengubah peran Admin ⇄ Anggota, mengeluarkan anggota</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="yes">Ya</td><td class="yes">Ya</td></tr>
+      <tr><td>Menunjuk / mencabut peran Pemilik</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="no">Tidak</td><td class="yes">Ya</td></tr>
+    </tbody>
+  </table>
+  <div class="callout info"><span class="t">Batas antar komunitas</span><p>Hak Admin atau Pemilik hanya berlaku di komunitasnya sendiri. Admin Komunitas A tidak bisa melihat atau mengubah turnamen milik Komunitas B, dan turnamen draf yang belum dipublikasikan tidak terlihat oleh komunitas lain. Pengecualian: <b>direktori pemain</b> dipakai bersama oleh semua komunitas (lihat 5.1).</p></div>
+
+  <h2>1.4 Alur Besar Sebuah Turnamen</h2>
+  <p>Secara garis besar, sebuah turnamen berjalan seperti ini. Setiap langkah dijelaskan rinci di bab-bab berikutnya.</p>
+  <div class="flow">
+    <div class="node">Buat komunitas<small>Bab 2</small></div><span class="arr">→</span>
+    <div class="node">Buat turnamen<small>draf</small></div><span class="arr">→</span>
+    <div class="node">Lapangan &amp; kategori<small>+ format &amp; aturan</small></div><span class="arr">→</span>
+    <div class="node">Buka pendaftaran<small>tampil di publik</small></div><span class="arr">→</span>
+    <div class="node">Pendaftaran → tim<small>konfirmasi</small></div><span class="arr">→</span>
+    <div class="node">Tutup pendaftaran</div><span class="arr">→</span>
+    <div class="node">Undian grup<small>aktifkan fase grup</small></div><span class="arr">→</span>
+    <div class="node">Jadwal, lapangan,<br>pencatat skor</div><span class="arr">→</span>
+    <div class="node">Mulai turnamen</div><span class="arr">→</span>
+    <div class="node">Pertandingan grup<small>skor live</small></div><span class="arr">→</span>
+    <div class="node">Klasemen &amp; kualifikasi</div><span class="arr">→</span>
+    <div class="node">Bagan gugur</div><span class="arr">→</span>
+    <div class="node end">Juara<small>selesaikan turnamen</small></div>
+  </div>
+
+  <h2>1.5 Istilah Penting</h2>
+  <table>
+    <thead><tr><th>Istilah</th><th>Arti dalam aplikasi</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Komunitas</td><td>Wadah penyelenggara (klub, PB, panitia). Semua turnamen dimiliki oleh satu komunitas.</td></tr>
+      <tr><td class="k">Turnamen</td><td>Sebuah acara (misalnya "Turnamen Agustus 2026") dengan tanggal, tempat, lapangan, dan beberapa kategori.</td></tr>
+      <tr><td class="k">Kategori</td><td>Nomor pertandingan di dalam turnamen, misalnya Ganda Putra, Tunggal Putri, atau Beregu Campuran. Setiap kategori punya format dan aturannya sendiri.</td></tr>
+      <tr><td class="k">Tim</td><td>Unit yang bertanding. Di tunggal, satu tim = satu pemain; di ganda, satu tim = satu pasangan; di beregu, satu tim = satu skuad.</td></tr>
+      <tr><td class="k">Skuad</td><td>Kumpulan pemain sebuah tim beregu dengan jumlah pemain tetap (ukuran skuad).</td></tr>
+      <tr><td class="k">Pendaftaran</td><td>Permohonan pemain/pasangan untuk ikut kategori. Pendaftaran yang <b>dikonfirmasi</b> berubah menjadi tim.</td></tr>
+      <tr><td class="k">Babak</td><td>Tahap kompetisi dalam kategori: fase grup atau sistem gugur.</td></tr>
+      <tr><td class="k">Grup</td><td>Kelompok tim (Grup A, B, …) yang saling bertanding setengah kompetisi.</td></tr>
+      <tr><td class="k">Setengah kompetisi</td><td><i>Round robin</i>: setiap tim melawan semua tim lain di grupnya.</td></tr>
+      <tr><td class="k">Bagan</td><td>Struktur sistem gugur (perempat final, semifinal, final). Pemenang otomatis maju ke babak berikutnya.</td></tr>
+      <tr><td class="k">Gim</td><td>Satu set pertandingan (misalnya sampai 21 poin). Pertandingan <i>best of 3</i> dimenangkan oleh yang pertama menang 2 gim.</td></tr>
+      <tr><td class="k">Gim penentuan</td><td>Gim terakhir (<i>rubber game</i>) yang bisa diberi aturan poin berbeda.</td></tr>
+      <tr><td class="k">Partai</td><td>Satu pertandingan di dalam pertandingan beregu normal (misalnya partai 1 tunggal, partai 2 ganda, …). Tim beregu yang lebih dulu memenangkan mayoritas partai menjadi pemenang.</td></tr>
+      <tr><td class="k">Estafet &amp; checkpoint</td><td>Format beregu dengan skor kumulatif. Checkpoint adalah target skor bertahap (misalnya 20, 40, 60). Setiap kali satu sisi mencapai checkpoint, segmen berganti dan pasangan pemain baru turun.</td></tr>
+      <tr><td class="k">Unggulan</td><td>Nomor peringkat tim (1 = unggulan teratas) yang dipakai saat undian dan penempatan bagan.</td></tr>
+      <tr><td class="k">Bye</td><td>Tim yang otomatis lolos ke babak berikutnya karena bagan tidak penuh.</td></tr>
+      <tr><td class="k">Walkover (WO)</td><td>Kemenangan karena lawan tidak hadir / tidak bertanding.</td></tr>
+      <tr><td class="k">Mundur (retired)</td><td>Salah satu tim berhenti di tengah pertandingan (cedera, dll.).</td></tr>
+      <tr><td class="k">Kandang / Tamu</td><td>Sebutan untuk sisi pertama dan sisi kedua dalam satu pertandingan (bukan berarti tuan rumah sebenarnya).</td></tr>
+      <tr><td class="k">TMS</td><td>Aplikasi pendaftaran dan pembayaran eksternal. Turnamen dan peserta bisa diimpor dari TMS (lihat 4.5).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>1.6 Hal Umum di Semua Halaman</h2>
+  <ul>
+    <li><b>Tampilan ponsel.</b> Semua halaman bisa dipakai di ponsel. Di area admin, menu samping berubah menjadi tombol menu (☰) di kiri atas; di layar sedang, menu menjadi deretan ikon.</li>
+    <li><b>Menu akun.</b> Lingkaran berisi inisial nama Anda di kanan atas. Klik untuk melihat nama/email dan tombol <span class="ui">Keluar</span>.</li>
+    <li><b>Kotak konfirmasi.</b> Tindakan penting (membuka pendaftaran, mengaktifkan babak, membatalkan, menghapus, mengesahkan hasil) selalu meminta konfirmasi terlebih dahulu. Bacalah keterangan di kotak tersebut sebelum menekan tombol konfirmasi.</li>
+    <li><b>Pesan berhasil / gagal.</b> Setelah menyimpan, muncul pesan hijau (berhasil) atau merah (gagal beserta alasannya, misalnya "Lapangan ini sedang dipakai pertandingan yang berlangsung").</li>
+    <li><b>Pembaruan otomatis.</b> Data di layar diperbarui sendiri saat ada perubahan dari perangkat lain. Jika koneksi terputus, aplikasi menyambung ulang dan memuat data terbaru secara otomatis.</li>
+    <li><b>Tombol <span class="ui">Coba lagi</span>.</b> Muncul bila data gagal dimuat (misalnya koneksi buruk).</li>
+  </ul>
+</section>
+
+<!-- ======================= BAB 2 ======================= -->
+<section class="chapter" id="bab2">
+  <div class="chapter-no">Bab 2 · Semua Pengguna Terdaftar</div>
+  <h1 class="chapter">Akun dan Komunitas</h1>
+  <p class="chapter-intro">Langkah pertama bagi panitia, admin, maupun pencatat skor: membuat akun, masuk, lalu membuat atau bergabung ke sebuah komunitas.</p>
+
+  <h2>2.1 Membuat Akun</h2>
+  <ol class="steps">
+    <li>Buka halaman publik aplikasi, lalu klik <span class="ui">Masuk</span> di kanan atas. Pada halaman masuk, pilih tautan <b>Daftar sekarang</b> di bawah tulisan "Belum punya akun?" (atau gunakan tautan <span class="ui">Daftar akun</span> di bagian bawah halaman publik). Alamat halamannya <span class="path">/register</span>.</li>
+    <li>Isi <b>Nama lengkap</b> (sesuai identitas), <b>Email</b>, dan <b>Kata sandi</b> (minimal 8 karakter). Ikon mata di kolom kata sandi bisa dipakai untuk menampilkan kata sandi.</li>
+    <li>Tekan <span class="ui primary">Buat akun</span>. Jika berhasil, Anda langsung masuk dan diarahkan ke halaman <b>Komunitas</b>.</li>
+  </ol>
+  <div class="callout tip"><span class="t">Tips</span><p>Jika Anda mendaftar karena menerima <b>link undangan</b>, gunakan <b>email yang sama</b> dengan email yang diundang. Undangan hanya bisa diterima oleh akun dengan email tersebut.</p></div>
+
+  <h2>2.2 Masuk dan Keluar</h2>
+  <ol class="steps">
+    <li>Klik <span class="ui">Masuk</span> di halaman publik (alamat <span class="path">/login</span>).</li>
+    <li>Isi <b>Email</b> dan <b>Kata sandi</b>, lalu tekan <span class="ui primary">Masuk</span>.</li>
+    <li>Setelah berhasil, Anda diarahkan ke halaman <b>Komunitas</b> (atau kembali ke halaman yang tadi Anda buka, misalnya halaman undangan).</li>
+  </ol>
+  <p>Untuk keluar, klik lingkaran inisial di kanan atas lalu pilih <span class="ui">Keluar</span>.</p>
+  <div class="callout warn"><span class="t">Perhatian</span><p>Demi keamanan, percobaan masuk dibatasi. Jika salah kata sandi berkali-kali dalam waktu singkat, tunggu sekitar satu menit sebelum mencoba lagi. Sesi Anda dipulihkan otomatis saat membuka aplikasi kembali ("Memulihkan sesi…").</p></div>
+
+  <h2>2.3 Halaman Komunitas</h2>
+  <p>Halaman <span class="path">/communities</span> adalah "ruang kerja" Anda. Isinya:</p>
+  <ul>
+    <li><b>Sapaan dan tombol <span class="ui primary">Buat komunitas</span>.</b></li>
+    <li><b>Tiga angka ringkasan:</b> <i>Komunitas</i> (jumlah komunitas yang Anda ikuti), <i>Anda kelola</i> (komunitas tempat Anda Pemilik/Admin), dan <i>Tugas Wasit</i> (jumlah pertandingan yang ditugaskan kepada Anda).</li>
+    <li><b>Pemberitahuan tugas skor.</b> Jika Anda ditugaskan mencatat skor, muncul kotak "Anda ditugaskan di N pertandingan" dengan tombol <span class="ui">Ke halaman skor</span>.</li>
+    <li><b>Kartu "Komunitas Anda".</b> Setiap kartu menampilkan nama, alamat (slug), peran Anda (<span class="badge b-dark">Pemilik</span> <span class="badge b-grey">Admin</span> <span class="badge b-grey">Anggota</span>), dan tanda "Sedang dipakai" untuk komunitas aktif. Tombolnya: <span class="ui">Masuk ke sini</span> / <span class="ui">Lanjut ke dasbor</span> dan <span class="ui">Anggota</span>.</li>
+  </ul>
+
+  <h2>2.4 Membuat Komunitas</h2>
+  <ol class="steps">
+    <li>Di halaman Komunitas, klik <span class="ui primary">Buat komunitas</span> (atau kartu bertanda <b>+ Komunitas baru</b>).</li>
+    <li>Isi <b>Nama</b> komunitas. Kolom <b>Alamat (slug)</b> terisi otomatis dari nama (huruf kecil dan tanda hubung, misalnya <span class="path">pb-bedahulu</span>); Anda boleh mengubahnya.</li>
+    <li>Klik <span class="ui primary">Buat komunitas</span>. Anda otomatis menjadi <b>Pemilik</b> dan langsung diarahkan ke dasbor admin komunitas tersebut.</li>
+  </ol>
+
+  <h2>2.5 Berpindah Komunitas</h2>
+  <p>Semua halaman admin bekerja untuk <b>komunitas yang sedang aktif</b>. Untuk berganti:</p>
+  <ul>
+    <li>Dari halaman Komunitas: klik <span class="ui">Masuk ke sini</span> pada kartu komunitas yang diinginkan.</li>
+    <li>Dari area admin: klik avatar komunitas atau ikon ⇄ <b>Ganti komunitas</b> di bagian atas menu samping.</li>
+  </ul>
+  <div class="callout info"><span class="t">Catatan</span><p>Area admin hanya bisa dibuka jika Anda menjadi Pemilik atau Admin di minimal satu komunitas. Jika belum, akan muncul pesan "Belum jadi admin komunitas" dengan tombol <span class="ui">Ke halaman komunitas</span>.</p></div>
+
+  <h2>2.6 Menerima Undangan</h2>
+  <p>Pemilik/Admin komunitas akan memberikan Anda sebuah <b>link undangan</b> (format <span class="path">/invitations/…</span>). Aplikasi tidak mengirim email otomatis, jadi link biasanya dibagikan lewat WhatsApp atau media lain.</p>
+  <ol class="steps">
+    <li>Buka link undangan. Halaman menampilkan "Bergabung ke [nama komunitas]" dan peran yang ditawarkan (Admin atau Anggota).</li>
+    <li>Jika belum masuk, pilih <span class="ui">Masuk</span> (sudah punya akun) atau <span class="ui">Buat akun</span> (belum punya akun) — <b>dengan email yang diundang</b>. Setelah itu Anda dikembalikan ke halaman undangan.</li>
+    <li>Klik <span class="ui primary">Terima undangan</span>. Anda menjadi anggota komunitas dan diarahkan ke halaman Komunitas.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Pesan yang muncul</th><th>Artinya / yang harus dilakukan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">"Anda masuk sebagai X, tetapi undangan ini dikirim ke Y"</td><td>Keluar, lalu masuk dengan akun beremail Y.</td></tr>
+      <tr><td class="k">"Undangan ini sudah diterima."</td><td>Link sekali pakai sudah digunakan. Cek halaman Komunitas Anda.</td></tr>
+      <tr><td class="k">"Undangan ini sudah dicabut oleh komunitas."</td><td>Minta undangan baru ke Pemilik/Admin.</td></tr>
+      <tr><td class="k">"Undangan ini sudah kedaluwarsa."</td><td>Undangan berlaku terbatas (bawaan 7 hari). Minta undangan baru.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<!-- ======================= BAB 3 ======================= -->
+<section class="chapter" id="bab3">
+  <div class="chapter-no">Bab 3 · Pemilik &amp; Admin</div>
+  <h1 class="chapter">Mengelola Anggota Komunitas</h1>
+  <p class="chapter-intro">Pemilik dan Admin bertanggung jawab atas siapa saja yang bisa mengelola turnamen dan siapa yang bisa ditugaskan mencatat skor.</p>
+
+  <h2>3.1 Halaman Anggota</h2>
+  <p>Buka halaman Komunitas, lalu klik <span class="ui">Anggota</span> pada kartu komunitas (alamat <span class="path">/communities/[id]</span>). Halaman ini berisi:</p>
+  <ul>
+    <li><b>Kepala halaman:</b> nama komunitas, jumlah anggota, peran Anda, dan tombol <span class="ui">Ke dasbor</span>.</li>
+    <li><b>Tabel Anggota:</b> nama, email, dan peran setiap anggota.</li>
+    <li><b>Kartu Undang anggota</b> dan <b>Undangan menunggu</b> (hanya terlihat oleh Pemilik/Admin).</li>
+  </ul>
+  <p>Anggota biasa hanya bisa melihat daftar anggota tanpa bisa mengubah apa pun.</p>
+
+  <h2>3.2 Mengatur Peran</h2>
+  <ol class="steps">
+    <li>Pada tabel Anggota, cari baris anggota yang ingin diubah.</li>
+    <li>Pilih peran baru pada kolom <b>Peran</b> (Pemilik / Admin / Anggota). Perubahan langsung disimpan dan muncul pesan "Peran anggota diperbarui."</li>
+  </ol>
+  <table>
+    <thead><tr><th>Anda sebagai</th><th>Yang boleh dilakukan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Pemilik</td><td>Mengubah peran siapa pun ke Pemilik, Admin, atau Anggota. Sistem menolak perubahan yang membuat komunitas <b>tanpa Pemilik sama sekali</b> (Pemilik terakhir tidak bisa diturunkan atau dikeluarkan).</td></tr>
+      <tr><td class="k">Admin</td><td>Memindahkan anggota antara Admin dan Anggota saja. Admin tidak bisa mengubah atau mengeluarkan Pemilik, dan tidak bisa menjadikan orang lain Pemilik.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>3.3 Mengeluarkan Anggota</h2>
+  <p>Klik <span class="ui">Keluarkan</span> di ujung baris anggota. Anggota tersebut kehilangan akses ke komunitas ini (akunnya tetap ada).</p>
+
+  <h2>3.4 Mengundang Anggota</h2>
+  <ol class="steps">
+    <li>Pada kartu <b>Undang anggota</b>, isi <b>Email</b> orang yang akan diundang.</li>
+    <li>Pilih <b>Peran</b>: <i>Anggota</i> (bawaan — cocok untuk pencatat skor) atau <i>Admin</i> (untuk sesama panitia).</li>
+    <li>Klik <span class="ui primary">Buat undangan</span>.</li>
+    <li>Muncul link undangan sekali pakai. Klik <span class="ui">Salin</span>, lalu kirimkan link itu ke orang yang diundang (WhatsApp, email pribadi, dll.).</li>
+  </ol>
+  <div class="callout danger"><span class="t">Penting</span><ul><li>Link undangan <b>hanya ditampilkan sekali</b>. Salin sebelum meninggalkan halaman. Jika terlewat, cabut undangan dan buat yang baru.</li><li>Sistem <b>tidak mengirim email</b>. Anda yang membagikan link.</li><li>Undangan hanya bisa diterima oleh akun dengan email yang sama persis.</li></ul></div>
+
+  <h2>3.5 Mencabut Undangan</h2>
+  <p>Kartu <b>Undangan menunggu</b> menampilkan email, peran, dan batas berlaku setiap undangan yang belum diterima. Klik <span class="ui">Cabut</span> untuk membatalkannya; link tersebut tidak bisa dipakai lagi.</p>
+</section>
+
+<!-- ======================= BAB 4 ======================= -->
+<section class="chapter" id="bab4">
+  <div class="chapter-no">Bab 4 · Admin &amp; Pemilik</div>
+  <h1 class="chapter">Menyiapkan Turnamen</h1>
+  <p class="chapter-intro">Bab ini membahas area admin: dasbor, membuat turnamen, mengimpor dari TMS, menyiapkan lapangan, membuat kategori, dan menentukan format serta aturan pertandingan.</p>
+
+  <h2>4.1 Area Admin dan Menu</h2>
+  <p>Area admin dibuka di alamat <span class="path">/admin</span> (dari halaman Komunitas, klik <span class="ui">Masuk ke sini</span> atau <span class="ui">Lanjut ke dasbor</span>). Menu samping berisi:</p>
+  <table>
+    <thead><tr><th>Kelompok</th><th>Menu</th><th>Fungsi</th></tr></thead>
+    <tbody>
+      <tr><td class="k" rowspan="3">Utama</td><td>Dasbor</td><td>Ringkasan aktivitas komunitas.</td></tr>
+      <tr><td>Turnamen</td><td>Daftar, pembuatan, dan detail turnamen.</td></tr>
+      <tr><td>Pertandingan</td><td>Semua pertandingan per turnamen: status, jadwal, lapangan, pencatat skor.</td></tr>
+      <tr><td class="k" rowspan="3">Peserta</td><td>Pemain</td><td>Direktori pemain bersama.</td></tr>
+      <tr><td>Tim</td><td>Pilih kategori untuk mengelola tim terkonfirmasi, anggota, unggulan, dan statusnya.</td></tr>
+      <tr><td>Pendaftaran</td><td>Pilih kategori untuk mengelola pendaftaran pemain dan statusnya.</td></tr>
+      <tr><td class="k">Fasilitas</td><td>Lapangan</td><td>Lapangan per turnamen dan ketersediaannya.</td></tr>
+    </tbody>
+  </table>
+  <p>Di bagian atas menu terlihat komunitas aktif beserta peran Anda, dan tombol ⇄ untuk berganti komunitas. Pada layar sedang terdapat ikon untuk membuka <b>Halaman publik</b> di tab baru.</p>
+  <div class="callout tip"><span class="t">Tips: menu Tim, Pendaftaran, Pertandingan, Lapangan</span><p>Menu-menu ini pertama-tama meminta Anda <b>memilih turnamen</b> (tabel "Pilih turnamen" → <span class="ui">Buka</span>), lalu memilih kategori bila perlu. Semua menu ini juga bisa dicapai dari halaman detail turnamen.</p></div>
+
+  <h2>4.2 Dasbor</h2>
+  <p>Dasbor menampilkan kondisi komunitas dari satu tempat:</p>
+  <ul>
+    <li><b>Kepala dasbor:</b> nama komunitas, tombol <span class="ui">Kelola turnamen</span>, jumlah pertandingan live, dan persentase penyelesaian pertandingan turnamen yang sedang berjalan.</li>
+    <li><b>Kotak angka (KPI):</b> jumlah turnamen (dan yang sedang aktif), <i>Pertandingan live</i>, <i>Pemain terdaftar</i> di direktori komunitas, dan <i>Pertandingan selesai</i>.</li>
+    <li><b>Turnamen terbaru:</b> yang sedang berjalan ditampilkan lebih dulu. Jika belum ada, tersedia tautan "Buat turnamen pertama →".</li>
+    <li><b>Status turnamen:</b> jumlah turnamen per tahap.</li>
+    <li><b>Menu cepat:</b> pintasan ke Turnamen, Pertandingan, Pendaftaran, Pemain, Tim dan pasangan, serta Lapangan.</li>
+  </ul>
+
+  <h2>4.3 Status Turnamen</h2>
+  <p>Setiap turnamen melewati tahapan berikut. Tombol perpindahan tahap ada di halaman detail turnamen (4.6).</p>
+  <div class="flow">
+    <div class="node alt">Draf<small>belum publik</small></div><span class="arr">→</span>
+    <div class="node">Pendaftaran dibuka<small>tampil di publik</small></div><span class="arr">→</span>
+    <div class="node">Pendaftaran ditutup</div><span class="arr">→</span>
+    <div class="node">Berlangsung</div><span class="arr">→</span>
+    <div class="node end">Selesai</div>
+  </div>
+  <table>
+    <thead><tr><th>Perpindahan</th><th>Tombol</th><th>Syarat dari sistem</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Draf → Pendaftaran dibuka</td><td><span class="ui">Buka pendaftaran</span></td><td>Minimal ada satu kategori, dan setiap kategori sudah punya pengaturan yang valid. Setelah ini turnamen <b>tampil untuk publik</b> dan semua kategori masuk tahap pendaftaran.</td></tr>
+      <tr><td class="k">Pendaftaran dibuka → ditutup</td><td><span class="ui">Tutup pendaftaran</span></td><td>Keputusan admin. Pastikan semua pendaftaran sudah diproses dulu.</td></tr>
+      <tr><td class="k">Pendaftaran ditutup → Berlangsung</td><td><span class="ui">Mulai turnamen</span></td><td>Server mengecek kesiapan setiap kategori: jumlah tim terkonfirmasi ≥ minimal tim, pengaturan valid, dan sudah ada babak yang diaktifkan.</td></tr>
+      <tr><td class="k">Berlangsung → Selesai</td><td><span class="ui">Selesaikan</span></td><td>Semua kategori harus sudah selesai.</td></tr>
+      <tr><td class="k">Tahap mana pun → Dibatalkan</td><td><span class="ui">Batalkan turnamen</span></td><td>Tindakan penting yang dicatat di log.</td></tr>
+      <tr><td class="k">Selesai/Dibatalkan → dibuka lagi</td><td><span class="ui">Buka kembali</span></td><td>Dicatat di log dan bisa memengaruhi proses selanjutnya.</td></tr>
+      <tr><td class="k">Hapus draf</td><td><span class="ui">Hapus</span></td><td>Hanya untuk turnamen draf. Draf beserta isinya dihapus permanen.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4.4 Membuat Turnamen</h2>
+  <ol class="steps">
+    <li>Buka menu <b>Turnamen</b>, lalu klik <span class="ui primary">+ Turnamen baru</span>.</li>
+    <li>Isi formulir "Buat turnamen" (lihat tabel di bawah).</li>
+    <li>Klik <span class="ui primary">Buat turnamen</span>. Turnamen dibuat sebagai <span class="badge b-grey">Draf</span> dan Anda langsung dibawa ke halaman detailnya.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Kolom</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Nama</td><td>Nama turnamen, misalnya "Turnamen Agustus 2026". Wajib.</td></tr>
+      <tr><td class="k">Alamat (slug)</td><td>Terisi otomatis dari nama. Dipakai di link publik, misalnya <span class="path">turnamen-agustus-2026</span>.</td></tr>
+      <tr><td class="k">Deskripsi</td><td>Keterangan singkat acara (opsional).</td></tr>
+      <tr><td class="k">Tanggal mulai / selesai</td><td>Rentang tanggal turnamen.</td></tr>
+      <tr><td class="k">Tempat</td><td>Nama GOR/lokasi.</td></tr>
+      <tr><td class="k">Penyelenggara</td><td>Nama panitia/penyelenggara yang ditampilkan di publik.</td></tr>
+      <tr><td class="k">Zona waktu</td><td>Bawaan <span class="path">Asia/Makassar</span> (WITA). Ganti menjadi <span class="path">Asia/Jakarta</span> (WIB) atau <span class="path">Asia/Jayapura</span> (WIT) bila perlu.</td></tr>
+    </tbody>
+  </table>
+  <p>Daftar turnamen bisa dicari lewat kotak <b>Cari turnamen</b>. Tabel menampilkan nama, status, tanggal, tempat, dan tombol <span class="ui">Detail</span>.</p>
+
+  <h2>4.5 Sinkronisasi dari TMS</h2>
+  <p>Jika pendaftaran dan pembayaran peserta dilakukan di aplikasi <b>TMS</b>, Anda tidak perlu memasukkan ulang peserta. Gunakan tombol <span class="ui">Sinkronisasi</span> di halaman Turnamen.</p>
+  <ol class="steps">
+    <li>Klik <span class="ui">Sinkronisasi</span>. Dialog menampilkan event TMS yang belum diimpor (<span class="badge b-green">Baru</span>) dan event yang sudah pernah diimpor komunitas ini (<span class="badge b-grey">Sudah diimpor</span>).</li>
+    <li>Pilih event, lalu klik <span class="ui">Tinjau impor</span> (event baru) atau <span class="ui">Tinjau pembaruan</span> (event lama). Sistem menjalankan simulasi: "Mengecek apa saja yang akan berubah…".</li>
+    <li>Periksa pratinjau: jumlah pemain baru, pemain yang sudah ada, data pemain yang diperbarui, serta tabel per kategori (Kategori baru / Diperbarui / Tim baru / Dibatalkan / Tidak berubah). Perhatikan bagian <b>Perlu diperhatikan</b> dan <b>Pendaftaran yang dilewati</b>.</li>
+    <li>Klik <span class="ui primary">Impor event</span> atau <span class="ui primary">Sinkronkan sekarang</span>.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Aturan sinkronisasi</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Event baru</td><td>Menjadi turnamen <b>draf</b> baru. Kategori TMS menjadi kategori "Fase grup + sistem gugur".</td></tr>
+      <tr><td class="k">Pasangan terkonfirmasi &amp; lunas</td><td>Langsung menjadi tim.</td></tr>
+      <tr><td class="k">Pasangan terkonfirmasi tapi belum bayar</td><td>Menjadi pendaftaran menunggu; otomatis menjadi tim setelah lunas dan disinkronkan lagi.</td></tr>
+      <tr><td class="k">Sebelum undian kategori</td><td>Sinkronisasi ulang mengikuti TMS (pembayaran, perubahan pasangan, pengunduran diri).</td></tr>
+      <tr><td class="k">Setelah undian kategori</td><td>Tim <b>dibekukan</b> ("Undian selesai — tim tidak diubah"); perbedaan hanya ditampilkan sebagai catatan.</td></tr>
+      <tr><td class="k">Pencocokan pemain</td><td>Berdasarkan ID TMS, bukan nama. Klub diambil dari komunitas pendaftar di TMS.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warn"><span class="t">Perhatian</span><p>Pendaftaran yang berasal dari TMS ditandai <span class="badge b-blue">TMS</span> dan statusnya "Diurus di TMS" — ubah di TMS, lalu sinkronkan lagi. Jika muncul pesan "Sinkronisasi TMS belum diatur di server", hubungi pengelola server untuk mengisi <span class="path">TMS_API_BASE_URL</span> dan <span class="path">TMS_API_PASSKEY</span>.</p></div>
+
+  <h2>4.6 Halaman Detail Turnamen</h2>
+  <p>Klik <span class="ui">Detail</span> pada daftar turnamen. Halaman ini memiliki:</p>
+  <ul>
+    <li><b>Tautan cepat:</b> <span class="ui">Kategori &amp; kompetisi</span>, <span class="ui">Lapangan</span>, <span class="ui">Pertandingan</span>.</li>
+    <li><b>Kartu Detail turnamen</b> untuk mengubah Nama, Deskripsi, Tanggal mulai/selesai, Tempat, Penyelenggara, Zona waktu, dan <b>Perkiraan durasi pertandingan (menit)</b>, lalu <span class="ui primary">Simpan detail</span>.</li>
+    <li><b>Kartu Progres kompetisi / Tahapan turnamen</b> yang menunjukkan tahap saat ini beserta tombol aksi tahap berikutnya (lihat 4.3).</li>
+    <li><b>Ringkasan jadwal</b> (tanggal dan tempat).</li>
+  </ul>
+  <div class="callout info"><span class="t">Perkiraan durasi pertandingan</span><p>Nilai 5–240 menit. Dipakai untuk cek bentrok jadwal: satu pertandingan dianggap memakai lapangan selama durasi ini sejak jam mulainya. Jika dua pertandingan dijadwalkan di lapangan yang sama dalam rentang tersebut, sistem memberi peringatan/penolakan.</p></div>
+
+  <h2>4.7 Lapangan</h2>
+  <p>Buka dari detail turnamen → <span class="ui">Lapangan</span> (atau menu <b>Lapangan</b> → pilih turnamen).</p>
+  <ol class="steps">
+    <li>Pada kartu <b>Tambah lapangan</b>, isi <b>Nama lapangan</b> (misalnya "Lapangan 1"; maks. 60 karakter) dan <b>Urutan tampil</b> (angka kecil tampil lebih dulu).</li>
+    <li>Klik tambah. Ulangi untuk setiap lapangan.</li>
+    <li>Pada daftar <b>Lapangan turnamen</b>, Anda bisa mengubah Nama, Urutan, dan <b>Status</b>, atau menekan <span class="ui">Hapus</span>.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Status lapangan</th><th>Arti</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="badge b-green">Tersedia</span></td><td>Bisa dipakai untuk pertandingan.</td></tr>
+      <tr><td class="k"><span class="badge b-amber">Sedang dipakai</span></td><td>Ada pertandingan berlangsung di lapangan ini. Hanya satu pertandingan yang boleh berjalan per lapangan.</td></tr>
+      <tr><td class="k"><span class="badge b-red">Ditutup (tidak tersedia)</span></td><td>Tidak bisa dipakai untuk pertandingan (misalnya lantai basah, net rusak).</td></tr>
+    </tbody>
+  </table>
+  <p class="small">Lapangan tidak bisa dihapus selama masih dipakai pertandingan yang belum selesai.</p>
+
+  <h2>4.8 Membuat Kategori</h2>
+  <p>Dari detail turnamen, klik <span class="ui">Kategori &amp; kompetisi</span>, lalu <span class="ui primary">Buat kategori</span>.</p>
+  <table>
+    <thead><tr><th>Kolom</th><th>Keterangan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Nama</td><td>Misalnya "Ganda Putra Open".</td></tr>
+      <tr><td class="k">Kode</td><td>Huruf besar, angka, atau garis bawah, maks. 12 karakter. Contoh: <span class="path">GP_OPEN</span>, <span class="path">TS1</span>.</td></tr>
+      <tr><td class="k">Jenis</td><td><b>Tunggal</b> (1 pemain per tim) atau <b>Ganda</b> (2 pemain per tim).</td></tr>
+      <tr><td class="k">Mode kompetisi</td><td><b>Perorangan</b> (pendaftaran per pemain/pasangan) atau <b>Beregu</b> (pendaftaran lewat skuad tim).</td></tr>
+      <tr><td class="k">Ukuran skuad <i>(beregu)</i></td><td>Jumlah pemain <b>tepat</b> yang harus didaftarkan per tim.</td></tr>
+      <tr><td class="k">Format beregu <i>(beregu)</i></td><td><b>Normal</b> (beberapa partai, menang mayoritas partai) atau <b>Estafet</b> (skor kumulatif dengan checkpoint).</td></tr>
+      <tr><td class="k">Checkpoint estafet <i>(estafet)</i></td><td>Target kumulatif dipisahkan koma, misalnya <span class="path">20,40,60</span>. Boleh dikosongkan dulu dan diisi sebelum undian.</td></tr>
+      <tr><td class="k">Minimal tim</td><td>Jumlah tim terkonfirmasi yang dibutuhkan sebelum turnamen dimulai.</td></tr>
+      <tr><td class="k">Maksimal tim</td><td>Opsional. Konfirmasi berhenti jika jumlah tim sudah mencapai angka ini; pendaftaran berikutnya masuk daftar tunggu.</td></tr>
+    </tbody>
+  </table>
+  <p>Setelah kategori dibuat muncul pesan "Kategori dibuat. Pilih formatnya di tab Format &amp; aturan." Kartu kategori yang belum memiliki format bertanda <b>Format belum dipilih</b> dengan tombol <span class="ui">Pilih format</span>; yang sudah lengkap memiliki tombol <span class="ui">Buka kategori</span>.</p>
+
+  <h2>4.9 Ruang Kerja Kategori</h2>
+  <p>Setiap kategori memiliki ruang kerja dengan judul nama kategori, keterangan (kode · jenis · mode · format), status kategori, dan enam tab:</p>
+  <table>
+    <thead><tr><th>Tab</th><th>Isi</th><th>Dibahas di</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Ringkasan</td><td>Ubah detail kategori (Nama, Minimal tim, Maksimal tim, Urutan tampil) dan lihat ringkasan kompetisi: jumlah tim terkonfirmasi, format, penilaian, fase grup, sistem gugur.</td><td>4.9</td></tr>
+      <tr><td class="k">Format &amp; aturan</td><td>Pilih format pertandingan dan atur semua aturan. Bertanda titik merah jika belum diisi.</td><td>4.10</td></tr>
+      <tr><td class="k">Pendaftaran &amp; tim</td><td>Tambah dan proses pendaftaran, kelola tim / skuad.</td><td>Bab 5</td></tr>
+      <tr><td class="k">Babak &amp; undian</td><td>Rencana babak, undian grup, aktivasi fase grup &amp; babak gugur, penyusunan bagan.</td><td>6.1–6.4</td></tr>
+      <tr><td class="k">Klasemen</td><td>Klasemen grup, status kualifikasi, keputusan peringkat seri.</td><td>6.3</td></tr>
+      <tr><td class="k">Bagan</td><td>Bagan sistem gugur dan juara.</td><td>6.4</td></tr>
+    </tbody>
+  </table>
+  <p><b>Urutan tampil</b> menentukan posisi kategori di daftar (0 = paling atas) dan tidak memengaruhi pertandingan.</p>
+  <table>
+    <thead><tr><th>Status kategori</th><th>Arti</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Draf</td><td>Kategori baru, turnamen belum membuka pendaftaran.</td></tr>
+      <tr><td class="k">Pendaftaran</td><td>Pendaftaran peserta sedang berlangsung.</td></tr>
+      <tr><td class="k">Undian selesai</td><td>Undian/struktur babak sudah dibuat.</td></tr>
+      <tr><td class="k">Fase grup</td><td>Pertandingan grup sedang berjalan.</td></tr>
+      <tr><td class="k">Sistem gugur</td><td>Bagan gugur sedang berjalan.</td></tr>
+      <tr><td class="k">Selesai</td><td>Juara kategori sudah ditentukan.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4.10 Format &amp; Aturan</h2>
+  <p>Tab ini memandu Anda dalam tiga langkah: <b>① Pilih format → ② Sesuaikan aturan → ③ Cek &amp; simpan</b>.</p>
+
+  <h3>Langkah 1 — Pilih format</h3>
+  <p>Pilih salah satu kartu: <b>Fase grup + sistem gugur</b>, <b>Fase grup saja</b>, atau <b>Sistem gugur saja</b>. Format bisa diganti selama undian belum dimulai; setelah babak dimulai, format terkunci.</p>
+
+  <h3>Langkah 2 — Sesuaikan aturan</h3>
+  <p>Bagian yang tampil bergantung pada format yang dipilih.</p>
+
+  <h4>a. Fase grup</h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Jumlah grup</td><td>Berapa grup (Grup A, B, …) untuk membagi tim.</td></tr>
+      <tr><td class="k">Tim per grup</td><td>Target jumlah tim tiap grup. Contoh: 8 tim = 2 grup × 4.</td></tr>
+      <tr><td class="k">Bertemu tiap lawan</td><td>Berapa kali setiap pasangan tim saling bertemu dalam grup (umumnya 1).</td></tr>
+      <tr><td class="k">Aturan ukuran grup</td><td><b>Ketat</b> — jumlah tim harus pas grup × ukuran. <b>Seimbang</b> — ukuran grup boleh beda; grup awal menampung sisa tim.</td></tr>
+      <tr><td class="k">Urutan jadwal grup</td><td><b>Otomatis (standar)</b> — urutan dibuat server. <b>Manual</b> — diisi sendiri (lanjutan).</td></tr>
+    </tbody>
+  </table>
+
+  <h4>b. Penilaian</h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Jumlah gim (best of)</td><td>Harus ganjil. 3 = yang pertama menang 2 gim.</td></tr>
+      <tr><td class="k">Poin untuk menang</td><td>Poin untuk memenangkan satu gim (bulu tangkis: 21).</td></tr>
+      <tr><td class="k">Selisih menang</td><td>Selisih poin untuk menutup gim (bulu tangkis: 2, jadi 21-20 lanjut).</td></tr>
+      <tr><td class="k">Poin maksimal</td><td>Batas mutlak: yang pertama mencapai angka ini menang tanpa selisih (bulu tangkis: 30). Kosong = tanpa batas.</td></tr>
+      <tr><td class="k">Aturan walkover</td><td>Hasil yang dicatat jika satu tim tidak datang: <i>Menang skor minimum</i>, <i>Menang skor penuh</i>, atau <i>Tanpa poin</i>.</td></tr>
+      <tr><td class="k">Aturan mundur (retired)</td><td>Nasib gim yang sudah dimainkan bila satu tim mundur: <i>Gim yang sudah dimainkan tetap dihitung</i>, <i>Sisa gim diberikan ke lawan</i>, atau <i>Dianggap walkover</i>.</td></tr>
+      <tr><td class="k">Aturan khusus gim penentuan</td><td>Centang untuk memberi target berbeda pada gim terakhir (misalnya <i>rubber game</i> sampai 15): Poin gim penentuan, Selisih menang gim penentuan, Poin maksimal gim penentuan.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>c. Klasemen dan penentu peringkat</h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Poin per menang / per kalah</td><td>Poin klasemen untuk menang dan kalah (kalah biasanya 0).</td></tr>
+      <tr><td class="k">Jika tetap seri</td><td><b>Diputuskan admin</b> — jika penentu peringkat tidak bisa memisahkan tim, proses berhenti sampai admin memutuskan (6.3). <b>Undian (tercatat)</b> — diputuskan dengan undian acak yang tercatat.</td></tr>
+      <tr><td class="k">Hitung poin walkover</td><td>Poin dari kemenangan walkover ikut dihitung di total dan selisih poin.</td></tr>
+      <tr><td class="k">Hitung poin pertandingan mundur</td><td>Poin dari pertandingan yang berakhir karena mundur ikut dihitung.</td></tr>
+      <tr><td class="k">Urutan penentu peringkat</td><td>Centang kriteria sesuai urutan prioritas. Nomor 1 diperiksa lebih dulu, lalu nomor berikutnya jika masih seri. Untuk memindahkan kriteria ke urutan terakhir, hapus centang lalu centang kembali.</td></tr>
+    </tbody>
+  </table>
+  <p>Kriteria penentu peringkat yang tersedia: Pertemuan langsung, Jumlah menang, Poin klasemen, Selisih gim, Gim menang, Rasio gim, Selisih poin, Poin didapat, Rasio poin, Selisih gim pertemuan langsung, Selisih poin pertemuan langsung, Paling sedikit kalah WO, Nomor unggulan, dan Undian acak.</p>
+
+  <h4>d. Kualifikasi <span class="small">(format grup + gugur)</span></h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Lolos per grup</td><td>Berapa tim teratas tiap grup yang lolos (2 = juara dan runner-up grup).</td></tr>
+      <tr><td class="k">Ikutkan peringkat ketiga terbaik</td><td>Isi bagan dengan tim terbaik dari peringkat tepat di bawah batas lolos, dibandingkan antar grup.</td></tr>
+      <tr><td class="k">Jumlah peringkat ketiga terbaik</td><td>Berapa tim tambahan yang diambil (hanya jika opsi di atas aktif).</td></tr>
+      <tr><td class="k">Samakan grup yang ukurannya beda</td><td>Jika ukuran grup berbeda, tim antar grup dibandingkan dengan rata-rata per pertandingan.</td></tr>
+      <tr><td class="k">Pembanding peringkat ketiga terbaik</td><td>Ukuran untuk mengurutkan tim tambahan antar grup (pertemuan langsung tidak bisa dipakai antar grup).</td></tr>
+    </tbody>
+  </table>
+
+  <h4>e. Sistem gugur</h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Ukuran bagan</td><td><b>Bulatkan ke 2/4/8/16 (pakai bye)</b> — sisanya mendapat bye. <b>Harus pas 2/4/8/16</b> — jumlah tim lolos harus sudah pas.</td></tr>
+      <tr><td class="k">Penerima bye</td><td>Siapa yang lolos otomatis jika bagan tidak penuh: <i>Unggulan teratas</i>, <i>Acak</i>, atau <i>Manual</i>.</td></tr>
+      <tr><td class="k">Penempatan di bagan</td><td><b>Silang antar grup</b> — juara grup bertemu runner-up grup lain. <b>Unggulan standar</b> — unggulan 1 lawan unggulan terendah. <b>Acak</b>. <b>Manual</b>. Tim tetap bisa diatur manual di tab Babak &amp; undian.</td></tr>
+      <tr><td class="k">Perebutan juara 3</td><td>Dua tim yang kalah di semifinal bertanding memperebutkan juara 3.</td></tr>
+      <tr><td class="k">Aturan skor per babak</td><td>Klik <span class="ui">Tambah babak</span> untuk memberi aturan skor berbeda pada babak tertentu (Babak ke, Best of, Poin menang, Selisih menang, Poin maksimal). Babak dihitung dari awal bagan (1 = babak pertama), bukan dari nama babak. Kolom yang tidak dicentang memakai nilai bawaan kategori. Babak yang memakai aturan khusus diberi tanda <b>Skor khusus</b> di bagan.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>f. Undian grup</h4>
+  <table>
+    <thead><tr><th>Pengaturan</th><th>Penjelasan</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Metode undian</td><td><b>Acak dengan unggulan</b> — unggulan disebar ke grup berbeda dulu, sisanya acak. <b>Acak penuh</b> — semua acak. <b>Manual</b> — Anda menempatkan setiap tim.</td></tr>
+      <tr><td class="k">Jumlah unggulan</td><td>Berapa unggulan teratas yang dipisah ke grup berbeda.</td></tr>
+      <tr><td class="k">Pakai unggulan</td><td>Ikuti nomor unggulan yang diisi di tim (tab Pendaftaran &amp; tim) saat undian.</td></tr>
+      <tr><td class="k">Pisahkan tim satu klub</td><td>Usahakan tim dari klub yang sama masuk grup berbeda (sebisanya, tidak pernah menggagalkan undian).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Langkah 3 — Cek &amp; simpan</h3>
+  <ol class="steps">
+    <li>Isi <b>Jumlah tim</b> untuk simulasi (sebagai acuan tertera "Terkonfirmasi sekarang: N").</li>
+    <li>Klik <span class="ui">Cek &amp; pratinjau</span>. Sistem menampilkan <b>Pengaturan valid</b> atau <b>Pengaturan perlu diperbaiki</b>, beserta perhitungan: ukuran grup, tim lolos, ukuran bagan, jumlah bye, jumlah pertandingan grup dan gugur. Bagian "Perlu diperbaiki" wajib dibereskan; bagian "Perhatian" hanya peringatan.</li>
+    <li>Klik <span class="ui primary">Simpan pengaturan</span>.</li>
+  </ol>
+  <div class="callout warn"><span class="t">Pengaturan terkunci</span><p>Setelah sebuah babak berjalan, aturan yang dipakai babak itu bertanda <b>Terkunci</b>. Perubahan masih bisa dilakukan sebagai <b>perubahan paksa</b>: isi <b>Alasan perubahan paksa</b>, lalu tekan <span class="ui">Simpan perubahan paksa</span>. Server mengecek ulang, mencatat alasan, dan menghitung ulang klasemen bila perlu. Gunakan hanya bila benar-benar diperlukan.</p></div>
+  <div class="callout info"><span class="t">Kategori estafet</span><p>Kategori beregu estafet memiliki kartu <b>Checkpoint estafet</b>: target kumulatif berurutan (misalnya 20,40,60). Nilai ini <b>dikunci saat undian dibuat</b>; pertandingan yang sudah dibuat tidak berubah meskipun checkpoint kategori diubah kemudian.</p></div>
+</section>
+
+<!-- ======================= BAB 5 ======================= -->
+<section class="chapter" id="bab5">
+  <div class="chapter-no">Bab 5 · Admin &amp; Pemilik</div>
+  <h1 class="chapter">Mengelola Peserta</h1>
+  <p class="chapter-intro">Bab ini membahas direktori pemain, pendaftaran peserta perorangan, pengelolaan tim, pendaftaran skuad beregu, serta pengunduran diri dan diskualifikasi.</p>
+
+  <h2>5.1 Direktori Pemain</h2>
+  <p>Menu <b>Pemain</b> membuka <b>satu direktori pemain untuk semua komunitas</b>. Seorang pemain cukup dibuat sekali dan bisa didaftarkan oleh komunitas mana pun. Setiap komunitas punya <b>catatan pribadinya sendiri</b> tentang pemain tersebut.</p>
+  <p>Gunakan tab <b>Lingkup pemain</b>:</p>
+  <ul>
+    <li><b>Semua pemain</b> — seluruh direktori.</li>
+    <li><b>Dikelola komunitas ini</b> — pemain yang data utamanya dikelola komunitas Anda.</li>
+    <li><b>Pernah mendaftar</b> — pemain yang pernah ikut turnamen komunitas Anda.</li>
+  </ul>
+  <p>Gunakan kotak <b>Cari nama</b> dan saringan <b>Klub</b>. Tabel menampilkan Pemain, Grade, Klub, Lokasi, dan tombol untuk membuka detail.</p>
+  <div class="callout tip"><span class="t">Cari dulu sebelum membuat</span><p>Selalu cari nama pemain terlebih dahulu agar tidak terjadi data ganda. Sistem juga akan memperingatkan "Mungkin pemain ini sudah ada" saat Anda membuat pemain dengan nama mirip.</p></div>
+
+  <h2>5.2 Membuat Pemain Baru</h2>
+  <ol class="steps">
+    <li>Klik <b>Buat pemain baru</b> (di halaman Pemain atau langsung dari kolom pemilihan pemain saat mendaftarkan peserta).</li>
+    <li>Isi data bersama: <b>Nama lengkap</b>, <b>Nama tampilan</b> (nama yang muncul di jadwal/bagan), <b>Grade</b>, <b>Sistem grade</b>, <b>Kota</b>, <b>Negara</b>.</li>
+    <li>Pilih <b>Klub</b>: <i>Tanpa klub / perorangan</i>, <i>Klub yang sudah ada</i> (cari lalu pilih), atau <i>Klub baru</i> (isi Nama klub baru dan Kota klub).</li>
+    <li>Opsional, isi data pribadi komunitas Anda: <b>Email</b>, <b>No. HP</b>, <b>Tanggal lahir</b>, <b>Jenis kelamin</b>, <b>Catatan pribadi</b>. Data ini hanya terlihat oleh komunitas Anda.</li>
+    <li>Klik <span class="ui primary">Buat pemain</span>. Jika muncul daftar "Kemungkinan pemain yang sudah ada", pilih <span class="ui">Pakai yang ada</span> bila memang orang yang sama, atau <span class="ui">Tetap buat baru</span>.</li>
+  </ol>
+  <p class="small">Membuat pemain <b>tidak otomatis</b> mendaftarkannya ke turnamen.</p>
+
+  <h2>5.3 Detail Pemain &amp; Klub</h2>
+  <p>Klik pemain di direktori untuk membuka dialog detail yang terdiri dari tiga bagian:</p>
+  <ul>
+    <li><b>Data pemain bersama</b> — bisa diubah jika bertanda <span class="badge b-green">Dikelola komunitas ini</span>. Jika bertanda <span class="badge b-grey">Hanya baca</span>, data utama dikelola komunitas lain; Anda tetap bisa mendaftarkan pemain itu dan menyimpan data pribadi sendiri.</li>
+    <li><b>Klub pemain</b> — menampilkan klub saat ini, dengan pilihan <span class="ui">Ganti klub</span> atau <span class="ui">Jadikan tanpa klub</span>. Riwayat klub tetap tersimpan.</li>
+    <li><b>Data pribadi untuk [komunitas Anda]</b> — kontak dan catatan khusus komunitas Anda, disimpan dengan <span class="ui">Simpan data pribadi</span>.</li>
+  </ul>
+  <div class="callout info"><span class="t">Data historis tetap aman</span><p>Saat pendaftaran dikonfirmasi, nama/klub pemain "dipotret" untuk turnamen itu. Perubahan data pemain di kemudian hari tidak mengubah riwayat turnamen lama. Untuk memperbarui potret pada pendaftaran yang masih menunggu, gunakan tombol <span class="ui">Perbarui data pemain</span> (5.4).</p></div>
+
+  <h2>5.4 Pendaftaran Perorangan (Tunggal/Ganda)</h2>
+  <p>Buka ruang kerja kategori → tab <b>Pendaftaran &amp; tim</b> (atau menu <b>Pendaftaran</b> → pilih turnamen → <span class="ui">Kelola pendaftaran</span> pada kategori).</p>
+  <h3>Menambah pendaftaran</h3>
+  <ol class="steps">
+    <li>Pada kolom <b>Pemain 1</b> (dan <b>Pemain 2</b> untuk ganda), ketik nama pemain lalu pilih dari daftar. Jika tidak ada, pilih <b>Buat pemain baru</b>.</li>
+    <li>Pilih status <b>Pembayaran</b>: Belum bayar / Lunas / Dibebaskan.</li>
+    <li>Isi <b>Catatan</b> bila perlu (misalnya keterangan pembayaran).</li>
+    <li>Klik <span class="ui primary">Tambah pendaftaran</span>. Pendaftaran masuk dengan status <span class="badge b-amber">Menunggu</span>.</li>
+  </ol>
+  <h3>Memproses pendaftaran</h3>
+  <table>
+    <thead><tr><th>Tombol</th><th>Fungsi</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="ui primary">Konfirmasi</span></td><td>Pendaftaran menjadi <b>tim</b>, dan data anggotanya untuk turnamen ini dikunci. Hanya bisa jika kategori dalam tahap pendaftaran, kapasitas belum penuh, dan pemain tidak terdaftar ganda di kategori yang sama.</td></tr>
+      <tr><td class="k"><span class="ui">Daftar tunggu</span></td><td>Pindahkan ke daftar tunggu (misalnya kuota penuh). Bisa dikonfirmasi nanti selama undian belum dilakukan.</td></tr>
+      <tr><td class="k"><span class="ui">Perbarui data pemain</span></td><td>Ambil ulang data terbaru pemain dari direktori.</td></tr>
+      <tr><td class="k"><span class="ui">Tolak</span></td><td>Menolak pendaftaran; alasan wajib diisi dan dicatat.</td></tr>
+      <tr><td class="k"><span class="ui">Batalkan</span></td><td>Membatalkan pendaftaran. Tim yang sudah terkonfirmasi hanya bisa dibatalkan sebelum bertanding.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5.5 Mengelola Tim</h2>
+  <p>Tim terkonfirmasi tampil di bawah daftar pendaftaran (atau lewat menu <b>Tim</b> → pilih turnamen → <span class="ui">Kelola tim</span>). Untuk setiap tim Anda bisa mengubah:</p>
+  <ul>
+    <li><b>Nama tampilan</b> — nama yang muncul di jadwal dan bagan (misalnya "Rifqi / Budi").</li>
+    <li><b>Unggulan</b> — nomor unggulan (1 = teratas). Kosongkan jika bukan unggulan. Nomor ini dipakai undian (jika <i>Pakai unggulan</i> aktif) dan penempatan bagan.</li>
+    <li><b>Klub</b> — opsional; dipakai fitur <i>Pisahkan tim satu klub</i>.</li>
+  </ul>
+  <p>Daftar <b>Anggota tim</b> ditampilkan sebagai informasi (anggota tim tidak bisa diganti setelah konfirmasi).</p>
+
+  <h2>5.6 Pendaftaran Skuad Beregu</h2>
+  <p>Untuk kategori <b>Beregu</b>, tab Pendaftaran &amp; tim berganti menjadi formulir skuad. Mendaftarkan skuad sekaligus berarti tim itu terdaftar (tanpa tahap konfirmasi).</p>
+  <ol class="steps">
+    <li>Pada kartu <b>Daftarkan skuad</b>, isi <b>Nama skuad</b> dan <b>Klub</b> (opsional).</li>
+    <li>Isi <b>Pemain 1</b> s.d. <b>Pemain N</b> sesuai ukuran skuad kategori (jumlahnya harus tepat). Satu pemain tidak boleh terdaftar di dua skuad dalam kategori yang sama.</li>
+    <li>Klik <span class="ui primary">Daftarkan skuad</span>.</li>
+    <li>Skuad tampil di <b>Skuad terdaftar</b>. Anda bisa mengubah daftar pemainnya (simpan → "Skuad diperbarui.") selama babak belum berjalan; setelah babak dimulai, skuad terkunci.</li>
+  </ol>
+
+  <h2>5.7 Undur Diri &amp; Diskualifikasi</h2>
+  <p>Pada kartu tim atau skuad terdapat dua tombol berbahaya:</p>
+  <table>
+    <thead><tr><th>Tombol</th><th>Akibat</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="ui">Undurkan</span></td><td>Tim berstatus <span class="badge b-amber">Mengundurkan diri</span>. Server menentukan pertandingan mana yang menjadi walkover untuk lawan.</td></tr>
+      <tr><td class="k"><span class="ui">Diskualifikasi</span></td><td>Tim berstatus <span class="badge b-red">Didiskualifikasi</span>. Dicatat di log dan bisa memengaruhi jadwal pertandingan.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warn"><span class="t">Khusus estafet</span><p>Untuk skuad estafet yang masih punya pertandingan belum selesai, selesaikan dulu pertandingan-pertandingan itu satu per satu lewat walkover atau mundur sebelum mengundurkan skuad.</p></div>
+</section>
+
+<!-- ======================= BAB 6 ======================= -->
+<section class="chapter" id="bab6">
+  <div class="chapter-no">Bab 6 · Admin &amp; Pemilik</div>
+  <h1 class="chapter">Menjalankan Kompetisi</h1>
+  <p class="chapter-intro">Setelah peserta siap, admin membuat undian, mengaktifkan babak, mengatur jadwal dan pencatat skor, memantau klasemen, menyusun bagan, hingga menyelesaikan turnamen.</p>
+
+  <h2>6.1 Babak &amp; Undian</h2>
+  <p>Buka ruang kerja kategori → tab <b>Babak &amp; undian</b>. Di bagian atas terlihat <b>Alur babak</b> (misalnya Fase grup → Sistem gugur → Selesai) dengan status tiap babak:</p>
+  <ul>
+    <li><span class="badge b-grey">Belum dimulai</span> — atur tim, lalu aktifkan untuk membuat pertandingan.</li>
+    <li><span class="badge b-green">Berjalan</span> — pertandingan sedang dimainkan.</li>
+    <li><span class="badge b-blue">Selesai</span> — semua pertandingan tuntas dan hasilnya final.</li>
+  </ul>
+  <ol class="steps">
+    <li>Jika muncul "Pilih format dulu", klik <span class="ui">Buka Format &amp; aturan</span> dan selesaikan 4.10.</li>
+    <li>Jika muncul "Belum ada rencana babak", klik <span class="ui primary">Buat rencana babak</span>. Sistem membuat babak sesuai format.</li>
+  </ol>
+
+  <h2>6.2 Fase Grup</h2>
+  <h3>Mengundi dan menyusun grup</h3>
+  <ol class="steps">
+    <li>Pastikan tim sudah terkonfirmasi (jika belum: "Belum ada tim terkonfirmasi — Konfirmasi pendaftaran di tab Pendaftaran &amp; tim dulu").</li>
+    <li>Klik <span class="ui">Undian acak</span> untuk memasang susunan awal sesuai metode undian di pengaturan. Pesan: "Hasil undian acak sudah dipasang — seret untuk menyesuaikan, lalu aktifkan." Tombol <span class="ui">Kosongkan</span> mengosongkan kembali semua grup.</li>
+    <li>Sesuaikan secara manual dengan <b>seret &amp; lepas</b> kartu tim ke kotak grup ("Taruh tim di sini"), atau gunakan <b>pilihan grup</b> pada kartu tim (praktis di ponsel). Kartu tim menunjukkan "Unggulan N" (dan klub) atau "Bukan unggulan". Tim yang belum masuk grup tampil di kotak <b>Belum masuk grup (N)</b>.</li>
+    <li>Setelah tertulis <b>Susunan lengkap</b>, periksa pembagian tim. Susunan ini akan disimpan dan aturan babak dikunci.</li>
+    <li>Klik <span class="ui primary">Aktifkan fase grup</span> → konfirmasi. Grup disimpan persis seperti susunan, aturan dikunci, dan pertandingan setengah kompetisi dibuat ("Fase grup diaktifkan — jadwal pertandingan dibuat.").</li>
+  </ol>
+  <div class="callout tip"><span class="t">Urutan yang disarankan</span><p>Tutup pendaftaran turnamen terlebih dahulu, lalu lakukan undian dan aktifkan fase grup untuk setiap kategori, atur jadwal/lapangan/pencatat skor, kemudian klik <span class="ui">Mulai turnamen</span> di detail turnamen.</p></div>
+
+  <h3>Selama fase grup</h3>
+  <p>Kartu tiap grup menampilkan peserta dan <b>Jadwal pertandingan</b> (Putaran, Pertandingan, Hasil, Status). Klik pertandingan untuk mengatur jadwal, lapangan, dan pencatat skor (6.6).</p>
+  <h3>Menyelesaikan fase grup</h3>
+  <p>Setelah semua pertandingan grup selesai (atau walkover), klik <span class="ui">Selesaikan fase grup</span>. Klasemen menjadi final dan menentukan siapa yang lolos. Pada format <i>Fase grup saja</i>, kategori langsung selesai dan juara diambil dari klasemen grup.</p>
+
+  <h2>6.3 Klasemen &amp; Keputusan Seri</h2>
+  <p>Tab <b>Klasemen</b> menampilkan:</p>
+  <ul>
+    <li><b>Kualifikasi</b> — urutan tim yang lolos ke babak gugur, dengan keterangan "Klasemen masih sementara" atau "Semua pertandingan grup sudah selesai".</li>
+    <li><b>Tabel per grup</b> — Tim/pasangan, Main, Menang, Kalah, Gim, Poin, Pts (poin klasemen), dan status Kualifikasi: <span class="badge b-green">Lolos</span> <span class="badge b-grey">Tersingkir</span> <span class="badge b-amber">Belum pasti</span> <span class="badge b-red">Seri belum diputuskan</span>.</li>
+  </ul>
+  <h3>Memutuskan peringkat seri</h3>
+  <p>Jika aturan "Jika tetap seri" adalah <i>Diputuskan admin</i> dan ada tim yang tidak bisa dipisahkan oleh semua penentu peringkat, muncul pesan "Ada hasil seri yang perlu diputuskan" dan blok <b>Peringkat seri</b> pada tabel grup. Babak gugur tidak bisa diaktifkan sebelum seri ini diputuskan.</p>
+  <ol class="steps">
+    <li>Atur urutan tim dengan tombol panah <span class="ui">Naikkan</span> / <span class="ui">Turunkan</span>.</li>
+    <li>Pilih <b>Cara memutuskan</b>: Keputusan panitia, Undian, atau Hasil pertandingan tambahan.</li>
+    <li>Tulis <b>Alasan</b> keputusan.</li>
+    <li>Klik <span class="ui primary">Catat keputusan</span>. Keputusan tercatat dan klasemen diperbarui.</li>
+  </ol>
+
+  <h2>6.4 Babak Gugur &amp; Bagan</h2>
+  <h3>Mengaktifkan babak gugur</h3>
+  <ol class="steps">
+    <li>Pada kartu Sistem gugur di tab Babak &amp; undian, klik <span class="ui primary">Aktifkan babak gugur</span>. Server mengecek bahwa babak sebelumnya sudah selesai dan tim yang lolos sudah pasti. (Pada format <i>Sistem gugur saja</i>, tim terkonfirmasi langsung ditempatkan ke bagan.)</li>
+    <li>Muncul daftar tim lolos (Juara/Runner-up grup, unggulan) dan posisi bagan. Klik <span class="ui">Otomatis (aturan unggulan)</span> untuk menempatkan tim sesuai aturan penempatan, atau <span class="ui">Acak</span> untuk bagan acak ("Bagan acak sudah dipasang — seret untuk menyesuaikan, lalu buat bagan."). <span class="ui">Kosongkan</span> mengosongkan semua posisi.</li>
+    <li>Sesuaikan dengan seret &amp; lepas ke <b>Posisi 1, 2, …</b>. Tim yang belum ditempatkan ada di kotak <b>Tim lolos yang belum ditempatkan</b>.</li>
+    <li>Periksa pasangan lawan dan posisi bye, lalu klik <span class="ui primary">Buat bagan</span> → konfirmasi. Tim dengan bye otomatis lolos dan pertandingan gugur dibuat.</li>
+  </ol>
+  <h3>Tab Bagan</h3>
+  <p>Menampilkan <b>Perjalanan menuju juara</b> (jumlah pertandingan selesai dan juara) serta <b>Bagan sistem gugur</b>. Pemenang otomatis maju ke kanan saat pertandingan selesai. Klik pertandingan di bagan untuk mengatur jadwal atau pencatat skor. Geser bagan ke samping untuk melihat babak berikutnya. Jika diaktifkan, bagian <b>Perebutan juara 3</b> tampil terpisah.</p>
+  <p>Setelah final selesai, klik <span class="ui">Selesaikan babak gugur</span> di tab Babak &amp; undian. Kategori berstatus Selesai.</p>
+
+  <h2>6.5 Daftar Pertandingan</h2>
+  <p>Menu <b>Pertandingan</b> → pilih turnamen. Gunakan <b>Filter status</b> (Semua status, Terjadwal, Siap main, Sedang berlangsung, Selesai, Dibatalkan). Tabel <b>Daftar pertandingan</b> diurutkan dari jadwal paling awal; pertandingan tanpa jadwal ada di bagian akhir. Kolomnya: Kategori · putaran, Peserta, Hasil, Jadwal (jam dan lapangan), dan Aksi (<span class="ui">Kelola</span>). Di ponsel, geser tabel untuk melihat jadwal dan tombol kelola.</p>
+
+  <h2>6.6 Detail Pertandingan: Jadwal, Lapangan, Pencatat Skor</h2>
+  <p>Halaman detail pertandingan berisi:</p>
+  <ul>
+    <li><b>Peserta dan hasil</b> — Tim kandang &amp; tim tamu, gim yang dimenangkan, pemenang. Saat berlangsung tertulis "Pertandingan sedang berlangsung. Hasil belum final."</li>
+    <li><b>Skor per gim</b> — tabel Gim, Skor, Status, Pemenang (terisi otomatis dari meja skor).</li>
+    <li><b>Jadwal</b> — isi <b>Jam main</b> dan pilih <b>Lapangan</b>, lalu <span class="ui primary">Simpan jadwal</span>.</li>
+    <li><b>Pencatat skor</b> — pilih petugas dari daftar anggota komunitas (nama · peran), lalu <span class="ui primary">Simpan pencatat skor</span>.</li>
+  </ul>
+  <div class="callout warn"><span class="t">Peringatan jadwal</span><ul><li>"Isi jam main agar bentrok jadwal ikut dicek." — tanpa jam, sistem tidak bisa mengecek bentrok.</li><li>Jika lapangan yang dipilih berstatus Ditutup atau sudah terpakai di jam yang sama, muncul peringatan kuning beserta info "N dari M lapangan bisa dipakai di jam ini". Ganti jam/lapangan, atau buka lagi lapangan di halaman Lapangan.</li></ul></div>
+  <div class="callout info"><span class="t">Agar pencatat skor melihat tugasnya</span><p>Pertandingan muncul di <b>Meja skor</b> petugas setelah ia ditunjuk sebagai pencatat skor. Petugas harus sudah menjadi anggota komunitas (undang dulu bila belum — Bab 3). Pemilik dan Admin bisa mencatat skor pertandingan mana pun di komunitasnya.</p></div>
+
+  <h2>6.7 Beregu Normal: Partai &amp; Susunan Pemain</h2>
+  <p>Pertandingan beregu normal tampil dengan <b>Skor partai</b> (jumlah partai yang dimenangkan), bukan skor gim. Halaman detailnya memiliki kartu <b>Partai</b>:</p>
+  <ul>
+    <li>Daftar partai dengan status, pemain, skor gim, pemenang, dan tautan ke halaman partai.</li>
+    <li>Keterangan "Pemenang beregu ditentukan lewat partai terbanyak. Susunan pemain terisi X dari Y partai."</li>
+  </ul>
+  <ol class="steps">
+    <li>Pada partai yang belum dimulai, klik <span class="ui">Atur susunan</span> (atau <span class="ui">Ubah susunan</span>).</li>
+    <li>Pilih pemain sisi <b>Kandang</b> dan <b>Tamu</b> dari daftar skuad masing-masing ("Pilih dari skuad…"). Jumlah pemain menyesuaikan jenis partai (tunggal/ganda), dan satu pemain tidak boleh dobel di satu sisi.</li>
+    <li>Klik <span class="ui primary">Simpan susunan</span>. Partai baru bisa dimulai oleh pencatat skor setelah <b>kedua</b> susunan terisi.</li>
+  </ol>
+  <ul>
+    <li>Jadwal dan lapangan partai mengikuti pertandingan beregunya — atur di pertandingan beregu, bukan di partai.</li>
+    <li>Seorang pemain boleh bermain di beberapa partai, tetapi tidak di dua partai yang sedang berlangsung bersamaan.</li>
+    <li>Begitu satu tim memenangkan mayoritas partai, pemenang ditentukan; partai sisanya yang belum dimulai menjadi <b>Tidak dimainkan</b>.</li>
+  </ul>
+
+  <h2>6.8 Beregu Estafet</h2>
+  <ul>
+    <li>Satu pertandingan estafet adalah satu pertandingan dengan <b>skor kumulatif</b> (tanpa gim terpisah), dibagi menjadi segmen sesuai checkpoint (misalnya 20, 40, 60).</li>
+    <li>Ketika salah satu sisi mencapai checkpoint, segmen ditutup dan pasangan pemain berikutnya harus dipilih dari skuad sebelum poin baru bisa dicatat.</li>
+    <li>Hanya checkpoint terakhir yang menentukan pemenang.</li>
+    <li>Admin dan pencatat skor dapat mengoreksi <b>segmen terakhir</b> saja (dengan alasan) sebelum pertandingan selesai. Hasil estafet yang sudah selesai dikunci.</li>
+    <li>Bagan estafet tidak bisa diubah lagi setelah dibuat; penempatan unggulan manual dilakukan sebelum bagan dibuat.</li>
+  </ul>
+
+  <h2>6.9 Menyelesaikan Turnamen</h2>
+  <ol class="steps">
+    <li>Pastikan setiap kategori berstatus <b>Selesai</b> (fase grup/babak gugur sudah diselesaikan).</li>
+    <li>Buka detail turnamen, klik <span class="ui primary">Selesaikan</span> → konfirmasi.</li>
+    <li>Hasil, klasemen, dan juara tetap tampil di halaman publik.</li>
+  </ol>
+  <div class="callout danger"><span class="t">Membatalkan atau membuka kembali</span><p><span class="ui">Batalkan turnamen</span> dan <span class="ui">Buka kembali</span> adalah tindakan yang dicatat di log. Gunakan hanya bila benar-benar diperlukan karena bisa memengaruhi data turunan.</p></div>
+</section>
+
+<!-- ======================= BAB 7 ======================= -->
+<section class="chapter" id="bab7">
+  <div class="chapter-no">Bab 7 · Pencatat Skor</div>
+  <h1 class="chapter">Panduan Pencatat Skor (Wasit)</h1>
+  <p class="chapter-intro">Meja skor dirancang untuk ponsel: tombol besar, satu tekan = satu poin, dan setiap poin langsung tersimpan ke server sehingga penonton melihat skor secara langsung.</p>
+
+  <h2>7.1 Siapa Pencatat Skor</h2>
+  <p>Pencatat skor adalah anggota komunitas (Anggota, Admin, atau Pemilik) yang ditunjuk Admin pada pertandingan tertentu (6.6). Persiapan:</p>
+  <ol class="steps">
+    <li>Buat akun (2.1) dengan email yang Anda berikan ke panitia.</li>
+    <li>Terima link undangan komunitas dari panitia (2.6).</li>
+    <li>Tunggu panitia menugaskan Anda pada pertandingan. Di halaman Komunitas akan muncul "Anda ditugaskan di N pertandingan" — klik <span class="ui primary">Ke halaman skor</span>.</li>
+  </ol>
+
+  <h2>7.2 Meja Skor</h2>
+  <p>Alamat <span class="path">/scorer</span>. Di bagian bawah layar terdapat navigasi tetap:</p>
+  <ul>
+    <li><b>Tugas saya</b> — daftar pertandingan yang ditugaskan.</li>
+    <li><b>Komunitas</b> — kembali ke halaman Komunitas.</li>
+    <li><b>Publik</b> — halaman turnamen publik.</li>
+  </ul>
+
+  <h2>7.3 Daftar Tugas</h2>
+  <p>Halaman <b>Pertandingan saya</b> menampilkan pertandingan yang ditugaskan kepada Anda — langsung, per lapangan, atau per kategori. Gunakan saringan status: <b>Semua</b>, <b>Akan datang</b>, <b>Siap main</b>, <b>Live</b>, <b>Selesai</b>. Setiap kartu menunjukkan nama babak, peserta, lapangan, dan jam. Untuk pertandingan beregu, yang tampil adalah <b>partai</b> di bawah pertandingan beregunya beserta skor partai dan susunan pemain. Ketuk tombol skor untuk membuka pertandingan.</p>
+
+  <h2>7.4 Memulai Pertandingan</h2>
+  <ol class="steps">
+    <li>Buka pertandingan. Periksa nama babak, peserta Kandang/Tamu, dan lapangan.</li>
+    <li>Saat kedua peserta siap, tekan <span class="ui primary">Mulai pertandingan</span>. Sistem mengecek lapangan dan tim terlebih dahulu.</li>
+  </ol>
+  <table>
+    <thead><tr><th>Pesan penolakan</th><th>Penyebab &amp; solusi</th></tr></thead>
+    <tbody>
+      <tr><td class="k">"Lapangan ini sedang dipakai pertandingan yang berlangsung"</td><td>Pertandingan lain belum selesai di lapangan ini. Tunggu atau minta admin memindahkan lapangan.</td></tr>
+      <tr><td class="k">"Salah satu tim sedang bermain di pertandingan lain"</td><td>Pemain/tim masih bertanding di lapangan lain.</td></tr>
+      <tr><td class="k">Tombol Mulai tidak aktif (beregu)</td><td>Susunan pemain partai belum lengkap. Minta admin mengisi susunan (6.7).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>7.5 Mencatat Poin</h2>
+  <div class="mock">
+    <div class="bar"><span>Meja skor · Perempat Final · Lapangan 2</span><span>Gim 1</span></div>
+    <div class="body">
+      <div class="row">
+        <div class="side"><div class="small">Kandang</div><b>Rifqi / Budi</b><div class="score">18</div><span class="ui primary">+ Tambah poin</span></div>
+        <div class="side"><div class="small">Tamu</div><b>Andi / Made</b><div class="score">16</div><span class="ui primary">+ Tambah poin</span></div>
+      </div>
+      <div class="row" style="justify-content:center"><span class="small">Poin tersimpan setiap kali tombol ditekan.</span></div>
+    </div>
+  </div>
+  <p class="caption">Ilustrasi tata letak layar pencatatan poin.</p>
+  <ul>
+    <li>Ketuk <span class="ui primary">Tambah poin</span> pada sisi <b>pemenang reli</b>. Satu ketukan = satu poin.</li>
+    <li>Setiap poin langsung tersimpan ("Menyimpan skor…" lalu "Poin untuk X dicatat."). Tunggu sejenak bila masih menyimpan; tombol tidak akan mencatat dobel.</li>
+    <li>Bagian <b>Gim dimenangkan</b> menunjukkan jumlah gim yang sudah dimenangkan tiap sisi.</li>
+  </ul>
+
+  <h2>7.6 Menutup Gim dan Melanjutkan</h2>
+  <ol class="steps">
+    <li>Saat skor memenuhi syarat menang gim (misalnya 21–19, atau 30–29 bila mencapai poin maksimal), tampil "Periksa skor, lalu konfirmasi hasil gim."</li>
+    <li>Tekan <span class="ui primary">Konfirmasi hasil gim</span> → "Konfirmasi hasil gim N?" → setujui. Muncul "Gim selesai."</li>
+    <li>Jika pertandingan belum diputuskan, muncul kartu <b>Gim berikutnya</b> dengan skor gim sebelumnya. Saat pemain siap, tekan <span class="ui primary">Mulai gim berikutnya</span>.</li>
+  </ol>
+  <p class="small">Sistem otomatis menerapkan aturan gim penentuan (bila diatur), misalnya gim ketiga hanya sampai 15.</p>
+
+  <h2>7.7 Mengesahkan Hasil Pertandingan</h2>
+  <p>Setelah satu sisi memenangkan cukup gim (misalnya 2 gim dalam best of 3), muncul kartu <b>Konfirmasi hasil pertandingan</b>.</p>
+  <ol class="steps">
+    <li>Periksa skor akhir.</li>
+    <li>Tekan <span class="ui primary">Submit hasil pertandingan</span> → "Selesaikan pertandingan ini?" → setujui.</li>
+    <li>Hasil disahkan dan pencatatan dikunci. Kartu <b>Hasil akhir</b> menampilkan skor gim dan pemenang. Pada babak gugur, pemenang otomatis maju di bagan.</li>
+  </ol>
+  <div class="callout danger"><span class="t">Setelah disahkan</span><p>Pencatat skor tidak bisa mengubah hasil yang sudah disahkan. Jika ada kesalahan, laporkan ke admin.</p></div>
+
+  <h2>7.8 Koreksi Skor</h2>
+  <p>Jika salah tekan saat gim berjalan:</p>
+  <ol class="steps">
+    <li>Tekan <span class="ui">Opsi pertandingan</span>.</li>
+    <li>Pada bagian <b>Koreksi skor</b>, isi skor yang benar saat ini untuk sisi kandang dan tamu.</li>
+    <li>Tekan <span class="ui primary">Terapkan koreksi</span>. Muncul "Skor dikoreksi." (Riwayat poin tidak dibuat ulang; yang disimpan adalah skor akhir yang benar.)</li>
+  </ol>
+  <p>Bagian <b>Riwayat gim</b> menampilkan skor setiap gim yang sudah dan sedang dimainkan.</p>
+
+  <h2>7.9 Walkover &amp; Mundur</h2>
+  <p>Kartu <b>Hasil pertandingan</b> ("Catat hasil khusus jika peserta tidak hadir atau mundur") berisi:</p>
+  <table>
+    <thead><tr><th>Tombol</th><th>Kapan dipakai</th><th>Langkah</th></tr></thead>
+    <tbody>
+      <tr><td class="k"><span class="ui">Catat walkover</span></td><td>Salah satu tim tidak hadir / tidak bisa bertanding.</td><td>Pilih tim yang <b>kalah walkover</b> (tidak hadir), lalu konfirmasi. Skor dicatat sesuai aturan walkover kategori.</td></tr>
+      <tr><td class="k"><span class="ui">Catat mundur</span></td><td>Tim berhenti di tengah pertandingan (cedera, dll.).</td><td>Pilih tim yang <b>mundur</b>, lalu konfirmasi. Gim yang sudah dimainkan diatur sesuai aturan kategori.</td></tr>
+    </tbody>
+  </table>
+  <div class="callout warn"><span class="t">Perhatian</span><p>Pastikan memilih tim yang benar — yang dipilih adalah tim yang <b>kalah/tidak hadir/mundur</b>, bukan pemenang.</p></div>
+
+  <h2>7.10 "Diubah dari Perangkat Lain"</h2>
+  <p>Jika dua perangkat membuka pertandingan yang sama, sistem mencegah skor saling menimpa. Bila muncul pesan "Pertandingan ini diubah dari perangkat lain. Skor terbaru sudah dimuat; cek dulu sebelum mencoba lagi", periksa skor yang tampil, lalu lanjutkan pencatatan dari skor tersebut. Usahakan hanya <b>satu perangkat</b> yang mencatat skor per pertandingan.</p>
+
+  <h2>7.11 Partai Beregu</h2>
+  <ul>
+    <li>Setiap partai dicatat seperti pertandingan biasa (7.4–7.7). Panel beregu menampilkan nama pertandingan beregu, skor partai, dan susunan pemain.</li>
+    <li>Tombol <span class="ui">Mulai pertandingan</span> nonaktif sampai kedua susunan pemain diisi admin.</li>
+    <li>Jika pemenang beregu sudah ditentukan, partai yang belum dimulai tampil sebagai <b>Partai tidak dimainkan</b> dan tombol skor dikunci. Partai yang sedang berjalan boleh diselesaikan, tetapi tidak lagi mengubah pemenang.</li>
+  </ul>
+
+  <h2>7.12 Estafet</h2>
+  <p>Panel <b>Estafet — skor kumulatif</b> menampilkan skor total dan segmen berjalan.</p>
+  <ol class="steps">
+    <li>Pada awal pertandingan dan setiap kali checkpoint tercapai, isi <b>Susunan pemain segmen berikutnya</b> untuk kedua sisi (pilih pemain dari skuad), lalu tekan <span class="ui primary">Mulai segmen</span>.</li>
+    <li>Catat poin seperti biasa; skor bertambah secara kumulatif.</li>
+    <li>Ketika salah satu sisi mencapai checkpoint terakhir, pemenang ditentukan.</li>
+    <li>Untuk memperbaiki kesalahan, buka <b>Koreksi segmen terakhir</b>, isi Skor kumulatif kandang &amp; tamu serta <b>Alasan koreksi</b>, lalu <span class="ui">Simpan koreksi estafet</span>. Hanya segmen terakhir yang bisa dikoreksi.</li>
+  </ol>
+
+  <h2>7.13 Tips di Lapangan</h2>
+  <ul>
+    <li>Isi daya ponsel dan pastikan koneksi internet stabil. Jika koneksi terputus, aplikasi menyambung ulang dan memuat skor terbaru secara otomatis.</li>
+    <li>Jangan menekan tombol berulang-ulang saat "Menyimpan skor…".</li>
+    <li>Selalu cocokkan skor di layar dengan papan skor fisik sebelum mengonfirmasi gim.</li>
+    <li>Gunakan tombol Opsi pertandingan hanya untuk koreksi, walkover, atau mundur.</li>
+  </ul>
+</section>
+
+<!-- ======================= BAB 8 ======================= -->
+<section class="chapter" id="bab8">
+  <div class="chapter-no">Bab 8 · Pengunjung Publik</div>
+  <h1 class="chapter">Panduan Pengunjung Publik</h1>
+  <p class="chapter-intro">Peserta, pelatih, dan penonton bisa memantau turnamen tanpa membuat akun. Semua informasi diterbitkan langsung oleh panitia dan diperbarui otomatis.</p>
+
+  <h2>8.1 Daftar Turnamen</h2>
+  <p>Buka alamat utama aplikasi (otomatis diarahkan ke <span class="path">/tournaments</span>). Halaman ini menampilkan:</p>
+  <ul>
+    <li>Ringkasan angka: <b>Total turnamen</b>, <b>Sedang berlangsung</b>, <b>Pendaftaran dibuka</b>, <b>Sudah selesai</b>.</li>
+    <li>Kartu setiap turnamen dengan nama, penyelenggara, tanggal, tempat, dan status. Klik <span class="ui">Lihat turnamen</span>.</li>
+  </ul>
+  <p class="small">Turnamen yang masih draf belum tampil. Turnamen tampil setelah panitia membuka pendaftaran.</p>
+
+  <h2>8.2 Halaman Turnamen</h2>
+  <p>Halaman turnamen memiliki empat bagian:</p>
+  <table>
+    <thead><tr><th>Bagian</th><th>Isi</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Ringkasan</td><td>Detail acara: Tanggal, Tempat, Penyelenggara, Zona waktu, serta jumlah kategori dan lapangan.</td></tr>
+      <tr><td class="k">Kategori</td><td>Daftar kategori. Klik salah satu untuk melihat detailnya (8.3).</td></tr>
+      <tr><td class="k">Pertandingan</td><td>Agenda/jadwal pertandingan seluruh turnamen, diurutkan dari jadwal paling awal.</td></tr>
+      <tr><td class="k">Hasil</td><td>Hasil pertandingan yang sudah selesai.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>8.3 Halaman Kategori</h2>
+  <table>
+    <thead><tr><th>Bagian</th><th>Isi</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Ringkasan</td><td>Format, penilaian, fase grup, sistem gugur; <b>Alur pertandingan</b> (status tiap babak); serta <b>Tim dan peserta</b> (untuk beregu, daftar anggota skuad).</td></tr>
+      <tr><td class="k">Grup</td><td>Peserta tiap grup (nomor = posisi undian) dan pertandingan grup.</td></tr>
+      <tr><td class="k">Klasemen</td><td>Klasemen tiap grup (lihat 8.6).</td></tr>
+      <tr><td class="k">Pertandingan</td><td>Jadwal dan hasil pertandingan kategori ini.</td></tr>
+      <tr><td class="k">Bagan</td><td>Bagan sistem gugur, perebutan juara 3, dan juara (lihat 8.7).</td></tr>
+    </tbody>
+  </table>
+
+  <h2>8.4 Mencari Pertandingan</h2>
+  <p>Di bagian pertandingan tersedia saringan:</p>
+  <ul>
+    <li><b>Cari pemain atau tim</b> — ketik nama pemain atau tim. Untuk beregu, pencarian mencakup semua anggota skuad, bukan hanya pemain yang diturunkan.</li>
+    <li><b>Lapangan</b> — Semua lapangan, lapangan tertentu, atau Belum ditentukan.</li>
+    <li><span class="ui">Reset filter</span> — mengembalikan saringan.</li>
+  </ul>
+  <p>Setiap kartu pertandingan menunjukkan jam (atau "Jam belum dijadwalkan"), lapangan, peserta, status (<span class="badge b-dark">LIVE</span>, Terjadwal, Siap main, Selesai), dan skor.</p>
+
+  <h2>8.5 Halaman Pertandingan Live</h2>
+  <p>Klik kartu pertandingan untuk melihat detail:</p>
+  <ul>
+    <li><b>Poin gim berjalan</b> berukuran besar, diperbarui otomatis saat wasit mencatat poin ("Poin diperbarui otomatis").</li>
+    <li><b>Gim dimenangkan</b> tiap sisi dan <b>Riwayat gim</b>.</li>
+    <li>Sebelum dimulai: "Menunggu gim dimulai — Skor akan muncul dan diperbarui otomatis saat wasit memulai gim dan mencatat poin."</li>
+    <li>Setelah selesai: pemenang dan jenis hasil (Normal, Walkover, Mundur).</li>
+    <li><b>Beregu normal:</b> skor partai, keterangan "Tim yang lebih dulu menang N partai memenangkan pertandingan", dan daftar partai dengan pemain yang turun. Partai yang tidak perlu dimainkan karena pemenang sudah ditentukan bertuliskan "Tidak dimainkan".</li>
+    <li><b>Estafet:</b> skor kumulatif dan kemajuan checkpoint/segmen.</li>
+  </ul>
+
+  <h2>8.6 Membaca Klasemen</h2>
+  <table>
+    <thead><tr><th>Kolom</th><th>Arti</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Peringkat (#)</td><td>Posisi dalam grup.</td></tr>
+      <tr><td class="k">M</td><td>Jumlah pertandingan yang dimainkan.</td></tr>
+      <tr><td class="k">Mn</td><td>Jumlah menang.</td></tr>
+      <tr><td class="k">K</td><td>Jumlah kalah.</td></tr>
+      <tr><td class="k">Gim</td><td>Gim menang–kalah.</td></tr>
+      <tr><td class="k">Poin</td><td>Poin klasemen.</td></tr>
+      <tr><td class="k">Penanda hijau</td><td>Peserta yang sudah dipastikan lolos.</td></tr>
+    </tbody>
+  </table>
+  <p>Label "Berjalan" berarti klasemen masih sementara; "Selesai" berarti klasemen final.</p>
+
+  <h2>8.7 Membaca Bagan</h2>
+  <ul>
+    <li>Bagan dibaca dari kiri (babak pertama) ke kanan (final). Di ponsel, geser ke samping untuk melihat babak berikutnya.</li>
+    <li>Angka kecil di samping nama menunjukkan nomor unggulan.</li>
+    <li><b>Bye</b> berarti lawan kosong; tim otomatis lolos.</li>
+    <li><b>Menunggu peserta</b> berarti slot masih menunggu pemenang pertandingan sebelumnya.</li>
+    <li>Bagian <b>Perebutan juara 3</b> tampil terpisah bila diadakan.</li>
+  </ul>
+</section>
+
+<!-- ======================= BAB 9 ======================= -->
+<section class="chapter" id="bab9">
+  <div class="chapter-no">Bab 9</div>
+  <h1 class="chapter">Contoh Lengkap Langkah demi Langkah</h1>
+  <p class="chapter-intro">Skenario: Komunitas "PB Contoh" menyelenggarakan "Turnamen Agustus 2026" dengan kategori Ganda Putra, 8 pasangan, 2 grup × 4, juara dan runner-up grup lolos ke semifinal, best of 3 sampai 21.</p>
+
+  <h3>A. Persiapan (Pemilik)</h3>
+  <ol class="steps">
+    <li><b>Daftar akun</b> di <span class="path">/register</span> → otomatis ke halaman Komunitas.</li>
+    <li><b>Buat komunitas</b> "PB Contoh" → Anda menjadi Pemilik dan masuk ke dasbor.</li>
+    <li><b>Undang panitia &amp; wasit:</b> Komunitas → <span class="ui">Anggota</span> → Undang anggota. Panitia sebagai <i>Admin</i>, wasit sebagai <i>Anggota</i>. Salin dan bagikan setiap link.</li>
+  </ol>
+
+  <h3>B. Menyiapkan turnamen (Admin)</h3>
+  <ol class="steps">
+    <li>Turnamen → <span class="ui primary">Turnamen baru</span>: Nama "Turnamen Agustus 2026", tanggal, tempat, penyelenggara, zona waktu → <span class="ui primary">Buat turnamen</span>.</li>
+    <li>Di detail turnamen, isi <b>Perkiraan durasi pertandingan</b> (misalnya 40 menit) → <span class="ui">Simpan detail</span>.</li>
+    <li><span class="ui">Lapangan</span> → tambah "Lapangan 1", "Lapangan 2", "Lapangan 3".</li>
+    <li><span class="ui">Kategori &amp; kompetisi</span> → <span class="ui primary">Buat kategori</span>: Nama "Ganda Putra", Kode <span class="path">GP</span>, Jenis Ganda, Mode Perorangan, Minimal tim 8, Maksimal tim 8.</li>
+    <li>Buka kategori → tab <b>Format &amp; aturan</b>: pilih <b>Fase grup + sistem gugur</b>; Jumlah grup 2, Tim per grup 4, Bertemu tiap lawan 1; Best of 3, Poin 21, Selisih 2, Maksimal 30; Lolos per grup 2; Ukuran bagan "Bulatkan", Penempatan "Silang antar grup"; Metode undian "Acak dengan unggulan", Jumlah unggulan 2. Isi Jumlah tim 8 → <span class="ui">Cek &amp; pratinjau</span> → pastikan "Pengaturan valid" (12 pertandingan grup, bagan 4) → <span class="ui primary">Simpan pengaturan</span>.</li>
+    <li>Kembali ke detail turnamen → <span class="ui primary">Buka pendaftaran</span>. Turnamen kini tampil di halaman publik.</li>
+  </ol>
+
+  <h3>C. Pendaftaran (Admin)</h3>
+  <ol class="steps">
+    <li>Kategori Ganda Putra → tab <b>Pendaftaran &amp; tim</b>. Untuk setiap pasangan: pilih Pemain 1 &amp; Pemain 2 (buat pemain baru bila belum ada), isi Pembayaran → <span class="ui primary">Tambah pendaftaran</span>.</li>
+    <li>Klik <span class="ui primary">Konfirmasi</span> pada setiap pendaftaran yang sah → menjadi tim.</li>
+    <li>Isi <b>Unggulan</b> 1 dan 2 untuk dua pasangan terkuat.</li>
+    <li>Detail turnamen → <span class="ui">Tutup pendaftaran</span>.</li>
+  </ol>
+
+  <h3>D. Undian dan jadwal (Admin)</h3>
+  <ol class="steps">
+    <li>Tab <b>Babak &amp; undian</b> → <span class="ui primary">Buat rencana babak</span> → <span class="ui">Undian acak</span> → sesuaikan dengan seret &amp; lepas → <span class="ui primary">Aktifkan fase grup</span>.</li>
+    <li>Menu <b>Pertandingan</b> → untuk setiap pertandingan klik <span class="ui">Kelola</span>: isi Jam main &amp; Lapangan → <span class="ui">Simpan jadwal</span>; pilih Pencatat skor → <span class="ui">Simpan pencatat skor</span>.</li>
+    <li>Detail turnamen → <span class="ui primary">Mulai turnamen</span>.</li>
+  </ol>
+
+  <h3>E. Hari pertandingan (Pencatat skor)</h3>
+  <ol class="steps">
+    <li>Masuk → Komunitas → <span class="ui">Ke halaman skor</span> → pilih pertandingan.</li>
+    <li><span class="ui primary">Mulai pertandingan</span> → ketuk <span class="ui">Tambah poin</span> per reli → <span class="ui">Konfirmasi hasil gim</span> → <span class="ui">Mulai gim berikutnya</span> → … → <span class="ui primary">Submit hasil pertandingan</span>.</li>
+    <li>Penonton memantau langsung di halaman publik.</li>
+  </ol>
+
+  <h3>F. Babak gugur dan penutupan (Admin)</h3>
+  <ol class="steps">
+    <li>Setelah 12 pertandingan grup selesai, tab <b>Klasemen</b>: periksa kualifikasi; putuskan peringkat seri bila ada.</li>
+    <li>Tab <b>Babak &amp; undian</b> → <span class="ui">Selesaikan fase grup</span> → <span class="ui primary">Aktifkan babak gugur</span> → periksa penempatan (A1 vs B2, B1 vs A2) → <span class="ui primary">Buat bagan</span>.</li>
+    <li>Atur jadwal, lapangan, dan pencatat skor untuk semifinal; setelah selesai, final otomatis terisi pemenang.</li>
+    <li>Setelah final selesai → <span class="ui">Selesaikan babak gugur</span> → detail turnamen → <span class="ui primary">Selesaikan</span>.</li>
+  </ol>
+</section>
+
+<!-- ======================= BAB 10 ======================= -->
+<section class="chapter" id="bab10">
+  <div class="chapter-no">Bab 10</div>
+  <h1 class="chapter">Pemecahan Masalah &amp; Pertanyaan Umum</h1>
+  <p class="chapter-intro">Kumpulan masalah yang sering ditemui beserta solusinya.</p>
+
+  <table>
+    <thead><tr><th style="width:38%">Masalah</th><th>Solusi</th></tr></thead>
+    <tbody>
+      <tr><td class="k">Saya tidak bisa membuka halaman admin ("Belum jadi admin komunitas").</td><td>Anda belum menjadi Pemilik/Admin di komunitas mana pun. Buat komunitas sendiri, atau minta Pemilik mengubah peran Anda menjadi Admin.</td></tr>
+      <tr><td class="k">Halaman admin kosong / "Belum memilih komunitas".</td><td>Pilih komunitas aktif lewat halaman Komunitas → <span class="ui">Masuk ke sini</span>.</td></tr>
+      <tr><td class="k">Turnamen tidak terlihat di halaman publik.</td><td>Turnamen masih draf. Klik <span class="ui">Buka pendaftaran</span> di detail turnamen.</td></tr>
+      <tr><td class="k">Tidak bisa membuka pendaftaran.</td><td>Pastikan minimal ada satu kategori dan setiap kategori sudah memilih format serta pengaturannya valid (tab Format &amp; aturan → Cek &amp; pratinjau).</td></tr>
+      <tr><td class="k">Tidak bisa mulai turnamen.</td><td>Setiap kategori harus memiliki tim terkonfirmasi ≥ minimal tim dan babak yang sudah diaktifkan.</td></tr>
+      <tr><td class="k">Konfirmasi pendaftaran ditolak.</td><td>Kemungkinan kuota (maksimal tim) penuh, pemain sudah terdaftar di pendaftaran lain di kategori yang sama, atau kategori sudah melewati tahap pendaftaran. Gunakan <span class="ui">Daftar tunggu</span> bila kuota penuh.</td></tr>
+      <tr><td class="k">Pendaftaran bertanda "Diurus di TMS" tidak bisa diubah.</td><td>Ubah di aplikasi TMS, lalu jalankan Sinkronisasi lagi.</td></tr>
+      <tr><td class="k">Aktivasi fase grup gagal karena jumlah tim.</td><td>Dengan aturan ukuran grup <i>Ketat</i>, jumlah tim harus tepat grup × ukuran. Ganti ke <i>Seimbang</i> atau sesuaikan jumlah grup/tim.</td></tr>
+      <tr><td class="k">Babak gugur tidak bisa diaktifkan.</td><td>Fase grup belum diselesaikan, masih ada pertandingan grup yang belum selesai, atau ada peringkat seri yang belum diputuskan (tab Klasemen).</td></tr>
+      <tr><td class="k">Wasit tidak melihat pertandingan di Meja skor.</td><td>Pastikan wasit sudah menerima undangan komunitas dan sudah dipilih pada kolom Pencatat skor di detail pertandingan, lalu minta wasit memuat ulang halaman.</td></tr>
+      <tr><td class="k">"Lapangan ini sedang dipakai pertandingan yang berlangsung".</td><td>Selesaikan pertandingan sebelumnya di lapangan tersebut, atau pindahkan pertandingan ke lapangan lain.</td></tr>
+      <tr><td class="k">Skor salah setelah gim dikonfirmasi / pertandingan disahkan.</td><td>Pencatat skor tidak bisa mengubahnya lagi. Laporkan ke admin.</td></tr>
+      <tr><td class="k">Link undangan hilang.</td><td>Link hanya tampil sekali. Cabut undangan lama di "Undangan menunggu", lalu buat yang baru.</td></tr>
+      <tr><td class="k">"Terlalu banyak permintaan" atau gagal masuk berulang.</td><td>Tunggu sekitar satu menit, lalu coba lagi.</td></tr>
+      <tr><td class="k">Data tidak berubah walaupun ada perubahan.</td><td>Periksa koneksi internet. Aplikasi akan menyambung ulang otomatis; bila perlu, muat ulang halaman.</td></tr>
+      <tr><td class="k">Pemain sama muncul dua kali di direktori.</td><td>Selalu cari nama sebelum membuat pemain, dan gunakan <span class="ui">Pakai yang ada</span> saat sistem menunjukkan kemungkinan duplikat.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Pertanyaan umum</h3>
+  <p><b>Apakah peserta perlu membuat akun?</b><br>Tidak. Peserta dan penonton cukup membuka halaman publik.</p>
+  <p><b>Apakah satu akun bisa dipakai di beberapa komunitas?</b><br>Bisa, dengan peran berbeda di setiap komunitas.</p>
+  <p><b>Apakah aplikasi mengirim email?</b><br>Tidak. Link undangan dibagikan sendiri oleh Pemilik/Admin.</p>
+  <p><b>Bisakah mengganti anggota pasangan setelah dikonfirmasi?</b><br>Belum bisa pada versi ini. Bila perlu, batalkan pendaftaran (sebelum bertanding) dan daftarkan ulang.</p>
+  <p><b>Bisakah undo poin terakhir?</b><br>Gunakan <b>Koreksi skor</b> untuk mengisi skor yang benar pada gim yang sedang berjalan.</p>
+</section>
+
+<!-- ======================= LAMPIRAN ======================= -->
+<section class="chapter" id="bab11">
+  <div class="chapter-no">Lampiran</div>
+  <h1 class="chapter">Daftar Status dan Artinya</h1>
+  <p class="chapter-intro">Referensi cepat seluruh label status yang muncul di aplikasi.</p>
+
+  <div class="grid2">
+    <div>
+      <h3>Status pertandingan</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Terjadwal</td><td>Pertandingan sudah dibuat, belum siap dimainkan.</td></tr>
+        <tr><td class="k">Siap main</td><td>Kedua peserta sudah pasti dan siap dimulai.</td></tr>
+        <tr><td class="k">LIVE</td><td>Sedang berlangsung.</td></tr>
+        <tr><td class="k">Selesai</td><td>Hasil sudah final.</td></tr>
+        <tr><td class="k">Dibatalkan</td><td>Pertandingan dibatalkan.</td></tr>
+        <tr><td class="k">Tidak dimainkan</td><td>Partai beregu yang tidak perlu dimainkan karena pemenang sudah ditentukan.</td></tr>
+      </tbody></table>
+
+      <h3>Jenis hasil</h3>
+      <table><thead><tr><th>Hasil</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Normal</td><td>Dimainkan sampai selesai.</td></tr>
+        <tr><td class="k">Walkover (WO)</td><td>Lawan tidak hadir.</td></tr>
+        <tr><td class="k">Mundur (retired)</td><td>Satu tim berhenti di tengah pertandingan.</td></tr>
+        <tr><td class="k">Diskualifikasi</td><td>Satu tim didiskualifikasi.</td></tr>
+        <tr><td class="k">Tanpa hasil</td><td>Tidak ada pemenang.</td></tr>
+      </tbody></table>
+
+      <h3>Status babak</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Belum dimulai</td><td>Struktur belum diaktifkan.</td></tr>
+        <tr><td class="k">Berjalan</td><td>Pertandingan babak sedang dimainkan.</td></tr>
+        <tr><td class="k">Selesai</td><td>Semua pertandingan babak tuntas.</td></tr>
+      </tbody></table>
+
+      <h3>Status lapangan</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Tersedia</td><td>Bisa dipakai.</td></tr>
+        <tr><td class="k">Sedang dipakai</td><td>Ada pertandingan berlangsung.</td></tr>
+        <tr><td class="k">Ditutup</td><td>Tidak bisa dipakai.</td></tr>
+      </tbody></table>
+    </div>
+    <div>
+      <h3>Status pendaftaran</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Menunggu</td><td>Belum diproses admin.</td></tr>
+        <tr><td class="k">Terkonfirmasi</td><td>Diterima dan menjadi tim.</td></tr>
+        <tr><td class="k">Daftar tunggu</td><td>Menunggu kuota.</td></tr>
+        <tr><td class="k">Ditolak</td><td>Ditolak admin dengan alasan.</td></tr>
+        <tr><td class="k">Dibatalkan</td><td>Dibatalkan.</td></tr>
+      </tbody></table>
+
+      <h3>Status pembayaran</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Belum bayar</td><td>Biaya belum diterima.</td></tr>
+        <tr><td class="k">Lunas</td><td>Biaya sudah diterima.</td></tr>
+        <tr><td class="k">Dibebaskan</td><td>Tidak dikenakan biaya.</td></tr>
+      </tbody></table>
+
+      <h3>Status tim</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Aktif</td><td>Tim bertanding normal.</td></tr>
+        <tr><td class="k">Mengundurkan diri</td><td>Tim mundur dari kategori.</td></tr>
+        <tr><td class="k">Didiskualifikasi</td><td>Tim didiskualifikasi panitia.</td></tr>
+      </tbody></table>
+
+      <h3>Status kualifikasi</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Lolos</td><td>Pasti lolos ke babak gugur.</td></tr>
+        <tr><td class="k">Tersingkir</td><td>Pasti tidak lolos.</td></tr>
+        <tr><td class="k">Belum pasti</td><td>Masih bergantung pada pertandingan tersisa.</td></tr>
+        <tr><td class="k">Seri belum diputuskan</td><td>Perlu keputusan admin.</td></tr>
+      </tbody></table>
+
+      <h3>Status undangan</h3>
+      <table><thead><tr><th>Status</th><th>Arti</th></tr></thead><tbody>
+        <tr><td class="k">Menunggu</td><td>Belum diterima.</td></tr>
+        <tr><td class="k">Diterima</td><td>Sudah dipakai.</td></tr>
+        <tr><td class="k">Dicabut</td><td>Dibatalkan pengundang.</td></tr>
+        <tr><td class="k">Kedaluwarsa</td><td>Melewati batas waktu.</td></tr>
+      </tbody></table>
+    </div>
+  </div>
+
+  <hr class="sep">
+  <p class="small">Dokumen ini disusun berdasarkan tampilan dan perilaku aplikasi CourtControl per 7 November 2026. Label tombol dan menu ditulis persis seperti yang tampil di aplikasi agar mudah dicocokkan.</p>
+</section>
+
+</body>
+</html>

@@ -1,3 +1,4 @@
+import { resolveTimeZone } from "@tournament/contracts";
 import { notFound } from "next/navigation";
 
 import {
@@ -47,7 +48,7 @@ export default async function TournamentPage({
         throttleMs={SCHEDULE_REFRESH_GAP_MS}
       >
         <TournamentHero tournament={tournament} categories={categories} />
-        <PublicMatches matches={schedule.data} teams={teamResponses.flatMap((response) => response.data)} courts={tournament.courts} slug={slug} timezone={tournament.timezone} categories={categories} />
+        <PublicMatches matches={schedule.data} teams={teamResponses.flatMap((response) => response.data)} courts={tournament.courts} slug={slug} timezone={resolveTimeZone(tournament.timezone)} categories={categories} />
       </RealtimeRefreshBoundary>
     );
   } catch (error) {

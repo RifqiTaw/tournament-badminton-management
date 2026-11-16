@@ -42,6 +42,30 @@ describe('ApiClient', () => {
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer access-token');
   });
 
+  it('renews an expired session and retries the request once, keeping the save', async () => {
+    const expired = () => new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Sesi sudah berakhir. Silakan masuk lagi.' }, meta }), { status: 401 });
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(expired())
+      .mockResolvedValueOnce(new Response(JSON.stringify({ data: { status: 'ok' }, meta }), { status: 200 }));
+    let token = 'old-token';
+    const onUnauthorized = vi.fn(async () => { token = 'new-token'; return token; });
+    const client = new ApiClient({ baseUrl: 'http://api.test', fetcher, getAccessToken: () => token, onUnauthorized });
+
+    const result = await client.request('/save', z.object({ status: z.literal('ok') }), { method: 'PUT', auth: true, body: { a: 1 } });
+
+    expect(result.data.status).toBe('ok');
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get('Authorization')).toBe('Bearer new-token');
+    expect(fetcher.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ a: 1 }));
+  });
+
+  it('reports the expired session when it cannot be renewed, without retrying forever', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => new Response(JSON.stringify({ error: { code: 'UNAUTHORIZED', message: 'Sesi sudah berakhir. Silakan masuk lagi.' }, meta }), { status: 401 }));
+    const client = new ApiClient({ baseUrl: 'http://api.test', fetcher, getAccessToken: () => 'old', onUnauthorized: async () => null });
+    await expect(client.request('/save', z.unknown(), { auth: true })).rejects.toMatchObject({ status: 401 });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('classifies transport failures as retryable network errors', async () => {
     const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
     const client = new ApiClient({ baseUrl: 'http://api.test', fetcher });

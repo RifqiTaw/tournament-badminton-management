@@ -3,6 +3,7 @@
 import { useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
+import { ScoreAge } from "@/components/realtime/score-age";
 import { useLiveMatches } from "@/hooks/use-live-matches";
 import { matchStatusLabel } from "@/lib/labels";
 import { liveScoreFields } from "@/lib/live-score";
@@ -102,6 +103,7 @@ export function PublicMatchFilters({
     /** Points per game, in order; `live` marks the game being played now. */
     sets?: { home: number; away: number; live: boolean }[];
     revision?: number;
+    updatedAt?: string | null;
   }[];
   categories?: { id: string; name: string }[];
   timezone?: string;
@@ -519,6 +521,7 @@ export function PublicMatchFilters({
                                     )}
                                   </div>
                                   <div className="min-h-12 px-4 py-2 text-xs text-slate-500">
+                                    {entry.status === "IN_PROGRESS" ? <ScoreAge updatedAt={entry.updatedAt} /> : null}
                                     {entry.tieLabel && <p>{entry.tieLabel}</p>}
                                     {entry.result && (
                                       <p className="text-brand-800">

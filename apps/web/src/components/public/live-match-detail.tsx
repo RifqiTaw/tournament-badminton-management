@@ -4,6 +4,7 @@ import type { ComponentProps } from "react";
 
 import { MatchDetailView } from "@/components/public/public-views";
 import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
+import { ScoreAge } from "@/components/realtime/score-age";
 import { useLiveMatches } from "@/hooks/use-live-matches";
 
 /**
@@ -26,6 +27,7 @@ export function LiveMatchDetail(props: ComponentProps<typeof MatchDetailView>) {
       {current.status === "IN_PROGRESS" ? (
         <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
       ) : null}
+      {current.status === "IN_PROGRESS" ? <ScoreAge updatedAt={current.updatedAt} /> : null}
       <MatchDetailView {...props} match={current} />
     </div>
   );

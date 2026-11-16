@@ -54,15 +54,17 @@ describe('admin category workflows', () => {
   });
 
   it('adds a player registration and can confirm it into a team', async () => {
-    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [snapshot], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null, importedFrom: null };
+    // Player Zero already holds a pending registration, so only Player One may be picked.
+    const registered: RegistrationPlayerSnapshot = { ...snapshot, playerId: 'player-0', fullName: 'Player Zero' };
+    const registration: Registration = { id: 'registration-1', categoryId: category.id, status: 'PENDING', players: [registered], teamId: null, paymentStatus: 'UNPAID', notes: null, submittedAt: '2026-09-24T10:00:00.000Z', decidedAt: null, decidedBy: null, importedFrom: null };
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
-    const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([directoryPlayer]));
+    const search = vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([directoryPlayer, { ...directoryPlayer, id: 'player-0', fullName: 'Player Zero' }]));
     vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([registration]));
     vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([]));
     const create = vi.spyOn(adminApi.registrations, 'create').mockResolvedValue({ ...registration, id: 'registration-2' });
     const confirm = vi.spyOn(adminApi.registrations, 'confirm').mockResolvedValue({ ...registration, status: 'CONFIRMED', teamId: 'team-a' });
     renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
-    expect(await screen.findByText('Player One · C2 · PB Bedahulu')).toBeInTheDocument();
+    expect(await screen.findByText('Player Zero · C2 · PB Bedahulu')).toBeInTheDocument();
     // Like a normal select: closed, and nothing is fetched, until it is clicked.
     expect(screen.queryByRole('listbox', { name: 'Pilihan pemain 1' })).not.toBeInTheDocument();
     expect(search).not.toHaveBeenCalled();
@@ -72,6 +74,8 @@ describe('admin category workflows', () => {
     expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ communityId: tournament.communityId }));
     fireEvent.change(screen.getByLabelText('Cari pemain 1'), { target: { value: 'player' } });
     await waitFor(() => expect(search).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ q: 'player' })));
+    expect(within(options).queryByRole('button', { name: /Player Zero/ })).not.toBeInTheDocument();
+    expect(screen.getByText('1 pemain disembunyikan karena sudah terdaftar di kategori ini.')).toBeInTheDocument();
     fireEvent.click(within(options).getByRole('button', { name: /Player One · C2/ }));
     expect(screen.queryByRole('listbox', { name: 'Pilihan pemain 1' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Tambah pendaftaran' }));
