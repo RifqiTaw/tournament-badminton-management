@@ -9,7 +9,10 @@ import { scorerApi } from '@/lib/api/scorer';
 import { assignedMatch, collection, liveMatch, onCourtOne, renderAsScorer, scheduledMatch, scorerCourts } from './scorer-support';
 
 describe('scorer workflow', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+  });
 
   it('asks a new phone for its court, then remembers the choice', async () => {
     window.localStorage.clear();
@@ -36,12 +39,21 @@ describe('scorer workflow', () => {
     await waitFor(() => expect(start).toHaveBeenCalledWith(expect.anything(), 'match-1', 0));
   });
 
-  it('says a point was not saved, and why, when the server cannot be reached', async () => {
+
+  it('keeps scoring on the phone while the server cannot be reached, and sends it when it can', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
-    vi.spyOn(scorerApi, 'point').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    const sync = vi.spyOn(scorerApi, 'syncScore').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
-    expect(await screen.findByText(/Belum tersimpan: server tidak bisa dihubungi/)).toBeInTheDocument();
+    const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    fireEvent.click(alpha);
+    // The point is on screen at once; the referee is never held up.
+    expect(alpha).toHaveTextContent('5');
+    expect(alpha).toBeEnabled();
+    const waiting = await screen.findByRole('button', { name: /Koneksi lambat · 1 perubahan menunggu/ });
+    sync.mockResolvedValue({ ...liveMatch, sets: [{ ...liveMatch.sets[0]!, homeScore: 5, awayScore: 3 }] } as never);
+    fireEvent.click(waiting);
+    expect(await screen.findByText('Tersinkron')).toBeInTheDocument();
+    expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 5, away: 3 }, { home: 4, away: 3 });
   });
 
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {
@@ -65,62 +77,105 @@ describe('scorer workflow', () => {
     await waitFor(() => expect(start).toHaveBeenCalledWith(expect.anything(), 'match-1', 0));
   });
 
-  it('records a point and prevents duplicate submissions while pending', async () => {
-    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
-    let resolvePoint!: (value: typeof liveMatch) => void;
-    const point = vi.spyOn(scorerApi, 'point').mockReturnValue(new Promise((resolve) => { resolvePoint = resolve; }));
+
+  it('keeps unsent points through a reload, even while the server is unreachable', async () => {
+    const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    vi.spyOn(scorerApi, 'syncScore').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    first.unmount();
+
+    get.mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    const button = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
-    fireEvent.click(button);
-    fireEvent.click(button);
-    expect(point).toHaveBeenCalledTimes(1);
-    expect(point).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, 'HOME', 2);
-    resolvePoint({ ...liveMatch, revision: 3, sets: [{ ...liveMatch.sets[0]!, homeScore: 5 }] });
-    expect(await screen.findByText('Poin untuk Alpha dicatat.')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' }, { timeout: 8000 })).toHaveTextContent('6');
+    expect(await screen.findByRole('button', { name: /perubahan menunggu/ })).toBeInTheDocument();
+  }, 15_000);
+
+  it('shows each tap at once and sends the set score, merging taps made while a send is on its way', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    let resolveFirst!: (value: typeof liveMatch) => void;
+    const sync = vi.spyOn(scorerApi, 'syncScore')
+      .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
+      .mockResolvedValue({ ...liveMatch, revision: 4, sets: [{ ...liveMatch.sets[0]!, homeScore: 7, awayScore: 3 }] });
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    fireEvent.click(alpha);
+    fireEvent.click(alpha);
+    fireEvent.click(alpha);
+    expect(alpha).toHaveTextContent('7');
+    expect(sync).toHaveBeenCalledTimes(1);
+    expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 5, away: 3 }, { home: 4, away: 3 });
+    resolveFirst({ ...liveMatch, revision: 3, sets: [{ ...liveMatch.sets[0]!, homeScore: 5, awayScore: 3 }] });
+    // The two taps made meanwhile go up as one score, built on the one just confirmed.
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(2));
+    expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 7, away: 3 }, { home: 5, away: 3 });
+    expect(await screen.findByText('Tersinkron')).toBeInTheDocument();
   });
 
-  it('completes a set and a match through confirmed server actions', async () => {
-    vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, homeSetsWon: 1, sets: [{ ...liveMatch.sets[0]!, homeScore: 21, awayScore: 19 }] });
-    const completeSet = vi.spyOn(scorerApi, 'completeSet').mockResolvedValue({ ...liveMatch, revision: 3, homeSetsWon: 2, sets: [{ ...liveMatch.sets[0]!, homeScore: 21, awayScore: 19, status: 'COMPLETED', winner: 'HOME' }] });
-    const complete = vi.spyOn(scorerApi, 'complete').mockResolvedValue({ ...liveMatch, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', revision: 4 });
+  it('takes back the last point, or one point from a side, without asking the server first', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    const sync = vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...liveMatch, sets: [{ ...liveMatch.sets[0]!, homeScore: score.home, awayScore: score.away }] }) as never);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    const bravo = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+    expect(screen.getByRole('button', { name: 'Batalkan poin terakhir' })).toBeDisabled();
+    fireEvent.click(bravo);
+    expect(bravo).toHaveTextContent('4');
+    fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
+    expect(bravo).toHaveTextContent('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Kurangi satu poin Alpha' }));
+    expect(alpha).toHaveTextContent('3');
+    await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 3, away: 3 }, expect.anything()));
+  });
+
+
+  it('finishes the deciding game on the phone and holds the next match until the result is synced', async () => {
+    const decidingGame = { ...liveMatch, homeSetsWon: 1, sets: [{ setNumber: 1, homeScore: 21, awayScore: 10, status: 'COMPLETED' as const, winner: 'HOME' as const }, { setNumber: 2, homeScore: 21, awayScore: 19, status: 'IN_PROGRESS' as const, winner: null }] };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(decidingGame);
+    let resolveComplete!: (value: typeof liveMatch) => void;
+    const completeSet = vi.spyOn(scorerApi, 'completeSetReplayable').mockReturnValue(new Promise((resolve) => { resolveComplete = resolve; }));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Konfirmasi hasil gim' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
-    await waitFor(() => expect(completeSet).toHaveBeenCalled());
-    fireEvent.click(screen.getByRole('button', { name: 'Submit hasil pertandingan' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
-    await waitFor(() => expect(complete).toHaveBeenCalled());
+    await waitFor(() => expect(completeSet).toHaveBeenCalledWith(expect.anything(), 'match-1', 2));
+    expect(await screen.findByRole('button', { name: /Hasil akhir menunggu sinkron/ })).toBeDisabled();
+    resolveComplete({ ...decidingGame, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, revision: 5, sets: [decidingGame.sets[0]!, { ...decidingGame.sets[1]!, status: 'COMPLETED', winner: 'HOME' }] });
+    expect(await screen.findByRole('link', { name: /Pertandingan berikutnya/ })).toBeInTheDocument();
   });
 
-  it('recovers a stale revision by loading and displaying authoritative state', async () => {
-    const latest = { ...liveMatch, revision: 8, sets: [{ ...liveMatch.sets[0]!, homeScore: 9 }] };
-    vi.spyOn(scorerApi, 'get').mockResolvedValueOnce(liveMatch).mockResolvedValueOnce(latest);
-    vi.spyOn(scorerApi, 'point').mockRejectedValue(new ApiClientError(409, { code: 'STALE_REVISION', message: 'Revision changed' }, 'request-2'));
+
+  it('defers to an organiser correction made on the server and says so', async () => {
+    const corrected = { ...liveMatch, revision: 8, sets: [{ ...liveMatch.sets[0]!, homeScore: 9 }] };
+    vi.spyOn(scorerApi, 'get').mockResolvedValueOnce(liveMatch).mockResolvedValue(corrected);
+    vi.spyOn(scorerApi, 'syncScore').mockRejectedValue(new ApiClientError(409, { code: 'SCORE_CONFLICT', message: 'Skor gim 1 di server sudah diubah (9-3), kemungkinan dikoreksi panitia.' }, 'request-2'));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
-    expect(await screen.findByText(/diubah dari perangkat lain/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('9');
+    expect(await screen.findByText(/dikoreksi panitia/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('9'));
   });
 
-  it('keeps the score visible when the server rejects an invalid transition', async () => {
+
+  it('keeps the server score on screen when the server refuses a step', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, sets: [{ ...liveMatch.sets[0]!, homeScore: 21, awayScore: 19 }] });
-    vi.spyOn(scorerApi, 'completeSet').mockRejectedValue(new ApiClientError(409, { code: 'INVALID_MATCH_TRANSITION', message: 'Set is not complete' }, 'request-2'));
+    vi.spyOn(scorerApi, 'completeSetReplayable').mockRejectedValue(new ApiClientError(409, { code: 'INVALID_MATCH_TRANSITION', message: 'Set is not complete' }, 'request-2'));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Konfirmasi hasil gim' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
-    expect(await screen.findByText('Set is not complete')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('21');
+    expect(await screen.findByText(/Set is not complete/)).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('21');
   });
 
-  it('applies an exact score correction with the current revision', async () => {
+
+  it('applies an exact score correction on the phone and syncs it', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
-    const correction = vi.spyOn(scorerApi, 'updateScore').mockResolvedValue({ ...liveMatch, revision: 3 });
+    const sync = vi.spyOn(scorerApi, 'syncScore').mockResolvedValue({ ...liveMatch, sets: [{ ...liveMatch.sets[0]!, homeScore: 6, awayScore: 4 }] } as never);
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Opsi pertandingan' }));
     fireEvent.change(await screen.findByLabelText('Koreksi skor kandang'), { target: { value: '6' } });
     fireEvent.change(screen.getByLabelText('Koreksi skor tamu'), { target: { value: '4' } });
     fireEvent.click(screen.getByRole('button', { name: 'Terapkan koreksi' }));
-    await waitFor(() => expect(correction).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, 6, 4, 2));
+    await waitFor(() => expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 6, away: 4 }, { home: 4, away: 3 }));
   });
 
   it('keeps secondary controls closed and removes approximate undo', async () => {
@@ -168,14 +223,15 @@ describe('scorer workflow', () => {
     expect(screen.queryByRole('button', { name: 'Konfirmasi hasil gim' })).not.toBeInTheDocument();
   });
 
-  it('offers the next game instead of submitting before a match winner exists', async () => {
+
+  it('starts the next game on the phone at once and syncs it', async () => {
     const between = { ...liveMatch, homeSetsWon: 1, sets: [{ ...liveMatch.sets[0]!, homeScore: 21, awayScore: 19, status: 'COMPLETED' as const, winner: 'HOME' as const }] };
     vi.spyOn(scorerApi, 'get').mockResolvedValue(between);
-    const startSet = vi.spyOn(scorerApi, 'startSet').mockResolvedValue({ ...between, revision: 3, sets: [...between.sets, { setNumber: 2, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS', winner: null }] });
+    const startSet = vi.spyOn(scorerApi, 'startSetNumbered').mockResolvedValue({ ...between, revision: 3, sets: [...between.sets, { setNumber: 2, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS', winner: null }] });
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Mulai gim berikutnya' }));
-    await waitFor(() => expect(startSet).toHaveBeenCalledWith(expect.anything(), 'match-1', 2));
     expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeEnabled();
+    await waitFor(() => expect(startSet).toHaveBeenCalledWith(expect.anything(), 'match-1', 2));
     expect(screen.queryByRole('button', { name: 'Submit hasil pertandingan' })).not.toBeInTheDocument();
   });
 
@@ -206,16 +262,20 @@ describe('scorer workflow', () => {
   it('shows unauthorized access and supports retry after a network failure', async () => {
     const get = vi.spyOn(scorerApi, 'get')
       .mockRejectedValueOnce(new ApiClientError(403, { code: 'FORBIDDEN', message: 'Not assigned' }, 'request-1'))
+      // A dropped connection is retried quietly; only one that stays down is shown.
+      .mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'API unreachable'))
+      .mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'API unreachable'))
+      .mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'API unreachable'))
       .mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'API unreachable'))
       .mockResolvedValueOnce(scheduledMatch);
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     expect(await screen.findByText('Not assigned')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
-    expect(await screen.findByText(/API unreachable/)).toBeInTheDocument();
+    expect(await screen.findByText(/API unreachable/, undefined, { timeout: 8000 })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Coba lagi' }));
     expect(await screen.findByRole('button', { name: 'Mulai pertandingan' })).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(3);
-  });
+    expect(get).toHaveBeenCalledTimes(6);
+  }, 15_000);
 
   it('shows a server-derived final result without normal scoring controls', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, revision: 6, completedAt: '2026-10-01T09:40:00.000Z' });

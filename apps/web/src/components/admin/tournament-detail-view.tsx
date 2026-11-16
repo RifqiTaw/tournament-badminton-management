@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
+import { TimeZoneSelect } from "@/components/admin/time-zone-select";
 import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
 import { PageHeading } from "@/components/page-heading";
 import { Badge } from "@/components/ui/badge";
@@ -48,10 +49,22 @@ const TRANSITION_DONE: Record<
 
 const TOURNAMENT_PHASES = [
   { status: "DRAFT", description: "Siapkan detail dan kategori pertandingan." },
-  { status: "REGISTRATION_OPEN", description: "Terima dan verifikasi pendaftaran peserta." },
-  { status: "REGISTRATION_CLOSED", description: "Pastikan tim dan kategori siap bertanding." },
-  { status: "IN_PROGRESS", description: "Pantau pertandingan dan hasil setiap kategori." },
-  { status: "COMPLETED", description: "Seluruh rangkaian turnamen telah selesai." },
+  {
+    status: "REGISTRATION_OPEN",
+    description: "Terima dan verifikasi pendaftaran peserta.",
+  },
+  {
+    status: "REGISTRATION_CLOSED",
+    description: "Pastikan tim dan kategori siap bertanding.",
+  },
+  {
+    status: "IN_PROGRESS",
+    description: "Pantau pertandingan dan hasil setiap kategori.",
+  },
+  {
+    status: "COMPLETED",
+    description: "Seluruh rangkaian turnamen telah selesai.",
+  },
 ] as const;
 
 export function TournamentDetailView({
@@ -120,7 +133,8 @@ export function TournamentDetailView({
             new Error(
               parsed.error.issues[0]?.path[0] === "matchDurationMinutes"
                 ? "Durasi pertandingan harus 5–240 menit."
-                : (parsed.error.issues[0]?.message ?? "Data turnamen tidak valid"),
+                : (parsed.error.issues[0]?.message ??
+                    "Data turnamen tidak valid"),
             ),
           ),
         "",
@@ -272,12 +286,10 @@ export function TournamentDetailView({
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
                 <Field label="Zona waktu">
-                  <Input
+                  <TimeZoneSelect
                     disabled={tournament.status === "COMPLETED"}
                     value={form.timezone}
-                    onChange={(event) =>
-                      setForm({ ...form, timezone: event.target.value })
-                    }
+                    onChange={(timezone) => setForm({ ...form, timezone })}
                   />
                 </Field>
                 <Field
@@ -313,9 +325,13 @@ export function TournamentDetailView({
           <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
             <CardHeader className="gap-3 border-b border-brand-100/60 bg-gradient-to-br from-brand-50 to-white">
               <div className="flex items-center gap-3">
-                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15"><ListChecks aria-hidden="true" className="size-5" /></span>
+                <span className="grid size-11 shrink-0 place-items-center rounded-2xl bg-brand-800 text-white shadow-md shadow-brand-900/15">
+                  <ListChecks aria-hidden="true" className="size-5" />
+                </span>
                 <div>
-                  <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">Progres kompetisi</p>
+                  <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-brand-700">
+                    Progres kompetisi
+                  </p>
                   <CardTitle>Tahapan turnamen</CardTitle>
                 </div>
               </div>
@@ -326,22 +342,58 @@ export function TournamentDetailView({
             <CardContent className="space-y-5 p-5 sm:p-6">
               {tournament.status === "CANCELLED" ? (
                 <div className="rounded-2xl border border-rose-200 bg-rose-50 p-4">
-                  <p className="font-semibold text-rose-800">Turnamen dibatalkan</p>
-                  <p className="mt-1 text-sm leading-relaxed text-rose-700">Buka kembali turnamen jika kompetisi akan dilanjutkan.</p>
+                  <p className="font-semibold text-rose-800">
+                    Turnamen dibatalkan
+                  </p>
+                  <p className="mt-1 text-sm leading-relaxed text-rose-700">
+                    Buka kembali turnamen jika kompetisi akan dilanjutkan.
+                  </p>
                 </div>
               ) : (
                 <ol aria-label="Tahapan turnamen">
                   {TOURNAMENT_PHASES.map((phase, index) => {
-                    const currentIndex = TOURNAMENT_PHASES.findIndex((item) => item.status === tournament.status);
+                    const currentIndex = TOURNAMENT_PHASES.findIndex(
+                      (item) => item.status === tournament.status,
+                    );
                     const active = phase.status === tournament.status;
-                    const complete = index < currentIndex || tournament.status === "COMPLETED";
+                    const complete =
+                      index < currentIndex || tournament.status === "COMPLETED";
                     return (
-                      <li key={phase.status} aria-current={active ? "step" : undefined} className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0">
-                        {index < TOURNAMENT_PHASES.length - 1 ? <span aria-hidden="true" className={`absolute bottom-0 left-4 top-8 w-px ${index < currentIndex ? "bg-brand-300" : "bg-slate-200"}`} /> : null}
-                        <span aria-hidden="true" className={`relative z-10 grid size-8 place-items-center rounded-full text-xs font-bold ring-4 ring-white ${active ? "bg-brand-800 text-white shadow-md shadow-brand-900/15" : complete ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-400"}`}>{complete ? <Check className="size-4" /> : index + 1}</span>
-                        <div className={`min-w-0 rounded-xl px-3 py-2 ${active ? "border border-brand-100 bg-brand-50/70" : "border border-transparent"}`}>
-                          <p className={`text-sm font-semibold ${active || complete ? "text-brand-900" : "text-slate-500"}`}>{tournamentStatusLabel[phase.status]}</p>
-                          {active ? <><p className="mt-1 text-xs leading-relaxed text-slate-600">{phase.description}</p><span className="mt-2 inline-block text-[10px] font-bold uppercase tracking-wider text-brand-700">Tahap saat ini</span></> : null}
+                      <li
+                        key={phase.status}
+                        aria-current={active ? "step" : undefined}
+                        className="relative grid grid-cols-[2rem_minmax(0,1fr)] gap-3 pb-5 last:pb-0"
+                      >
+                        {index < TOURNAMENT_PHASES.length - 1 ? (
+                          <span
+                            aria-hidden="true"
+                            className={`absolute bottom-0 left-4 top-8 w-px ${index < currentIndex ? "bg-brand-300" : "bg-slate-200"}`}
+                          />
+                        ) : null}
+                        <span
+                          aria-hidden="true"
+                          className={`relative z-10 grid size-8 place-items-center rounded-full text-xs font-bold ring-4 ring-white ${active ? "bg-brand-800 text-white shadow-md shadow-brand-900/15" : complete ? "bg-brand-100 text-brand-800" : "bg-slate-100 text-slate-400"}`}
+                        >
+                          {complete ? <Check className="size-4" /> : index + 1}
+                        </span>
+                        <div
+                          className={`min-w-0 rounded-xl px-3 py-2 ${active ? "border border-brand-100 bg-brand-50/70" : "border border-transparent"}`}
+                        >
+                          <p
+                            className={`text-sm font-semibold ${active || complete ? "text-brand-900" : "text-slate-500"}`}
+                          >
+                            {tournamentStatusLabel[phase.status]}
+                          </p>
+                          {active ? (
+                            <>
+                              <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                                {phase.description}
+                              </p>
+                              <span className="mt-2 inline-block text-[10px] font-bold uppercase tracking-wider text-brand-700">
+                                Tahap saat ini
+                              </span>
+                            </>
+                          ) : null}
                         </div>
                       </li>
                     );
@@ -349,79 +401,79 @@ export function TournamentDetailView({
                 </ol>
               )}
               <div className="grid gap-2 border-t border-slate-100 pt-4 [&_button]:h-auto [&_button]:min-h-11 [&_button]:w-full [&_button]:whitespace-normal [&_button]:rounded-xl [&_button]:py-2.5">
-              {tournament.status === "DRAFT" && (
-                <ConfirmAction
-                  label="Buka pendaftaran"
-                  title="Buka pendaftaran?"
-                  description="Turnamen tampil untuk publik dan semua kategori masuk tahap pendaftaran."
-                  pending={mutation.pending}
-                  onConfirm={() => transition("publish")}
-                />
-              )}
-              {tournament.status === "REGISTRATION_OPEN" && (
-                <ConfirmAction
-                  label="Tutup pendaftaran"
-                  title="Tutup pendaftaran?"
-                  description="Pastikan semua pendaftaran sudah diproses dulu."
-                  pending={mutation.pending}
-                  onConfirm={() => transition("close-registration")}
-                />
-              )}
-              {tournament.status === "REGISTRATION_CLOSED" && (
-                <ConfirmAction
-                  label="Mulai turnamen"
-                  title="Mulai turnamen?"
-                  description="Server mengecek kesiapan setiap kategori dan jumlah tim minimal."
-                  pending={mutation.pending}
-                  onConfirm={() => transition("start")}
-                />
-              )}
-              {tournament.status === "IN_PROGRESS" && (
-                <ConfirmAction
-                  label="Selesaikan"
-                  title="Selesaikan turnamen?"
-                  description="Semua kategori harus sudah selesai."
-                  pending={mutation.pending}
-                  onConfirm={() => transition("complete")}
-                />
-              )}
-              {!["COMPLETED", "CANCELLED"].includes(tournament.status) && (
-                <div className="mt-2 border-t border-slate-100 pt-3">
-                <ReasonAction
-                  label="Batalkan turnamen"
-                  title="Batalkan turnamen?"
-                  description="Tindakan penting ini dicatat di log."
-                  variant="destructive"
-                  pending={mutation.pending}
-                  onConfirm={(reason) => reasonTransition("cancel", reason)}
-                />
-                </div>
-              )}
-              {["COMPLETED", "CANCELLED"].includes(tournament.status) && (
-                <ReasonAction
-                  label="Buka kembali"
-                  title="Buka kembali turnamen?"
-                  description="Tindakan ini dicatat di log dan bisa memengaruhi proses selanjutnya."
-                  pending={mutation.pending}
-                  onConfirm={(reason) => reasonTransition("reopen", reason)}
-                />
-              )}
-              {tournament.status === "DRAFT" && (
-                <ConfirmAction
-                  label="Hapus"
-                  title="Hapus draf turnamen?"
-                  description="Draf turnamen beserta isinya akan dihapus permanen."
-                  variant="destructive"
-                  pending={mutation.pending}
-                  onConfirm={async () => {
-                    const result = await mutation.run(
-                      () => adminApi.tournaments.remove(api, tournamentId),
-                      "Turnamen dihapus.",
-                    );
-                    if (result) router.push("/admin/tournaments");
-                  }}
-                />
-              )}
+                {tournament.status === "DRAFT" && (
+                  <ConfirmAction
+                    label="Buka pendaftaran"
+                    title="Buka pendaftaran?"
+                    description="Turnamen tampil untuk publik dan semua kategori masuk tahap pendaftaran."
+                    pending={mutation.pending}
+                    onConfirm={() => transition("publish")}
+                  />
+                )}
+                {tournament.status === "REGISTRATION_OPEN" && (
+                  <ConfirmAction
+                    label="Tutup pendaftaran"
+                    title="Tutup pendaftaran?"
+                    description="Pastikan semua pendaftaran sudah diproses dulu."
+                    pending={mutation.pending}
+                    onConfirm={() => transition("close-registration")}
+                  />
+                )}
+                {tournament.status === "REGISTRATION_CLOSED" && (
+                  <ConfirmAction
+                    label="Mulai turnamen"
+                    title="Mulai turnamen?"
+                    description="Server mengecek kesiapan setiap kategori dan jumlah tim minimal."
+                    pending={mutation.pending}
+                    onConfirm={() => transition("start")}
+                  />
+                )}
+                {tournament.status === "IN_PROGRESS" && (
+                  <ConfirmAction
+                    label="Selesaikan"
+                    title="Selesaikan turnamen?"
+                    description="Semua kategori harus sudah selesai."
+                    pending={mutation.pending}
+                    onConfirm={() => transition("complete")}
+                  />
+                )}
+                {!["COMPLETED", "CANCELLED"].includes(tournament.status) && (
+                  <div className="mt-2 border-t border-slate-100 pt-3">
+                    <ReasonAction
+                      label="Batalkan turnamen"
+                      title="Batalkan turnamen?"
+                      description="Tindakan penting ini dicatat di log."
+                      variant="destructive"
+                      pending={mutation.pending}
+                      onConfirm={(reason) => reasonTransition("cancel", reason)}
+                    />
+                  </div>
+                )}
+                {["COMPLETED", "CANCELLED"].includes(tournament.status) && (
+                  <ReasonAction
+                    label="Buka kembali"
+                    title="Buka kembali turnamen?"
+                    description="Tindakan ini dicatat di log dan bisa memengaruhi proses selanjutnya."
+                    pending={mutation.pending}
+                    onConfirm={(reason) => reasonTransition("reopen", reason)}
+                  />
+                )}
+                {tournament.status === "DRAFT" && (
+                  <ConfirmAction
+                    label="Hapus"
+                    title="Hapus draf turnamen?"
+                    description="Draf turnamen beserta isinya akan dihapus permanen."
+                    variant="destructive"
+                    pending={mutation.pending}
+                    onConfirm={async () => {
+                      const result = await mutation.run(
+                        () => adminApi.tournaments.remove(api, tournamentId),
+                        "Turnamen dihapus.",
+                      );
+                      if (result) router.push("/admin/tournaments");
+                    }}
+                  />
+                )}
               </div>
             </CardContent>
           </Card>

@@ -9,6 +9,8 @@ export interface LiveScoreFields {
   /** Points per game; empty for walkovers, ties and relays. */
   sets: { home: number; away: number; live: boolean }[];
   winner: 'home' | 'away' | null;
+  /** When the score last changed on the server. */
+  updatedAt: string | null;
 }
 
 /** List cards print a score once there is one: results, and every match while it is live. */
@@ -29,6 +31,7 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
       match.resultType === 'WALKOVER' || isTie(match) || match.relay
         ? []
         : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
+    updatedAt: match.updatedAt ?? null,
     winner:
       match.winnerTeamId && match.winnerTeamId === match.homeTeamId
         ? 'home'

@@ -239,7 +239,7 @@ export function PrivateFields({ value, onChange }: { value: typeof emptyPrivate;
  * searchable list opens below it. Nothing is fetched until it opens. "Create new
  * player" quick-creates a master player and selects it; it does not register it.
  */
-export function PlayerPicker({ api, communityId, communityName, label, value, onChange, excludeIds = [] }: {
+export function PlayerPicker({ api, communityId, communityName, label, value, onChange, excludeIds = [], registeredIds = [] }: {
   api: ApiClient;
   communityId: string;
   communityName: string;
@@ -247,6 +247,8 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
   value: PlayerDirectorySummary | null;
   onChange: (player: PlayerDirectorySummary | null) => void;
   excludeIds?: readonly string[];
+  /** Players already registered in this category: hidden, and said so, so they cannot be picked twice. */
+  registeredIds?: readonly string[];
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -282,7 +284,8 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
 
   useEffect(() => { if (open) searchRef.current?.focus(); }, [open]);
 
-  const visible = results?.filter((player) => !excludeIds.includes(player.id)) ?? null;
+  const visible = results?.filter((player) => !excludeIds.includes(player.id) && !registeredIds.includes(player.id)) ?? null;
+  const hiddenRegistered = results?.filter((player) => registeredIds.includes(player.id)).length ?? 0;
 
   function choose(player: PlayerDirectorySummary) {
     onChange(player);
@@ -330,8 +333,9 @@ export function PlayerPicker({ api, communityId, communityName, label, value, on
         {visible === null
           ? <p className="px-1 text-sm text-slate-500">Memuat pemain…</p>
           : visible.length === 0
-            ? <p className="px-1 text-sm text-slate-500">Pemain tidak ditemukan.</p>
+            ? <p className="px-1 text-sm text-slate-500">{hiddenRegistered > 0 ? 'Pemain yang dicari sudah terdaftar di kategori ini.' : 'Pemain tidak ditemukan.'}</p>
             : <ul id={listId} role="listbox" aria-label={`Pilihan ${label.toLowerCase()}`} className="max-h-64 divide-y divide-slate-100 overflow-y-auto rounded-md border border-slate-100">{visible.map((player, index) => <li key={player.id} role="option" aria-selected={index === highlighted}><button type="button" className={cn('flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm hover:bg-brand-50 focus:outline-none', index === highlighted && 'bg-brand-50')} onMouseEnter={() => setHighlighted(index)} onClick={() => choose(player)}><span>{playerSummaryText(player)}</span>{player.isManagedByActingCommunity && <Badge variant="outline">Dikelola</Badge>}</button></li>)}</ul>}
+        {hiddenRegistered > 0 && visible !== null && visible.length > 0 && <p className="px-1 text-xs text-slate-500">{hiddenRegistered} pemain disembunyikan karena sudah terdaftar di kategori ini.</p>}
         {results !== null && results.length === PICKER_PAGE_SIZE && <p className="px-1 text-xs text-slate-500">Menampilkan {PICKER_PAGE_SIZE} pemain pertama — ketik nama untuk mempersempit.</p>}
         {error && <Feedback error={error} />}
         <Button type="button" size="sm" variant="ghost" onClick={() => { setOpen(false); setCreating(true); }}><UserPlus className="size-4" />Buat pemain baru</Button>

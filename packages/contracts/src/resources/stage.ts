@@ -156,3 +156,16 @@ export const updateGroupMembershipsRequestSchema = z.object({
 export type UpdateGroupMembershipsRequest = z.infer<
   typeof updateGroupMembershipsRequestSchema
 >;
+
+/**
+ * `PUT /admin/stages/:id/fixture-order` — the order group fixtures are played in, for a
+ * stage whose configuration orders fixtures manually. Every fixture of the stage, each
+ * once; the schedule (and auto-scheduling) follows this order.
+ */
+export const reorderGroupFixturesRequestSchema = z.object({
+  matchIds: z
+    .array(entityIdSchema)
+    .min(1, 'Urutan pertandingan kosong')
+    .refine((ids) => new Set(ids).size === ids.length, { message: 'Satu pertandingan hanya boleh muncul sekali' }),
+});
+export type ReorderGroupFixturesRequest = z.infer<typeof reorderGroupFixturesRequestSchema>;

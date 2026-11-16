@@ -69,7 +69,10 @@ export function CommunitiesView() {
     router.push("/admin");
   }
 
-  const courtCount = (scorerCourts.data ?? []).reduce((total, tournament) => total + tournament.courts.length, 0);
+  const courtCount = (scorerCourts.data ?? []).reduce(
+    (total, tournament) => total + tournament.courts.length,
+    0,
+  );
   const managedCount = communities.filter(
     (community) => community.role === "OWNER" || community.role === "ADMIN",
   ).length;
@@ -146,17 +149,20 @@ export function CommunitiesView() {
             </span>
             <div>
               <p className="font-bold text-slate-950">
-                Mode wasit: {courtCount} lapangan siap dicatat
+                Wasit
               </p>
               <p className="text-sm text-slate-700">
-                Pilih lapangan di HP wasit, lalu tekan Mulai saat
-                pertandingan berikutnya siap.
+                Pilih lapangan di HP wasit, lalu tekan Mulai saat pertandingan
+                berikutnya siap.
               </p>
             </div>
           </div>
-          <Button asChild className="rounded-full bg-slate-950 hover:bg-slate-800">
+          <Button
+            asChild
+            className="rounded-full bg-slate-950 hover:bg-slate-800"
+          >
             <Link href="/scorer">
-              Ke halaman skor
+              Ke halaman wasit
               <ArrowRight className="size-4" />
             </Link>
           </Button>

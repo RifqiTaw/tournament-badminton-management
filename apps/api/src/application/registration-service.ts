@@ -76,6 +76,35 @@ function domainMatch(row: typeof matches.$inferSelect, setRows: readonly never[]
 }
 
 export function createRegistrationService(context: ApplicationContext) {
+  /**
+   * A player takes one place in a category: refused up front, with the player's name,
+   * rather than when a second registration is confirmed and the database objects.
+   */
+  async function assertPlayersFree(
+    db: Queryable,
+    categoryId: string,
+    playerIds: readonly string[],
+    exceptRegistrationId?: string,
+    statuses: readonly ('PENDING' | 'CONFIRMED' | 'WAITLISTED')[] = ['PENDING', 'CONFIRMED', 'WAITLISTED'],
+  ) {
+    const taken = await db
+      .select({ id: registrations.id, playerOneId: registrations.playerOneId, playerTwoId: registrations.playerTwoId, status: registrations.status })
+      .from(registrations)
+      .where(and(
+        eq(registrations.categoryId, categoryId),
+        inArray(registrations.status, [...statuses]),
+        or(inArray(registrations.playerOneId, [...playerIds]), inArray(registrations.playerTwoId, [...playerIds])),
+        ...(exceptRegistrationId === undefined ? [] : [ne(registrations.id, exceptRegistrationId)]),
+      ))
+      .limit(1);
+    const clash = taken[0];
+    if (clash === undefined) return;
+    const playerId = playerIds.find((id) => id === clash.playerOneId || id === clash.playerTwoId)!;
+    const name = (await db.select({ fullName: players.fullName }).from(players).where(eq(players.id, playerId)))[0]?.fullName ?? 'Pemain ini';
+    const state = clash.status === 'CONFIRMED' ? 'sudah menjadi tim' : clash.status === 'WAITLISTED' ? 'ada di daftar tunggu' : 'masih menunggu konfirmasi';
+    fail('PLAYER_ALREADY_REGISTERED', `${name} sudah terdaftar di kategori ini (${state}). Satu pemain hanya boleh punya satu pendaftaran per kategori.`, { playerId, registrationId: clash.id });
+  }
+
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
     if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
@@ -220,6 +249,7 @@ export function createRegistrationService(context: ApplicationContext) {
       const actualPlayers = input.playerTwoId === undefined ? 1 : 2;
       if (actualPlayers !== requiredPlayers) fail('VALIDATION_FAILED', `Pendaftaran ${category.discipline === 'DOUBLES' ? 'ganda' : 'tunggal'} butuh ${requiredPlayers} pemain`);
       const playerIds = [input.playerOneId, ...(input.playerTwoId === undefined ? [] : [input.playerTwoId])];
+      await assertPlayersFree(db, categoryId, playerIds);
       const [playerOneSnapshot, playerTwoSnapshot] = await captureSnapshots(db, playerIds, 'REGISTRATION');
       const rows = await db.insert(registrations).values({
         id: context.id(),
@@ -288,6 +318,8 @@ export function createRegistrationService(context: ApplicationContext) {
       const activeCount = await transaction.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, category.id), eq(teams.status, 'ACTIVE')));
       if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Kategori sudah mencapai jumlah tim maksimal');
       const playerIds = [registration.playerOneId, ...(registration.playerTwoId === null ? [] : [registration.playerTwoId])];
+      // Registrations made before the up-front check may still pair a player twice.
+      await assertPlayersFree(transaction, category.id, playerIds, registration.id, ['CONFIRMED']);
       // Freeze the registration's event-time snapshots into the team. Only a row that
       // predates snapshots is captured now (source CONFIRMATION).
       const stored = [registration.playerOneSnapshot, registration.playerTwoSnapshot].slice(0, playerIds.length).map(readSnapshot);

@@ -1,3 +1,4 @@
+import { resolveTimeZone } from "@tournament/contracts";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -76,7 +77,7 @@ export default async function CategoryPage({
           courts={tournament.courts}
           slug={slug}
           categories={[category]}
-          timezone={tournament.timezone}
+          timezone={resolveTimeZone(tournament.timezone)}
         />
       );
     } else if (active === "bracket") {

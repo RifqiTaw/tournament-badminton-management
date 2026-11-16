@@ -4,6 +4,7 @@ import {
   adminStageSchema,
   adminTeamSchema,
   adminTournamentDetailSchema,
+  autoSchedulePlanSchema,
   bracketPreviewSchema,
   bracketViewSchema,
   categoryStandingsSchema,
@@ -28,6 +29,7 @@ import {
   type AddPlayerAffiliationInput,
   type AssignScorerRequest,
   type AutoScheduleRequest,
+  type AutoScheduleTournamentRequest,
   type CancelTournamentRequest,
   type CreateCategoryRequest,
   type CreateClubRequest,
@@ -524,6 +526,15 @@ export const adminApi = {
           auth: true,
         })
       ).data,
+    /** Sets the play order of a manually ordered group stage's fixtures. */
+    reorderFixtures: async (api: ApiClient, stageId: string, matchIds: string[]) =>
+      (
+        await api.request(
+          `/admin/stages/${stageId}/fixture-order`,
+          z.object({ reordered: z.number().int() }),
+          { method: "PUT", body: { matchIds }, headers: idempotentHeaders(), auth: true },
+        )
+      ).data,
     groups: (api: ApiClient, stageId: string) =>
       api.collection(`/admin/stages/${stageId}/groups`, groupSchema, {
         auth: true,
@@ -669,6 +680,25 @@ export const adminApi = {
         matchSummarySchema,
         { method: "POST", body, headers: idempotentHeaders(), auth: true },
       ),
+    /** Plans several categories at once; `save: false` only previews. */
+    autoScheduleTournament: async (
+      api: ApiClient,
+      tournamentId: string,
+      body: AutoScheduleTournamentRequest,
+      save: boolean,
+    ) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/schedule/auto${save ? "" : "/preview"}`,
+          autoSchedulePlanSchema,
+          {
+            method: "POST",
+            body,
+            ...(save ? { headers: idempotentHeaders() } : {}),
+            auth: true,
+          },
+        )
+      ).data,
   },
   /** TMS registration app: its unsynced events plus this community's imports. */
   tms: {

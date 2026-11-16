@@ -246,7 +246,10 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                       </>
                     )}
                   </>
-                  <Field label="Minimal tim">
+                  <Field
+                    label="Minimal tim"
+                    hint="Batas minimal peserta kategori. Satu tim berarti pemain, pasangan, atau skuad sesuai jenisnya."
+                  >
                     <Input
                       min="2"
                       type="number"
@@ -256,7 +259,10 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                       }
                     />
                   </Field>
-                  <Field label="Maksimal tim" hint="Opsional">
+                  <Field
+                    label="Maksimal tim"
+                    hint="Opsional. Batas maksimal peserta kategori; ukuran grup diatur terpisah."
+                  >
                     <Input
                       min="2"
                       type="number"
@@ -325,8 +331,19 @@ function CategoryCard({ category }: { category: AdminCategoryDetail }) {
       <CardContent className="flex flex-1 flex-col gap-5">
         <div className="grid grid-cols-3 gap-2 text-center text-sm">
           <Metric label="Tim" value={category.confirmedTeams} highlighted />
-          <Metric label="Minimal" value={category.minTeams} />
-          <Metric label="Maksimal" value={category.maxTeams ?? "—"} />
+          <Metric label="Minimal tim" value={category.minTeams} />
+          <Metric label="Maksimal tim" value={category.maxTeams ?? "—"} />
+        </div>
+        <div className="rounded-2xl border border-brand-100 bg-brand-50/60 px-3.5 py-3 text-brand-900">
+          <div className="flex items-start gap-2.5">
+            <Users aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand-700" />
+            <div>
+              <p className="text-xs font-semibold">Cara membaca jumlah tim</p>
+              <p className="mt-1 text-xs leading-relaxed text-brand-800">
+                {teamUnitDescription(category)}. Jadi angka 4 berarti ada 4 {teamUnitNoun(category)} terdaftar di kategori. Jumlah tim per grup diatur terpisah di Format &amp; aturan.
+              </p>
+            </div>
+          </div>
         </div>
         {!category.formatChosen && (
           <div className="flex items-start gap-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
@@ -350,6 +367,27 @@ function CategoryCard({ category }: { category: AdminCategoryDetail }) {
     </Card>
   );
 }
+
+function teamUnitDescription(category: AdminCategoryDetail) {
+  if (category.competitionMode === "TEAM") {
+    return "Satu tim berarti satu skuad beregu";
+  }
+  if (category.discipline === "DOUBLES") {
+    return "Satu tim berarti satu pasangan (2 pemain)";
+  }
+  return "Satu tim berarti satu pemain";
+}
+
+function teamUnitNoun(category: AdminCategoryDetail) {
+  if (category.competitionMode === "TEAM") {
+    return "skuad beregu";
+  }
+  if (category.discipline === "DOUBLES") {
+    return "pasangan";
+  }
+  return "pemain";
+}
+
 function Metric({ label, value, highlighted = false }: { label: string; value: string | number; highlighted?: boolean }) {
   return (
     <div className={`min-w-0 rounded-2xl border px-2 py-4 ${highlighted ? "border-brand-100 bg-brand-50 text-brand-900" : "border-slate-100 bg-slate-50/80 text-slate-800"}`}>

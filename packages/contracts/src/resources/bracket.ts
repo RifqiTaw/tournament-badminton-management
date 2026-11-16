@@ -7,7 +7,7 @@ import {
   reasonSchema,
 } from '../common/primitives.js';
 import { bracketSectionSchema, slotSourceTypeSchema } from '../enums.js';
-import { seedingStrategySchema } from './configuration.js';
+import { byePolicySchema, seedingStrategySchema } from './configuration.js';
 import { matchSummarySchema } from './match.js';
 
 /**
@@ -78,6 +78,10 @@ export const generateBracketRequestSchema = z.object({
   seedingStrategy: seedingStrategySchema.optional(),
   /** Required when the strategy is MANUAL: slot index -> team id. */
   manualPlacement: z.record(z.string(), entityIdSchema).optional(),
+  /** Overrides the configured bye policy for this bracket only. */
+  byePolicy: byePolicySchema.optional(),
+  /** Required when the bye policy is MANUAL: exactly one team per bye. */
+  byeTeamIds: z.array(entityIdSchema).optional(),
   /** Overrides the tournament draw seed; recorded so the result stays reproducible. */
   drawSeed: z.number().int().min(0).optional(),
 });

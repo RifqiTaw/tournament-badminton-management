@@ -31,11 +31,16 @@ export function AccountMenu() {
           >
             {initials(name)}
           </span>
-          <span className="hidden max-w-36 truncate text-left sm:block">{name}</span>
+          <span className="hidden max-w-36 truncate text-left sm:block">
+            {name}
+          </span>
           <ChevronDown className="hidden size-4 text-slate-400 transition-transform group-data-[state=open]:rotate-180 sm:block" />
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-64 rounded-2xl border-slate-200/80 p-2 shadow-xl shadow-slate-900/10">        
+      <DropdownMenuContent
+        align="end"
+        className="w-64 rounded-2xl border-slate-200/80 p-2 shadow-xl shadow-slate-900/10"
+      >
         <DropdownMenuItem
           className="flex items-center gap-2 rounded-xl px-3 py-2.5 font-medium text-red-700 focus:bg-red-50 focus:text-red-800 cursor-pointer hover:bg-red-50 hover:text-red-800"
           onSelect={() => {

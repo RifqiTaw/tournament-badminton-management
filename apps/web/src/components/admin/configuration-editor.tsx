@@ -19,7 +19,7 @@ import {
   type TournamentConfiguration,
 } from "@tournament/contracts";
 import { AlertTriangle, Check, ClipboardCheck, LockKeyhole, Save, Settings2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
@@ -57,7 +57,71 @@ const SECTION_LABEL: Record<Section, string> = {
   draw: "Undian grup",
 };
 
-const FORMAT_OPTIONS: { value: CompetitionFormat; description: string }[] = [
+export interface KnockoutRoundOption {
+  roundNumber: number;
+  label: string;
+}
+
+/**
+ * The knockout rounds this configuration will produce, named the way organisers say
+ * them ("16 besar", "Semifinal"). Overrides are keyed by round number from the start of
+ * the bracket, which nobody can map in their head; this does it for them. The third
+ * place match shares the final's round number, so the final's rules cover it too.
+ */
+export function knockoutRoundOptions(configuration: TournamentConfiguration, teamCount: number): KnockoutRoundOption[] {
+  const { groupStage, qualification, knockout } = configuration;
+  const qualifiers = groupStage.enabled
+    ? groupStage.groupCount * qualification.topNPerGroup + (qualification.includeBestThirds ? qualification.bestThirdCount : 0)
+    : teamCount;
+  if (!Number.isFinite(qualifiers) || qualifiers < 2) return [];
+  let size = 1;
+  while (size < qualifiers) size *= 2;
+  const roundCount = Math.log2(size);
+  return Array.from({ length: roundCount }, (_unused, index) => {
+    const roundNumber = index + 1;
+    const teams = size / 2 ** index;
+    const name =
+      teams === 2
+        ? knockout.thirdPlaceMatch ? "Final & perebutan juara 3" : "Final"
+        : teams === 4
+          ? "Semifinal"
+          : teams === 8
+            ? "Perempat final"
+            : `${teams} besar`;
+    return { roundNumber, label: `${name} (babak ${roundNumber})` };
+  });
+}
+
+interface ConfigurationDraft {
+  configuration: TournamentConfiguration;
+  format: CompetitionFormat | null;
+  savedAt: number;
+}
+
+/** Drafts are a convenience: storage may be blocked, so every access is best-effort. */
+function readDraft(key: string): ConfigurationDraft | null {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ConfigurationDraft>;
+    return parsed.configuration && typeof parsed.savedAt === "number"
+      ? { configuration: parsed.configuration, format: parsed.format ?? null, savedAt: parsed.savedAt }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(key: string, draft: ConfigurationDraft | null): void {
+  try {
+    if (draft === null) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(draft));
+  } catch {
+    // Without storage the draft is simply not kept.
+  }
+}
+
+const FORMAT_OPTIONS:{ value: CompetitionFormat; description: string }[] = [
   {
     value: "GROUP_KNOCKOUT",
     description:
@@ -183,14 +247,28 @@ export function ConfigurationEditor({
         : (category.maxTeams ?? category.minTeams),
     ),
   );
+  // Unsaved edits are kept in this browser, so a reload or an expired session never
+  // costs the organiser what they typed; they are offered back on the next visit.
+  const draftKey = `config-draft.${category.id}`;
+  const [draft, setDraft] = useState<ConfigurationDraft | null>(null);
+  const edited = useRef(false);
   useEffect(() => {
     if (!resource.data) return;
     setConfiguration(resource.data);
     setFormat(
       category.formatChosen ? competitionFormatOf(resource.data) : null,
     );
+    const stored = readDraft(draftKey);
+    const differs = stored !== null && JSON.stringify(stored.configuration) !== JSON.stringify(resource.data);
+    setDraft(differs ? stored : null);
+    // A draft identical to what is saved has nothing left to offer.
+    if (stored !== null && !differs) writeDraft(draftKey, null);
     // Only a fresh load resets the picker; later category reloads must not undo a pick.
   }, [resource.data]);
+  useEffect(() => {
+    if (!edited.current || configuration === null) return;
+    writeDraft(draftKey, { configuration, format, savedAt: Date.now() });
+  }, [configuration, draftKey, format]);
   useEffect(() => {
     if (category.formatChosen) setFormatSaved(true);
   }, [category.formatChosen]);
@@ -212,6 +290,7 @@ export function ConfigurationEditor({
     section: K,
     value: TournamentConfiguration[K],
   ) {
+    edited.current = true;
     setConfiguration((current) =>
       current ? { ...current, [section]: value } : current,
     );
@@ -219,6 +298,7 @@ export function ConfigurationEditor({
   }
 
   function chooseFormat(next: CompetitionFormat) {
+    edited.current = true;
     setFormat(next);
     setConfiguration((current) =>
       current ? applyFormat(current, next) : current,
@@ -291,6 +371,9 @@ export function ConfigurationEditor({
         : "Pengaturan disimpan.",
     );
     if (result) {
+      edited.current = false;
+      writeDraft(draftKey, null);
+      setDraft(null);
       setConfiguration(result);
       setFormatSaved(true);
       setOverrideMode(false);
@@ -303,6 +386,40 @@ export function ConfigurationEditor({
 
   return (
     <div className="space-y-5">
+      {draft ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+          <p className="min-w-0">
+            <strong>Ada isian yang belum disimpan</strong> dari{" "}
+            {new Date(draft.savedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.
+            Pulihkan untuk melanjutkan, lalu simpan.
+          </p>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              onClick={() => {
+                edited.current = true;
+                setConfiguration(draft.configuration);
+                setFormat(draft.format);
+                setValidationResult(null);
+                setDraft(null);
+              }}
+            >
+              Pulihkan isian
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="bg-white"
+              onClick={() => {
+                writeDraft(draftKey, null);
+                setDraft(null);
+              }}
+            >
+              Buang
+            </Button>
+          </div>
+        </div>
+      ) : null}
       <Card className="overflow-hidden rounded-3xl border-slate-200 shadow-sm">
         <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -467,7 +584,7 @@ export function ConfigurationEditor({
                 />
                 <SelectField
                   label="Urutan jadwal grup"
-                  hint="Otomatis: urutan pertandingan dibuat server (standar). Manual: diisi sendiri (lanjutan)."
+                  hint="Menentukan urutan main pertandingan grup (lawan tetap sama). Otomatis: per putaran lintas grup — putaran 1 semua grup dulu, lalu putaran 2, agar tim tidak main dua kali berturut-turut. Manual: setelah fase grup aktif, Anda menyusun urutannya sendiri di tab Babak &amp; undian. Jadwal otomatis mengikuti urutan ini."
                   value={groupStage.orderingMethod}
                   values={fixtureOrderingMethodSchema.options}
                   onChange={(orderingMethod) =>
@@ -735,7 +852,7 @@ export function ConfigurationEditor({
                 />
                 <SelectField
                   label="Penerima bye"
-                  hint="Siapa yang lolos otomatis jika bagan tidak penuh: unggulan teratas, acak, atau manual."
+                  hint="Siapa yang lolos otomatis ke babak berikutnya jika bagan tidak penuh. Unggulan teratas: peringkat terbaik. Acak: diundi. Manual: Anda pilih timnya di tab Babak & undian sebelum menyusun bagan. Hanya berlaku jika ada bye (ukuran bagan dibulatkan)."
                   value={knockout.byePolicy}
                   values={byePolicySchema.options}
                   onChange={(byePolicy) =>
@@ -764,6 +881,11 @@ export function ConfigurationEditor({
               />
               <RoundOverridesEditor
                 overrides={knockout.roundOverrides}
+                defaults={scoring}
+                rounds={knockoutRoundOptions(
+                  configuration,
+                  Number(previewTeams) || category.confirmedTeams,
+                )}
                 onChange={(roundOverrides) =>
                   update("knockout", { ...knockout, roundOverrides })
                 }
@@ -784,29 +906,40 @@ export function ConfigurationEditor({
                   values={drawMethodSchema.options}
                   onChange={(method) => update("draw", { ...draw, method })}
                 />
-                <NumberField
-                  label="Jumlah unggulan"
-                  hint="Berapa unggulan teratas yang dipisah ke grup berbeda."
-                  value={draw.seedCount}
-                  onChange={(seedCount) =>
-                    update("draw", { ...draw, seedCount })
+                {/* Seeds only steer a seeded draw; the other methods ignore them. */}
+                {draw.method === "RANDOM_SEEDED" && draw.useSeeds ? (
+                  <NumberField
+                    label="Jumlah unggulan"
+                    hint={`Unggulan nomor 1 sampai ${draw.seedCount || "N"} disebar ke grup berbeda (urutan ular). Isi nomor unggulan per tim di tab Pendaftaran & tim. Paling banyak sama dengan jumlah grup agar tiap grup dapat satu.`}
+                    value={draw.seedCount}
+                    onChange={(seedCount) =>
+                      update("draw", { ...draw, seedCount })
+                    }
+                  />
+                ) : null}
+              </Grid>
+              {draw.method === "RANDOM_SEEDED" ? (
+                <BooleanField
+                  label="Pakai unggulan"
+                  hint="Ikuti nomor unggulan yang diisi di tim (tab Pendaftaran & tim) saat undian. Tanpa ini, undian sama dengan acak penuh."
+                  value={draw.useSeeds}
+                  onChange={(useSeeds) => update("draw", { ...draw, useSeeds })}
+                />
+              ) : null}
+              {draw.method === "MANUAL" ? (
+                <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+                  Undian manual: Anda menempatkan setiap tim ke grup di tab Babak &amp; undian. Unggulan dan pemisahan klub tidak dipakai.
+                </p>
+              ) : (
+                <BooleanField
+                  label="Pisahkan tim satu klub"
+                  hint="Usahakan tim dari klub yang sama masuk grup berbeda (sebisanya, tidak pernah menggagalkan undian)."
+                  value={draw.separateSameClub}
+                  onChange={(separateSameClub) =>
+                    update("draw", { ...draw, separateSameClub })
                   }
                 />
-              </Grid>
-              <BooleanField
-                label="Pakai unggulan"
-                hint="Ikuti nomor unggulan yang diisi di tim (tab Pendaftaran & tim) saat undian."
-                value={draw.useSeeds}
-                onChange={(useSeeds) => update("draw", { ...draw, useSeeds })}
-              />
-              <BooleanField
-                label="Pisahkan tim satu klub"
-                hint="Usahakan tim dari klub yang sama masuk grup berbeda (sebisanya, tidak pernah menggagalkan undian)."
-                value={draw.separateSameClub}
-                onChange={(separateSameClub) =>
-                  update("draw", { ...draw, separateSameClub })
-                }
-              />
+              )}
             </ConfigSection>
           )}
           <Feedback
@@ -1025,10 +1158,13 @@ function SelectField<T extends string>({
 function OptionalNumberField({
   label,
   value,
+  fallback,
   onChange,
 }: {
   label: string;
   value: number | undefined;
+  /** What a freshly ticked override starts from — the category's own value, never 0. */
+  fallback: number;
   onChange: (value: number | undefined) => void;
 }) {
   const active = value !== undefined;
@@ -1038,7 +1174,7 @@ function OptionalNumberField({
         <input
           type="checkbox"
           checked={active}
-          onChange={(event) => onChange(event.target.checked ? 0 : undefined)}
+          onChange={(event) => onChange(event.target.checked ? fallback : undefined)}
           aria-label={`Timpa ${label.toLowerCase()}`}
         />
         <Input
@@ -1099,9 +1235,15 @@ function OptionalNullableNumberField({
  */
 function RoundOverridesEditor({
   overrides,
+  defaults,
+  rounds,
   onChange,
 }: {
   overrides: readonly RoundScoringOverride[];
+  /** The category's own scoring: what a newly ticked override starts from. */
+  defaults: { bestOf: number; pointsToWin: number; winBy: number };
+  /** The bracket's rounds by name, from the current settings and team count. */
+  rounds: readonly KnockoutRoundOption[];
   onChange: (overrides: RoundScoringOverride[]) => void;
 }) {
   function updateRow(index: number, patch: Partial<RoundScoringOverride>) {
@@ -1111,10 +1253,14 @@ function RoundOverridesEditor({
       ),
     );
   }
+  const used = new Set(overrides.map((row) => row.roundNumber));
+  // Finals are what organisers usually lengthen, so a new row starts from the last
+  // round without its own rules.
+  const nextFree =
+    [...rounds].reverse().find((round) => !used.has(round.roundNumber))?.roundNumber ??
+    overrides.reduce((max, row) => Math.max(max, row.roundNumber), 0) + 1;
   function addRow() {
-    const nextRound =
-      overrides.reduce((max, row) => Math.max(max, row.roundNumber), 0) + 1;
-    onChange([...overrides, { roundNumber: nextRound }]);
+    onChange([...overrides, { roundNumber: nextFree }]);
   }
   function removeRow(index: number) {
     onChange(overrides.filter((_row, rowIndex) => rowIndex !== index));
@@ -1126,15 +1272,23 @@ function RoundOverridesEditor({
         <p className="text-sm font-semibold text-slate-800">
           Aturan skor per babak
         </p>
-        <Button type="button" variant="outline" size="sm" onClick={addRow}>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={addRow}
+          disabled={rounds.length > 0 && rounds.every((round) => used.has(round.roundNumber))}
+        >
           Tambah babak
         </Button>
       </div>
       <p className="text-xs text-slate-500">
-        Babak dihitung dari awal bagan gugur (1 = babak pertama, bukan nama
-        babak seperti &quot;16 besar&quot;). Babak tanpa aturan di sini memakai
-        aturan penilaian bawaan kategori di atas; kolom yang tidak dicentang
-        juga memakai nilai bawaan pada kolom itu saja.
+        Pilih babak yang aturannya berbeda, misalnya Semifinal dan Final dimainkan
+        best of 3 sementara babak awal 1 gim. Babak yang tidak ditambahkan di sini
+        memakai aturan penilaian di atas, begitu juga kolom yang tidak dicentang.
+        {rounds.length > 0
+          ? ` Dengan pengaturan sekarang, bagan gugur punya ${rounds.length} babak: ${rounds.map((round) => round.label.replace(/ \(babak \d+\)$/, "")).join(" → ")}.`
+          : " Daftar babak muncul setelah jumlah grup dan tim lolos (atau jumlah tim pada pratinjau) terisi."}
       </p>
       {overrides.length === 0 && (
         <p className="text-xs text-slate-400">
@@ -1146,23 +1300,43 @@ function RoundOverridesEditor({
           key={index}
           className="grid gap-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4 sm:grid-cols-2 xl:grid-cols-3"
         >
-          <NumberField
-            label="Babak ke"
-            value={row.roundNumber}
-            onChange={(roundNumber) => updateRow(index, { roundNumber })}
-          />
+          <Field label="Babak">
+            <select
+              className={selectClassName}
+              value={row.roundNumber}
+              onChange={(event) => updateRow(index, { roundNumber: Number(event.target.value) })}
+            >
+              {rounds.map((round) => (
+                <option
+                  key={round.roundNumber}
+                  value={round.roundNumber}
+                  disabled={round.roundNumber !== row.roundNumber && used.has(round.roundNumber)}
+                >
+                  {round.label}
+                </option>
+              ))}
+              {rounds.some((round) => round.roundNumber === row.roundNumber) ? null : (
+                <option value={row.roundNumber}>
+                  Babak {row.roundNumber} (tidak ada di bagan sekarang)
+                </option>
+              )}
+            </select>
+          </Field>
           <OptionalNumberField
             label="Best of"
+            fallback={defaults.bestOf}
             value={row.bestOf}
             onChange={(bestOf) => updateRow(index, { bestOf })}
           />
           <OptionalNumberField
             label="Poin menang"
+            fallback={defaults.pointsToWin}
             value={row.pointsToWin}
             onChange={(pointsToWin) => updateRow(index, { pointsToWin })}
           />
           <OptionalNumberField
             label="Selisih menang"
+            fallback={defaults.winBy}
             value={row.winBy}
             onChange={(winBy) => updateRow(index, { winBy })}
           />

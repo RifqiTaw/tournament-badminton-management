@@ -37,7 +37,10 @@ interface InitialSession {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-let refreshInFlight: Promise<Awaited<ReturnType<typeof refresh>>> | null = null;
+/** How long before an access token expires it is renewed. */
+const RENEW_BEFORE_EXPIRY_MS = 60_000;
+
+let refreshInFlight:Promise<Awaited<ReturnType<typeof refresh>>> | null = null;
 
 /**
  * Refresh tokens are single-use: the server rotates them, so two refreshes sent with
@@ -85,7 +88,49 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   const [user, setUser] = useState<User | null>(initialSession?.user ?? null);
   const accessTokenRef = useRef<string | null>(initialSession?.accessToken ?? null);
   const [accessToken, setAccessToken] = useState<string | null>(initialSession?.accessToken ?? null);
-  const api = useMemo(() => new ApiClient({ baseUrl: getApiBaseUrl(), getAccessToken: () => accessTokenRef.current }), []);
+  // Set below, once `api` exists; the client calls it when an access token has expired.
+  const renewRef = useRef<() => Promise<string | null>>(async () => null);
+  const api = useMemo(() => new ApiClient({
+    baseUrl: getApiBaseUrl(),
+    getAccessToken: () => accessTokenRef.current,
+    onUnauthorized: () => renewRef.current(),
+  }), []);
+  /** When the current access token stops working, from the server's `expiresIn`. */
+  const [expiresAt, setExpiresAt] = useState<number | null>(null);
+
+  /**
+   * Swaps in a fresh access token from the refresh cookie without disturbing the page:
+   * a form being filled keeps its input. Returns null when the session is really over.
+   */
+  renewRef.current = async () => {
+    if (accessTokenRef.current === null) return null;
+    try {
+      const session = await restoreSession(api);
+      accessTokenRef.current = session.accessToken;
+      setAccessToken(session.accessToken);
+      setUser(session.user);
+      setExpiresAt(Date.now() + session.expiresIn * 1000);
+      return session.accessToken;
+    } catch {
+      return null;
+    }
+  };
+
+  // Renew a minute before expiry, so live connections and the next save never meet an
+  // expired token; also on return to a tab that slept past it.
+  useEffect(() => {
+    if (expiresAt === null || accessToken === null) return;
+    const renewIfDue = () => {
+      if (Date.now() >= expiresAt - RENEW_BEFORE_EXPIRY_MS) void renewRef.current();
+    };
+    const timer = setTimeout(renewIfDue, Math.max(0, expiresAt - RENEW_BEFORE_EXPIRY_MS - Date.now()));
+    const onVisible = () => { if (document.visibilityState === 'visible') renewIfDue(); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [accessToken, expiresAt]);
 
   const [communities, setCommunities] = useState<MyCommunity[]>(initialSession?.communities ?? []);
   const [assignments, setAssignments] = useState<ScorerAssignment[]>(initialSession?.assignments ?? []);
@@ -97,9 +142,10 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     return stored !== null && initial.some((community) => community.id === stored) ? stored : (initial[0]?.id ?? null);
   });
 
-  const acceptSession = useCallback((session: { accessToken: string; user: User }) => {
+  const acceptSession = useCallback((session: { accessToken: string; user: User; expiresIn?: number }) => {
     accessTokenRef.current = session.accessToken;
     setAccessToken(session.accessToken);
+    setExpiresAt(session.expiresIn === undefined ? null : Date.now() + session.expiresIn * 1000);
     setUser(session.user);
     setStatus('authenticated');
     setCommunitiesStatus('idle');

@@ -67,10 +67,13 @@ export class RealtimeClient {
   }
 
   connect(accessToken: string | null): void {
-    const changed = accessToken !== this.token;
+    // Signing in or out changes who the socket is; a renewed token for the same session
+    // does not, so it is only kept for the next handshake instead of dropping a live
+    // connection every few minutes.
+    const identityChanged = (accessToken === null) !== (this.token === null);
     this.token = accessToken;
     this.socket.auth = accessToken === null ? {} : { accessToken };
-    if (changed && this.socket.connected) this.socket.disconnect();
+    if (identityChanged && this.socket.connected) this.socket.disconnect();
     if (!this.socket.connected) this.socket.connect();
   }
 

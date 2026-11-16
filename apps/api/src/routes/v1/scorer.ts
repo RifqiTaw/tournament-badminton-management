@@ -9,6 +9,7 @@ import {
   reportWalkoverRequestSchema,
   startMatchRequestSchema,
   startSetRequestSchema,
+  syncSetScoreRequestSchema,
   undoLastPointRequestSchema,
   updateSetScoreRequestSchema,
 } from '@tournament/contracts';
@@ -53,10 +54,14 @@ export function scorerRoutes(matches: MatchService) {
     success(response, await matches.start(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets', validate('params', idParams), validate('body', startSetRequestSchema), async (request, response) => {
-    success(response, await matches.startSet(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request)));
+    success(response, await matches.startSet(String(request.params.id), request.body.expectedRevision, request.principal!, deviceOf(request), request.body.setNumber));
   });
   router.patch('/matches/:id/sets/:setNumber', validate('params', matchSetParamsSchema), validate('body', updateSetScoreRequestSchema), async (request, response) => {
     success(response, await matches.updateScore(String(request.params.id), Number(request.params.setNumber), request.body.homeScore, request.body.awayScore, request.body.expectedRevision, request.principal!, deviceOf(request)));
+  });
+  // The court phone's live score: idempotent, and refused only when the server changed meanwhile.
+  router.put('/matches/:id/sets/:setNumber/score', validate('params', matchSetParamsSchema), validate('body', syncSetScoreRequestSchema), async (request, response) => {
+    success(response, await matches.syncScore(String(request.params.id), Number(request.params.setNumber), request.body, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets/:setNumber/point', validate('params', matchSetParamsSchema), validate('body', recordPointRequestSchema), async (request, response) => {
     success(response, await matches.point(String(request.params.id), Number(request.params.setNumber), request.body.team, request.body.expectedRevision, request.principal!, deviceOf(request)));

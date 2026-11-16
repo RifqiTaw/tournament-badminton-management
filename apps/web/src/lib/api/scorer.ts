@@ -78,6 +78,22 @@ export const scorerApi = {
   claim: (api: ApiClient, id: string) => mutation(api, `${matchPath(id)}/claim`, {}),
   relay: (api: ApiClient, id: string, body: RelayCommandRequest) => mutation(api, `${matchPath(id)}/relay`, body),
   start: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/start`, revision(expectedRevision)),
+  /**
+   * The phone's live score for a set; safe to repeat. `previous` is the score this phone
+   * last synced, so an organiser's correction made meanwhile is refused, not overwritten.
+   */
+  syncScore: async (api: ApiClient, id: string, setNumber: number, score: { home: number; away: number }, previous: { home: number; away: number }) => (
+    await api.request(`${matchPath(id)}/sets/${setNumber}/score`, scorerMatchSchema, {
+      method: 'PUT',
+      body: { homeScore: score.home, awayScore: score.away, previousHomeScore: previous.home, previousAwayScore: previous.away },
+      auth: true,
+      headers: deviceHeaders(),
+    })
+  ).data,
+  /** Queue replays: name the set, send no revision; a repeat is recognised by the server. */
+  startSetNumbered: (api: ApiClient, id: string, setNumber: number) => mutation(api, `${matchPath(id)}/sets`, { setNumber }),
+  completeSetReplayable: (api: ApiClient, id: string, setNumber: number) => mutation(api, `${matchPath(id)}/sets/${setNumber}/complete`, {}),
+  completeReplayable: (api: ApiClient, id: string) => mutation(api, `${matchPath(id)}/complete`, {}),
   startSet: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/sets`, revision(expectedRevision)),
   point: (api: ApiClient, id: string, setNumber: number, team: 'HOME' | 'AWAY', expectedRevision: number) => mutation(api, `${matchPath(id)}/sets/${setNumber}/point`, { team, expectedRevision }),
   updateScore: async (api: ApiClient, id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number) => (

@@ -134,7 +134,17 @@ export function AdminShell({ children }: { children: ReactNode }) {
                 </p>
               </div>
             </div>
-            <AccountMenu />
+            <div className="flex shrink-0 items-center gap-2">
+              <Link
+                href="/communities"
+                aria-label="Komunitas"
+                title="Kelola komunitas"
+                className="inline-flex size-10 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 shadow-sm transition-colors hover:border-brand-300 hover:bg-brand-50 hover:text-brand-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-2 sm:size-11"
+              >
+                <UsersRound aria-hidden="true" className="size-4 sm:size-5" />
+              </Link>
+              <AccountMenu />
+            </div>
           </div>
         </header>
         <main

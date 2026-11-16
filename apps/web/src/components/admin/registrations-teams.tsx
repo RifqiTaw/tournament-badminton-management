@@ -107,6 +107,10 @@ export function RegistrationsTeams({
   const communityName =
     communities.find((community) => community.id === data.communityId)?.name ??
     "komunitas ini";
+  // A player takes one place per category; rejected or cancelled ones free it again.
+  const registeredIds = data.registrations
+    .filter((registration) => registration.status === "PENDING" || registration.status === "CONFIRMED" || registration.status === "WAITLISTED")
+    .flatMap((registration) => registration.players.map((player) => player.playerId));
 
   async function addRegistration(event: React.FormEvent) {
     event.preventDefault();
@@ -211,6 +215,7 @@ export function RegistrationsTeams({
                 value={playerOne}
                 onChange={setPlayerOne}
                 excludeIds={playerTwo ? [playerTwo.id] : []}
+                registeredIds={registeredIds}
               />
               {category.discipline === "DOUBLES" && (
                 <PlayerPicker
@@ -221,6 +226,7 @@ export function RegistrationsTeams({
                   value={playerTwo}
                   onChange={setPlayerTwo}
                   excludeIds={playerOne ? [playerOne.id] : []}
+                  registeredIds={registeredIds}
                 />
               )}
             </div>

@@ -4,6 +4,7 @@ import fc from 'fast-check';
 import {
   BracketSection,
   BracketSizePolicy,
+  ByePolicy,
   SeedingStrategy,
   activateBracket,
   calculateBracketSize,
@@ -390,6 +391,70 @@ describe('random and manual seeding', () => {
       manualPlacement: map,
     });
     expect(result.ok).toBe(false);
+  });
+});
+
+describe('bye policy', () => {
+  /** Team ids paired against an empty position in round 1. */
+  function byeReceivers(placements: readonly SeedPlacement[]): string[] {
+    const receivers: string[] = [];
+    for (let index = 0; index < placements.length; index += 2) {
+      const a = placements[index]?.qualifier ?? null;
+      const b = placements[index + 1]?.qualifier ?? null;
+      if (a && !b) receivers.push(a.teamId);
+      if (b && !a) receivers.push(b.teamId);
+    }
+    return receivers.sort();
+  }
+
+  const place = (input: Partial<Parameters<typeof placeParticipants>[0]>) =>
+    placeParticipants({
+      qualifiers: qualifiers(6),
+      size: 8,
+      strategy: SeedingStrategy.STANDARD_SEEDED,
+      rng: createSeededRng(7),
+      ...input,
+    });
+
+  it('TOP_SEEDS gives the byes to the best seeds, also by default', () => {
+    expect(byeReceivers(unwrap(place({})).placements)).toEqual(['team1', 'team2']);
+    expect(byeReceivers(unwrap(place({ byePolicy: ByePolicy.TOP_SEEDS })).placements)).toEqual(['team1', 'team2']);
+  });
+
+  it('TOP_SEEDS keeps the byes on the best seeds under random placement', () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const placement = unwrap(place({ strategy: SeedingStrategy.RANDOM, rng: createSeededRng(seed) }));
+      expect(byeReceivers(placement.placements)).toEqual(['team1', 'team2']);
+    }
+  });
+
+  it('RANDOM draws the receivers reproducibly', () => {
+    const draw = (seed: number) =>
+      byeReceivers(unwrap(place({ byePolicy: ByePolicy.RANDOM, rng: createSeededRng(seed) })).placements);
+    expect(draw(11)).toEqual(draw(11));
+    expect(draw(11)).toHaveLength(2);
+    const outcomes = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((seed) => draw(seed).join()));
+    expect(outcomes.size).toBeGreaterThan(1);
+  });
+
+  it('MANUAL gives the byes to the chosen teams in every automatic placement', () => {
+    for (const strategy of [SeedingStrategy.STANDARD_SEEDED, SeedingStrategy.RANDOM, SeedingStrategy.CROSS_GROUP]) {
+      const placement = unwrap(place({ strategy, byePolicy: ByePolicy.MANUAL, byeTeamIds: ['team5', 'team6'] }));
+      expect(byeReceivers(placement.placements)).toEqual(['team5', 'team6']);
+      expect(placement.placements.filter((p) => p.qualifier)).toHaveLength(6);
+    }
+  });
+
+  it('MANUAL needs exactly one qualifying team per bye', () => {
+    expect(place({ byePolicy: ByePolicy.MANUAL }).ok).toBe(false);
+    expect(place({ byePolicy: ByePolicy.MANUAL, byeTeamIds: ['team1'] }).ok).toBe(false);
+    expect(place({ byePolicy: ByePolicy.MANUAL, byeTeamIds: ['team1', 'team1'] }).ok).toBe(false);
+    expect(place({ byePolicy: ByePolicy.MANUAL, byeTeamIds: ['team1', 'nobody'] }).ok).toBe(false);
+  });
+
+  it('is ignored when the bracket is full', () => {
+    const placement = place({ qualifiers: qualifiers(8), byePolicy: ByePolicy.MANUAL });
+    expect(placement.ok).toBe(true);
   });
 });
 
