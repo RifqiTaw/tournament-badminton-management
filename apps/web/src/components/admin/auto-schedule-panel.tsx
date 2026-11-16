@@ -1,7 +1,7 @@
 "use client";
 
 import type { AutoSchedulePlan, AutoScheduleTournamentRequest } from "@tournament/contracts";
-import { ArrowDown, ArrowUp, CalendarCog, ChevronDown, Eye } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarCog, ChevronDown, Eye, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
@@ -17,12 +17,37 @@ import { adminApi } from "@/lib/api/admin";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-/** `datetime-local` value for 08:00 on the tournament's first day (or tomorrow). */
-function defaultStart(startDate: string | null): string {
-  if (startDate) return `${startDate}T08:00`;
-  const tomorrow = new Date(Date.now() + 86_400_000);
-  return `${tomorrow.getFullYear()}-${pad(tomorrow.getMonth() + 1)}-${pad(tomorrow.getDate())}T08:00`;
+interface Session {
+  key: number;
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:mm, local wall time like every schedule field in the admin. */
+  start: string;
+  end: string;
 }
+
+const isoDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+const nextDate = (date: string) => {
+  const value = new Date(`${date}T12:00`);
+  value.setDate(value.getDate() + 1);
+  return isoDate(value);
+};
+let sessionKey = 0;
+
+/** One 08:00–22:00 session per tournament day (at most 14), or tomorrow alone. */
+function defaultSessions(startDate: string | null, endDate: string | null): Session[] {
+  const sessions: Session[] = [];
+  let date = startDate ?? isoDate(new Date(Date.now() + 86_400_000));
+  while (sessions.length < 14) {
+    sessions.push({ key: sessionKey++, date, start: "08:00", end: "22:00" });
+    if (!endDate || date >= endDate) break;
+    date = nextDate(date);
+  }
+  return sessions;
+}
+
+const sessionStart = (session: Session) => new Date(`${session.date}T${session.start}`);
+const sessionEnd = (session: Session) => new Date(`${session.date}T${session.end}`);
 
 const clock = (iso: string | null) =>
   iso
@@ -104,7 +129,7 @@ export function AutoSchedulePanel({
 }
 
 type SetupData = {
-  tournament: { matchDurationMinutes: number; startDate: string | null };
+  tournament: { matchDurationMinutes: number; startDate: string | null; endDate: string | null };
   categories: { id: string; name: string }[];
   courts: { id: string; name: string; status: string }[];
 };
@@ -123,10 +148,9 @@ function ScheduleForm({
   const [courtIds, setCourtIds] = useState(() =>
     new Set(courts.filter((court) => court.status !== "UNAVAILABLE").map((court) => court.id)),
   );
-  const [startAt, setStartAt] = useState(() => defaultStart(tournament.startDate));
+  const [sessions, setSessions] = useState(() => defaultSessions(tournament.startDate, tournament.endDate));
   const [duration, setDuration] = useState(String(tournament.matchDurationMinutes));
   const [buffer, setBuffer] = useState("5");
-  const [dayEnd, setDayEnd] = useState("22:00");
   const [restSlots, setRestSlots] = useState("1");
   const [mode, setMode] = useState<"SEQUENTIAL" | "INTERLEAVED">("SEQUENTIAL");
   const [scope, setScope] = useState<"ALL_OPEN" | "UNSCHEDULED">("ALL_OPEN");
@@ -159,18 +183,43 @@ function ScheduleForm({
     return next;
   }
 
-  // The playing day runs from the start's time of day to the daily end time.
-  const minutesOf = (time: string) => {
-    const [hours, minutes] = time.split(":").map(Number);
-    return (hours ?? 0) * 60 + (minutes ?? 0);
-  };
-  const dailyWindow = dayEnd ? minutesOf(dayEnd) - minutesOf(startAt.slice(11, 16)) : null;
+  function updateSession(key: number, patch: Partial<Session>) {
+    setSessions((current) => current.map((session) => (session.key === key ? { ...session, ...patch } : session)));
+    setPlan(null);
+  }
+  function addDay() {
+    setSessions((current) => {
+      const last = current.at(-1);
+      return [...current, last ? { ...last, key: sessionKey++, date: nextDate(last.date) } : defaultSessions(null, null)[0]!];
+    });
+    setPlan(null);
+  }
+  function removeSession(key: number) {
+    setSessions((current) => current.filter((session) => session.key !== key));
+    setPlan(null);
+  }
+  // Sent in time order; a date listed twice is two sessions around a break.
+  const ordered = [...sessions].sort((a, b) => sessionStart(a).getTime() - sessionStart(b).getTime());
+  const sessionProblem = (() => {
+    for (const [index, session] of ordered.entries()) {
+      const start = sessionStart(session).getTime();
+      const end = sessionEnd(session).getTime();
+      if (Number.isNaN(start) || Number.isNaN(end)) return "Lengkapi tanggal dan jam setiap hari main.";
+      if (end - start < Math.max(5, Number(duration) || 0) * 60_000)
+        return "Jam selesai setiap hari main harus setelah jam mulai, cukup untuk minimal satu pertandingan.";
+      const previous = ordered[index - 1];
+      if (previous && start < sessionEnd(previous).getTime()) return "Ada hari main yang jamnya tumpang tindih.";
+    }
+    return null;
+  })();
 
   const body = (): AutoScheduleTournamentRequest => ({
-    ...(dailyWindow === null ? {} : { dailyWindowMinutes: dailyWindow }),
     categoryIds: order.filter((id) => picked.has(id)),
     courtIds: courts.filter((court) => courtIds.has(court.id)).map((court) => court.id),
-    startAt: new Date(startAt).toISOString(),
+    sessions: ordered.map((session) => ({
+      startAt: sessionStart(session).toISOString(),
+      endAt: sessionEnd(session).toISOString(),
+    })),
     matchDurationMinutes: Number(duration),
     bufferMinutes: Number(buffer || 0),
     restSlots: Number(restSlots),
@@ -183,15 +232,13 @@ function ScheduleForm({
       ? "Pilih minimal satu kategori."
       : courtIds.size === 0
         ? "Pilih minimal satu lapangan."
-        : !startAt || Number.isNaN(new Date(startAt).getTime())
-          ? "Isi jam mulai."
-          : !(Number(duration) >= 5 && Number(duration) <= 240)
+        : sessions.length === 0
+          ? "Tambahkan minimal satu hari main."
+          :!(Number(duration) >= 5 && Number(duration) <= 240)
             ? "Durasi pertandingan 5–240 menit."
             : !(Number(buffer || 0) >= 0 && Number(buffer || 0) <= 120)
               ? "Jeda antar pertandingan 0–120 menit."
-              : dailyWindow !== null && dailyWindow < Math.max(30, Number(duration))
-                ? "Jam selesai harian harus setelah jam mulai, cukup untuk minimal satu pertandingan."
-                : null;
+              : sessionProblem;
 
   async function preview() {
     const result = await mutation.run(() => adminApi.matches.autoScheduleTournament(api, tournamentId, body(), false), "");
@@ -261,13 +308,51 @@ function ScheduleForm({
         </fieldset>
       </div>
 
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-medium text-slate-800">Hari &amp; jam main</legend>
+        <p className="text-xs leading-relaxed text-slate-500">
+          Atur jam mulai dan selesai tiap hari. Pertandingan yang tidak muat pindah ke hari berikutnya. Untuk
+          istirahat siang, isi tanggal yang sama dua kali (misalnya 08:00–12:00 dan 13:00–22:00).
+        </p>
+        <ul className="space-y-2">
+          {sessions.map((session, index) => (
+            <li
+              key={session.key}
+              className="grid grid-cols-[1fr_auto] items-end gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+            >
+              <label className="col-span-2 space-y-1 text-xs text-slate-600 sm:col-span-1">
+                <span>Hari {index + 1} · tanggal</span>
+                <Input type="date" value={session.date} onChange={(event) => updateSession(session.key, { date: event.target.value })} />
+              </label>
+              <label className="space-y-1 text-xs text-slate-600">
+                <span>Mulai</span>
+                <Input type="time" value={session.start} onChange={(event) => updateSession(session.key, { start: event.target.value })} />
+              </label>
+              <label className="space-y-1 text-xs text-slate-600">
+                <span>Selesai</span>
+                <Input type="time" value={session.end} onChange={(event) => updateSession(session.key, { end: event.target.value })} />
+              </label>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-label={`Hapus hari ${index + 1}`}
+                disabled={sessions.length === 1}
+                onClick={() => removeSession(session.key)}
+                className="min-h-10"
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+        <Button type="button" variant="outline" size="sm" onClick={addDay}>
+          <Plus className="size-4" />
+          Tambah hari
+        </Button>
+      </fieldset>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Field label="Jam mulai">
-          <Input type="datetime-local" value={startAt} onChange={(event) => edit(setStartAt)(event.target.value)} />
-        </Field>
-        <Field label="Jam selesai harian" hint="Sisa pertandingan lanjut besok di jam mulai yang sama. Kosongkan jika tanpa batas.">
-          <Input type="time" value={dayEnd} onChange={(event) => edit(setDayEnd)(event.target.value)} />
-        </Field>
         <Field label="Durasi 1 pertandingan (menit)" hint="Juga dipakai untuk cek bentrok.">
           <Input type="number" min={5} max={240} value={duration} onChange={(event) => edit(setDuration)(event.target.value)} />
         </Field>

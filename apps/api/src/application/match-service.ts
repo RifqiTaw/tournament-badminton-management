@@ -864,12 +864,11 @@ export function createMatchService(context: ApplicationContext) {
         })),
         categoryIds: input.categoryIds,
         courtIds: input.courtIds,
-        startMs: new Date(input.startAt).getTime(),
+        sessions: input.sessions.map((session) => ({ startMs: Date.parse(session.startAt), endMs: Date.parse(session.endAt) })),
         durationMs,
         bufferMs: input.bufferMinutes * 60_000,
         restSlots: input.restSlots,
         mode: input.mode,
-        ...(input.dailyWindowMinutes === undefined ? {} : { dayWindowMs: input.dailyWindowMinutes * 60_000 }),
         external: openRows
           .filter(({ match }) => !placing.has(match.id) && match.scheduledAt !== null)
           .map(({ match, stageSequence, stageType }) => ({
@@ -880,7 +879,7 @@ export function createMatchService(context: ApplicationContext) {
             playerIds: people(match),
           })),
       });
-      if (plan.unplaced.length > 0) fail('COURT_OCCUPIED',`${plan.unplaced.length} pertandingan tidak bisa dijadwalkan. Tambah lapangan atau kurangi jeda istirahat.`);
+      if (plan.unplaced.length > 0) fail('COURT_OCCUPIED',`${plan.unplaced.length} dari ${toPlace.length} pertandingan tidak muat di sesi yang dipilih. Tambah hari atau perpanjang jam main, tambah lapangan, atau kurangi jeda istirahat.`);
 
       const byId = new Map(toPlace.map(({ match }) => [match.id, match]));
       const assignments = plan.assignments.map((slot) => {

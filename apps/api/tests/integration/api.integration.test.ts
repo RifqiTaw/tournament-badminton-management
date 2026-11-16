@@ -2449,7 +2449,7 @@ describe('court availability', () => {
 
   it('previews a tournament-wide plan without writing, then saves it with no court or team clash', async () => {
     const { token, tournamentId, categoryId, matchIds, courts: court } = await scheduleFixture();
-    const body = { categoryIds: [categoryId], courtIds: [court.open, court.other], startAt: '2026-11-04T02:00:00.000Z', matchDurationMinutes: 40, bufferMinutes: 5, restSlots: 0 };
+    const body = { categoryIds: [categoryId], courtIds: [court.open, court.other], sessions: [{ startAt: '2026-11-04T02:00:00.000Z', endAt: '2026-11-04T14:00:00.000Z' }], matchDurationMinutes: 40, bufferMinutes: 5, restSlots: 0 };
 
     const preview = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule/auto/preview`).set(bearer(token)).send(body);
     expect(preview.status, JSON.stringify(preview.body)).toBe(200);
@@ -2475,7 +2475,7 @@ describe('court availability', () => {
     const first = await scheduleFixture();
     const second = await scheduleFixture();
     const foreign = await request(app).post(`/api/v1/admin/tournaments/${first.tournamentId}/schedule/auto/preview`).set(bearer(first.token))
-      .send({ categoryIds: [first.categoryId], courtIds: [second.courts.open], startAt: '2026-11-04T02:00:00.000Z', matchDurationMinutes: 30 });
+      .send({ categoryIds: [first.categoryId], courtIds: [second.courts.open], sessions: [{ startAt: '2026-11-04T02:00:00.000Z', endAt: '2026-11-04T14:00:00.000Z' }], matchDurationMinutes: 30 });
     expect(foreign.status).toBe(404);
   });
 
