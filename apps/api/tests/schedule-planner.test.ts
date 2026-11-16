@@ -21,7 +21,7 @@ const base = (overrides: Partial<PlanInput>): PlanInput => ({
   matches: [],
   categoryIds: ['C'],
   courtIds: ['court1', 'court2'],
-  startMs: START,
+  sessions: [{ startMs: START, endMs: null }],
   durationMs: 30 * MIN,
   bufferMs: 0,
   restSlots: 1,
@@ -102,14 +102,26 @@ describe('planSchedule', () => {
     expect(matches.find((match) => match.id === first.matchId)!.playerIds).not.toContain('a-t1-p1');
   });
 
-  it('stops at the end of the playing day and carries on the next day at the start time', () => {
-    // 08:00 start, play until 10:00: four 30-minute slots a day on one court.
+  it('plays each session at its own hours, breaks included, and moves on when one is full', () => {
+    // Day 1: 08:00–10:00 with a break, then 11:00–12:00. Day 2 starts later, at 13:00.
+    const day2 = START + 1440 * MIN + 300 * MIN;
+    const sessions = [
+      { startMs: START, endMs: START + 60 * MIN },
+      { startMs: START + 180 * MIN, endMs: START + 240 * MIN },
+      { startMs: day2, endMs: day2 + 600 * MIN },
+    ];
     const matches = [...group('C', 'a'), ...group('C', 'b', 7)];
-    const result = planSchedule(base({ matches, courtIds: ['k1'], restSlots: 0, dayWindowMs: 120 * MIN }));
+    const result = planSchedule(base({ matches, courtIds: ['k1'], restSlots: 0, sessions }));
     expect(result.unplaced).toEqual([]);
     const offsets = result.assignments.map((slot) => (slot.startMs - START) / MIN);
-    expect(offsets.slice(0, 6)).toEqual([0, 30, 60, 90, 1440, 1470]);
-    expect(offsets.every((offset) => offset % 1440 <= 90)).toBe(true);
+    // Two 30-minute matches fit each one-hour session; the rest go to day 2 from 13:00.
+    expect(offsets.slice(0, 6)).toEqual([0, 30, 180, 210, 1740, 1770]);
+  });
+
+  it('leaves what does not fit in the sessions unplaced', () => {
+    const result = planSchedule(base({ matches: group('C', 'a'), courtIds: ['k1'], restSlots: 0, sessions: [{ startMs: START, endMs: START + 90 * MIN }] }));
+    expect(result.assignments).toHaveLength(3);
+    expect(result.unplaced).toHaveLength(3);
   });
 
   it('reports what cannot be placed instead of looping forever', () => {

@@ -38,17 +38,17 @@ export interface PlanInput {
   /** Category priority order. */
   readonly categoryIds: readonly string[];
   readonly courtIds: readonly string[];
-  readonly startMs: number;
+  /**
+   * Playing sessions in time order (each day may start and end differently, and a day
+   * may have two sessions around a break). A match must end by its session's end;
+   * whatever does not fit moves to the next session. `endMs: null` runs on.
+   */
+  readonly sessions: readonly { readonly startMs: number; readonly endMs: number | null }[];
   readonly durationMs: number;
   readonly bufferMs: number;
   readonly restSlots: number;
   readonly mode: 'SEQUENTIAL' | 'INTERLEAVED';
   readonly external: readonly ExternalBooking[];
-  /**
-   * Length of a playing day from the start's time of day. A match that would end after
-   * it moves to the next day at the same start time. Omitted: play runs on.
-   */
-  readonly dayWindowMs?: number;
   /** Safety stop for inputs that can never be placed. */
   readonly maxSlots?: number;
 }
@@ -124,16 +124,19 @@ export function planSchedule(input: PlanInput): PlanResult {
     return true;
   };
 
-  const DAY_MS = 86_400_000;
-  const maxSlots = input.maxSlots ?? 10_000;
-  let day = 0;
-  let slotInDay = 0;
-  for (let slot = 0; pending.length > 0 && slot < maxSlots; slot += 1, slotInDay += 1) {
-    if (input.dayWindowMs !== undefined && slotInDay * slotMs + input.durationMs > input.dayWindowMs) {
-      day += 1;
-      slotInDay = 0;
+  // Every slot start, session by session, until the sessions or the safety stop run out.
+  function* slotStarts(): Generator<number> {
+    let count = 0;
+    for (const session of input.sessions) {
+      for (let startMs = session.startMs; session.endMs === null || startMs + input.durationMs <= session.endMs; startMs += slotMs) {
+        if (count++ >= (input.maxSlots ?? 10_000)) return;
+        yield startMs;
+      }
     }
-    const startMs = input.startMs + day * DAY_MS + slotInDay * slotMs;
+  }
+
+  for (const startMs of slotStarts()) {
+    if (pending.length === 0) break;
     // Players placed in this slot: a pending match is checked against them via playerFree.
     for (const courtId of input.courtIds) {
       if (!courtFree(courtId, startMs)) continue;

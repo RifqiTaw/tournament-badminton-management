@@ -360,7 +360,25 @@ export const autoScheduleTournamentRequestSchema = z.object({
   /** In priority order: earlier categories take the earlier slots. */
   categoryIds: z.array(entityIdSchema).min(1).refine((ids) => new Set(ids).size === ids.length, 'Kategori tidak boleh dobel'),
   courtIds: z.array(entityIdSchema).min(1).refine((ids) => new Set(ids).size === ids.length, 'Lapangan tidak boleh dobel'),
-  startAt: isoDateTimeSchema,
+  /**
+   * Playing sessions, in time order and not overlapping: each day can start and end
+   * at its own time, and two sessions on one day leave a break between them.
+   */
+  sessions: z
+    .array(z.object({ startAt: isoDateTimeSchema, endAt: isoDateTimeSchema }))
+    .min(1, 'Isi minimal satu sesi main')
+    .max(60)
+    .superRefine((sessions, ctx) => {
+      sessions.forEach((session, index) => {
+        if (Date.parse(session.endAt) <= Date.parse(session.startAt)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'endAt'], message: 'Jam selesai harus setelah jam mulai' });
+        }
+        const previous = sessions[index - 1];
+        if (previous && Date.parse(session.startAt) < Date.parse(previous.endAt)) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: [index, 'startAt'], message: 'Sesi harus berurutan dan tidak boleh tumpang tindih' });
+        }
+      });
+    }),
   /** Becomes the tournament's estimated match length, which clash checks rely on. */
   matchDurationMinutes: z.number().int().min(5).max(240),
   bufferMinutes: z.number().int().min(0).max(120).default(0),
@@ -368,11 +386,6 @@ export const autoScheduleTournamentRequestSchema = z.object({
   restSlots: z.number().int().min(0).max(3).default(1),
   /** SEQUENTIAL finishes a category before the next; INTERLEAVED alternates them. */
   mode: z.enum(['SEQUENTIAL', 'INTERLEAVED']).default('SEQUENTIAL'),
-  /**
-   * How long each playing day lasts from the start's time of day (e.g. 08:00–22:00 is
-   * 840). Matches that would end later move to the next day. Omitted: no daily end.
-   */
-  dailyWindowMinutes: z.number().int().min(30).max(1440).optional(),
   /** ALL_OPEN re-lays every match not started yet; UNSCHEDULED fills only the gaps. */
   scope: z.enum(['ALL_OPEN', 'UNSCHEDULED']).default('ALL_OPEN'),
 });

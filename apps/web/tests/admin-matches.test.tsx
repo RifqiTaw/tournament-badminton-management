@@ -51,7 +51,7 @@ describe('tournament auto scheduling', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('previews a plan for the chosen categories and courts, then saves exactly that', async () => {
-    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30, startDate: '2026-12-01' });
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30, startDate: '2026-12-01', endDate: '2026-12-02' });
     vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([category]));
     vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([court('court-1', 'Lapangan 1'), court('court-2', 'Lapangan 2', 'UNAVAILABLE')]));
     const plan = {
@@ -67,18 +67,43 @@ describe('tournament auto scheduling', () => {
     fireEvent.click(screen.getByRole('button', { name: /Jadwalkan otomatis/ }));
     // A closed court cannot be picked.
     expect(await screen.findByRole('checkbox', { name: /Lapangan 2/ })).toBeDisabled();
+    // One session per tournament day; day 2 starts later and ends earlier.
+    fireEvent.change(screen.getAllByLabelText('Mulai')[1]!, { target: { value: '10:00' } });
+    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '17:00' } });
     fireEvent.click(screen.getByRole('button', { name: /Lihat pratinjau/ }));
 
     expect(await screen.findByText(/1 pertandingan · selesai sekitar/)).toBeInTheDocument();
     const body = schedule.mock.calls[0]![2];
     expect(schedule.mock.calls[0]![3]).toBe(false);
-    expect(body).toMatchObject({ categoryIds: [category.id], courtIds: ['court-1'], matchDurationMinutes: 30, bufferMinutes: 5, restSlots: 1, mode: 'SEQUENTIAL', scope: 'ALL_OPEN', dailyWindowMinutes: 14 * 60 });
-    expect(body.startAt).toBe(new Date('2026-12-01T08:00').toISOString());
+    expect(body).toMatchObject({ categoryIds: [category.id], courtIds: ['court-1'], matchDurationMinutes: 30, bufferMinutes: 5, restSlots: 1, mode: 'SEQUENTIAL', scope: 'ALL_OPEN' });
+    expect(body.sessions).toEqual([
+      { startAt: new Date('2026-12-01T08:00').toISOString(), endAt: new Date('2026-12-01T22:00').toISOString() },
+      { startAt: new Date('2026-12-02T10:00').toISOString(), endAt: new Date('2026-12-02T17:00').toISOString() },
+    ]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Simpan jadwal' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
     await waitFor(() => expect(saved).toHaveBeenCalled());
     expect(schedule.mock.calls[1]).toEqual([expect.anything(), tournament.id, body, true]);
+  });
+
+  it('adds a day after the last one and refuses overlapping or inverted hours', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30, startDate: '2026-12-01', endDate: '2026-12-01' });
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([category]));
+    vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([court('court-1', 'Lapangan 1')]));
+    renderAsAdmin(<AutoSchedulePanel tournamentId={tournament.id} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Jadwalkan otomatis/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /Tambah hari/ }));
+    const dates = screen.getAllByLabelText(/tanggal/) as HTMLInputElement[];
+    expect(dates.map((input) => input.value)).toEqual(['2026-12-01', '2026-12-02']);
+
+    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '07:00' } });
+    expect(screen.getByText(/harus setelah jam mulai/)).toBeInTheDocument();
+    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '22:00' } });
+    // Same date twice is a break, but the two sessions must not overlap.
+    fireEvent.change(dates[1]!, { target: { value: '2026-12-01' } });
+    expect(screen.getByText('Ada hari main yang jamnya tumpang tindih.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lihat pratinjau/ })).toBeDisabled();
   });
 
   it('asks for a court before it can preview', async () => {
@@ -132,7 +157,8 @@ describe('admin match operations', () => {
     mockMatchPage({ bookings: [booking('match-2', { homeTeamId: 'team-a', scheduledAt: new Date(start.getTime() + 10 * 60_000).toISOString() })] });
     renderAsAdmin(<MatchDetailView matchId={match.id} />);
     fireEvent.change(await screen.findByLabelText('Jam main'), { target: { value: localInput(start) } });
-    expect(screen.getByText(/Salah satu tim sudah dijadwalkan main pukul/)).toBeInTheDocument();
+    // The other bookings load separately from the form, so wait for the warning.
+    expect(await screen.findByText(/Salah satu tim sudah dijadwalkan main pukul/)).toBeInTheDocument();
   });
 
   it('shows the scheduling conflict message returned by the API, without the raw error code', async () => {
