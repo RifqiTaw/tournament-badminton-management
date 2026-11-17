@@ -71,7 +71,13 @@ export function useAdminResource<T>(loader: () => Promise<T>, dependencies: Depe
     // The caller's dependency list is the contract, exactly like useEffect's.
   }, dependencies);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    void reload();
+    // A screen that is gone (or whose inputs changed) stops its pending retries.
+    return () => {
+      latest.current += 1;
+    };
+  }, [reload]);
   const setDataAndMark = useCallback((value: T | null | ((current: T | null) => T | null)) => {
     setData((current) => {
       const next = typeof value === 'function' ? (value as (current: T | null) => T | null)(current) : value;

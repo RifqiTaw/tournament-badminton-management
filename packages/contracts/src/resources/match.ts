@@ -365,7 +365,12 @@ export const autoScheduleTournamentRequestSchema = z.object({
    * at its own time, and two sessions on one day leave a break between them.
    */
   sessions: z
-    .array(z.object({ startAt: isoDateTimeSchema, endAt: isoDateTimeSchema }))
+    .array(z.object({
+      startAt: isoDateTimeSchema,
+      endAt: isoDateTimeSchema,
+      /** The categories playing in this session (e.g. E on day 1, D on day 2); omitted means all. */
+      categoryIds: z.array(entityIdSchema).min(1, 'Pilih minimal satu kategori untuk sesi ini').optional(),
+    }))
     .min(1, 'Isi minimal satu sesi main')
     .max(60)
     .superRefine((sessions, ctx) => {

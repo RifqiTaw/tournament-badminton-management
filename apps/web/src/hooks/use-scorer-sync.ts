@@ -101,9 +101,14 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
   const attempt = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flushRef = useRef<() => void>(() => undefined);
+  // False once the screen is gone. A send still on its way must then neither write this
+  // phone's queue nor schedule retries: the screen opened next runs its own engine, and
+  // a stale one acting on an old baseline could empty the queue on a false conflict.
+  const alive = useRef(true);
   const matchId = server?.id ?? null;
 
   const commit = useCallback((next: SyncRecord) => {
+    if (!alive.current) return;
     recordRef.current = next;
     setRecord(next);
     writeRecord(next, next.view.id);
@@ -130,8 +135,10 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     attempt.current = 0;
     try {
       const fresh = await refetch();
+      if (!alive.current) return;
       commit(fromServer(fresh, recordRef.current?.taps));
     } catch {
+      if (!alive.current) return;
       const current = recordRef.current;
       if (current) commit({ ...current, ops: [] });
     }
@@ -155,7 +162,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
 
   const flush = useCallback(async () => {
     const current = recordRef.current;
-    if (current === null || inFlight.current !== null) return;
+    if (!alive.current || current === null || inFlight.current !== null) return;
     const op = current.ops[0];
     if (op === undefined) {
       setState('synced');
@@ -169,6 +176,9 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     setState('syncing');
     try {
       const response = await send(op, current);
+      // Left unconfirmed in storage; the next screen resends it and the server treats
+      // the repeat as a no-op.
+      if (!alive.current) return;
       attempt.current = 0;
       const latest = recordRef.current ?? current;
       const ops = latest.ops.filter((candidate) => candidate.id !== op.id);
@@ -182,6 +192,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
       else setState('synced');
     } catch (error) {
       inFlight.current = null;
+      if (!alive.current) return;
       if (isFinalRefusal(error)) {
         const reason = error instanceof ApiClientError
           ? error.code === 'SCORE_CONFLICT' ? error.message : `Server menolak perubahan dari HP ini: ${error.message} Skor disesuaikan dengan server.`
@@ -231,8 +242,13 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     // The realtime context value changes with socket status; its listeners do not need to.
     // `matchId` restarts them for another match.
   }, [matchId]);
-  useEffect(() => () => {
-    if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    };
   }, []);
 
   /** Applies a change on this phone at once and queues it for the server. */

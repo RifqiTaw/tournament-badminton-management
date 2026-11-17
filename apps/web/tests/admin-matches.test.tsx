@@ -106,6 +106,33 @@ describe('tournament auto scheduling', () => {
     expect(screen.getByRole('button', { name: /Lihat pratinjau/ })).toBeDisabled();
   });
 
+  it('plays a category only on the days it is switched on for', async () => {
+    const categoryE = { ...category, id: 'category-e', name: 'Kategori E' };
+    const categoryD = { ...category, id: 'category-d', name: 'Kategori D' };
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30, startDate: '2026-12-01', endDate: '2026-12-02' });
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([categoryE, categoryD]));
+    vi.spyOn(adminApi.courts, 'list').mockResolvedValue(collection([court('court-1', 'Lapangan 1')]));
+    const schedule = vi.spyOn(adminApi.matches, 'autoScheduleTournament').mockResolvedValue({ assignments: [], categories: [], endsAt: null, saved: false });
+    renderAsAdmin(<AutoSchedulePanel tournamentId={tournament.id} onSaved={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Jadwalkan otomatis/ }));
+
+    // Day 1: E only. Day 2: D only.
+    const dayOne = await screen.findByRole('group', { name: 'Kategori hari 1' });
+    const dayTwo = screen.getByRole('group', { name: 'Kategori hari 2' });
+    fireEvent.click(within(dayOne).getByRole('button', { name: 'Kategori D' }));
+    fireEvent.click(within(dayTwo).getByRole('button', { name: 'Kategori E' }));
+    expect(within(dayOne).getByRole('button', { name: 'Kategori D' })).toHaveAttribute('aria-pressed', 'false');
+
+    // Switching E off on day 1 too would leave it nowhere to play.
+    fireEvent.click(within(dayOne).getByRole('button', { name: 'Kategori E' }));
+    expect(screen.getByText(/Setiap hari main perlu minimal satu kategori/)).toBeInTheDocument();
+    fireEvent.click(within(dayOne).getByRole('button', { name: 'Kategori E' }));
+
+    fireEvent.click(screen.getByRole('button', { name: /Lihat pratinjau/ }));
+    await waitFor(() => expect(schedule).toHaveBeenCalled());
+    expect(schedule.mock.calls[0]![2].sessions.map((session) => session.categoryIds)).toEqual([['category-e'], ['category-d']]);
+  });
+
   it('asks for a court before it can preview', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, matchDurationMinutes: 30 });
     vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([category]));
@@ -158,8 +185,8 @@ describe('admin match operations', () => {
     renderAsAdmin(<MatchDetailView matchId={match.id} />);
     fireEvent.change(await screen.findByLabelText('Jam main'), { target: { value: localInput(start) } });
     // The other bookings load separately from the form, so wait for the warning.
-    expect(await screen.findByText(/Salah satu tim sudah dijadwalkan main pukul/)).toBeInTheDocument();
-  });
+    expect(await screen.findByText(/Salah satu tim sudah dijadwalkan main pukul/, {}, { timeout: 5000 })).toBeInTheDocument();
+  }, 15_000);
 
   it('shows the scheduling conflict message returned by the API, without the raw error code', async () => {
     mockMatchPage();

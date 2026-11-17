@@ -43,7 +43,12 @@ export interface PlanInput {
    * may have two sessions around a break). A match must end by its session's end;
    * whatever does not fit moves to the next session. `endMs: null` runs on.
    */
-  readonly sessions: readonly { readonly startMs: number; readonly endMs: number | null }[];
+  readonly sessions: readonly {
+    readonly startMs: number;
+    readonly endMs: number | null;
+    /** The categories that play in this session; omitted means all of them. */
+    readonly categoryIds?: readonly string[];
+  }[];
   readonly durationMs: number;
   readonly bufferMs: number;
   readonly restSlots: number;
@@ -125,23 +130,27 @@ export function planSchedule(input: PlanInput): PlanResult {
   };
 
   // Every slot start, session by session, until the sessions or the safety stop run out.
-  function* slotStarts(): Generator<number> {
+  function* slotStarts(): Generator<{ startMs: number; allowed: ReadonlySet<string> | null }> {
     let count = 0;
     for (const session of input.sessions) {
+      const allowed = session.categoryIds === undefined ? null : new Set(session.categoryIds);
       for (let startMs = session.startMs; session.endMs === null || startMs + input.durationMs <= session.endMs; startMs += slotMs) {
         if (count++ >= (input.maxSlots ?? 10_000)) return;
-        yield startMs;
+        yield { startMs, allowed };
       }
     }
   }
 
-  for (const startMs of slotStarts()) {
+  for (const { startMs, allowed } of slotStarts()) {
     if (pending.length === 0) break;
     // Players placed in this slot: a pending match is checked against them via playerFree.
     for (const courtId of input.courtIds) {
       if (!courtFree(courtId, startMs)) continue;
       const index = pending.findIndex(
-        (match) => match.playerIds.every((playerId) => playerFree(playerId, startMs)) && phaseReady(match, startMs),
+        (match) =>
+          (allowed === null || allowed.has(match.categoryId)) &&
+          match.playerIds.every((playerId) => playerFree(playerId, startMs)) &&
+          phaseReady(match, startMs),
       );
       if (index === -1) continue;
       const [match] = pending.splice(index, 1);

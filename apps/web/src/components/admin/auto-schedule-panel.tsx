@@ -14,6 +14,7 @@ import { Input } from "@/components/ui/input";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
+import { cn } from "@/lib/utils";
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -24,6 +25,8 @@ interface Session {
   /** HH:mm, local wall time like every schedule field in the admin. */
   start: string;
   end: string;
+  /** Categories playing in this session; null means every chosen category. */
+  categories: string[] | null;
 }
 
 const isoDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -39,7 +42,7 @@ function defaultSessions(startDate: string | null, endDate: string | null): Sess
   const sessions: Session[] = [];
   let date = startDate ?? isoDate(new Date(Date.now() + 86_400_000));
   while (sessions.length < 14) {
-    sessions.push({ key: sessionKey++, date, start: "08:00", end: "22:00" });
+    sessions.push({ key: sessionKey++, date, start: "08:00", end: "22:00", categories: null });
     if (!endDate || date >= endDate) break;
     date = nextDate(date);
   }
@@ -198,9 +201,23 @@ function ScheduleForm({
     setSessions((current) => current.filter((session) => session.key !== key));
     setPlan(null);
   }
+  /** Turns one category on or off for a session; "all" is kept as null. */
+  function toggleSessionCategory(session: Session, categoryId: string) {
+    const chosen = order.filter((id) => picked.has(id));
+    const current = session.categories ?? chosen;
+    const next = current.includes(categoryId) ? current.filter((id) => id !== categoryId) : [...current, categoryId];
+    updateSession(session.key, { categories: chosen.every((id) => next.includes(id)) ? null : next });
+  }
+  const playsIn = (session: Session, categoryId: string) => session.categories === null || session.categories.includes(categoryId);
+  const chosenCategories = order.filter((id) => picked.has(id));
   // Sent in time order; a date listed twice is two sessions around a break.
   const ordered = [...sessions].sort((a, b) => sessionStart(a).getTime() - sessionStart(b).getTime());
   const sessionProblem = (() => {
+    if (sessions.some((session) => !chosenCategories.some((id) => playsIn(session, id))))
+      return "Setiap hari main perlu minimal satu kategori. Hapus harinya jika tidak dipakai.";
+    const homeless = chosenCategories.filter((id) => !sessions.some((session) => playsIn(session, id)));
+    if (homeless.length > 0)
+      return `Kategori ${homeless.map((id) => names.get(id)).join(", ")} belum dipasang di hari main mana pun.`;
     for (const [index, session] of ordered.entries()) {
       const start = sessionStart(session).getTime();
       const end = sessionEnd(session).getTime();
@@ -219,6 +236,9 @@ function ScheduleForm({
     sessions: ordered.map((session) => ({
       startAt: sessionStart(session).toISOString(),
       endAt: sessionEnd(session).toISOString(),
+      ...(session.categories === null
+        ? {}
+        : { categoryIds: chosenCategories.filter((id) => session.categories!.includes(id)) }),
     })),
     matchDurationMinutes: Number(duration),
     bufferMinutes: Number(buffer || 0),
@@ -311,8 +331,10 @@ function ScheduleForm({
       <fieldset className="space-y-2">
         <legend className="text-sm font-medium text-slate-800">Hari &amp; jam main</legend>
         <p className="text-xs leading-relaxed text-slate-500">
-          Atur jam mulai dan selesai tiap hari. Pertandingan yang tidak muat pindah ke hari berikutnya. Untuk
-          istirahat siang, isi tanggal yang sama dua kali (misalnya 08:00–12:00 dan 13:00–22:00).
+          Atur jam mulai dan selesai tiap hari, dan kategori yang main hari itu (ketuk untuk menyalakan atau
+          mematikan; contoh: E di hari 1, D di hari 2). Pertandingan yang tidak muat pindah ke hari berikutnya
+          yang memuat kategorinya. Untuk istirahat siang, isi tanggal yang sama dua kali (misalnya 08:00–12:00
+          dan 13:00–22:00).
         </p>
         <ul className="space-y-2">
           {sessions.map((session, index) => (
@@ -343,6 +365,30 @@ function ScheduleForm({
               >
                 <Trash2 className="size-4" />
               </Button>
+              {chosenCategories.length > 1 ? (
+                <div className="col-span-full flex flex-wrap items-center gap-1.5 pt-1" role="group" aria-label={`Kategori hari ${index + 1}`}>
+                  <span className="mr-1 text-xs text-slate-500">
+                    Kategori{session.categories === null ? " (semua)" : ""}:
+                  </span>
+                  {chosenCategories.map((id) => {
+                    const on = playsIn(session, id);
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={on}
+                        onClick={() => toggleSessionCategory(session, id)}
+                        className={cn(
+                          "min-h-8 rounded-full border px-3 text-xs",
+                          on ? "border-brand-500 bg-brand-600 font-semibold text-white" : "border-slate-200 bg-white text-slate-500",
+                        )}
+                      >
+                        {names.get(id)}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
             </li>
           ))}
         </ul>

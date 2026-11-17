@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CourtQueueView } from '@/components/scorer/court-queue-view';
@@ -10,6 +10,9 @@ import { assignedMatch, collection, liveMatch, onCourtOne, renderAsScorer, sched
 
 describe('scorer workflow', () => {
   afterEach(() => {
+    // Close the screens first: until then a phone's sync engine may still write its
+    // queue or call the API, which would leak into the next test.
+    cleanup();
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
@@ -90,6 +93,25 @@ describe('scorer workflow', () => {
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' }, { timeout: 8000 })).toHaveTextContent('6');
     expect(await screen.findByRole('button', { name: /perubahan menunggu/ })).toBeInTheDocument();
+  }, 15_000);
+
+  it('stops a closed screen\'s engine, so its late answer cannot empty the queue the next screen relies on', async () => {
+    const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    let rejectFirst!: (error: unknown) => void;
+    const sync = vi.spyOn(scorerApi, 'syncScore').mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject; }));
+    const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    first.unmount();
+
+    // The old send now comes back refused; the closed screen must not act on it.
+    rejectFirst(new ApiClientError(409, { code: 'SCORE_CONFLICT', message: 'Skor berubah.' }, 'request-9'));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    get.mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    sync.mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' }, { timeout: 5000 })).toHaveTextContent('6');
+    expect(await screen.findByRole('button', { name: /perubahan menunggu/ }, { timeout: 5000 })).toBeInTheDocument();
   }, 15_000);
 
   it('shows each tap at once and sends the set score, merging taps made while a send is on its way', async () => {
