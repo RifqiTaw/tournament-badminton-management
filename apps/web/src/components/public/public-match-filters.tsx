@@ -201,69 +201,48 @@ export function PublicMatchFilters({
     <div className="space-y-5">
       {liveNotice}
       <div className="space-y-2">
-        <div className="grid items-center gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm lg:grid-cols-[minmax(200px,1.4fr)_minmax(0,2.5fr)_auto]">
-          <div className="relative">
-            <label htmlFor={id + "-search"} className="sr-only">
-              Cari pemain atau tim
-            </label>
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400"
-            />
-            <Input
-              id={id + "-search"}
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder="Cari pemain, klub, kategori..."
-              className="rounded-xl border-slate-200 pl-9 shadow-none"
-            />
-          </div>
-          <div className="grid min-w-0 grid-cols-3 gap-2">
-            {filterSelect("Hari pertandingan", day, setDay, [
-              { value: "all", label: "Semua hari" },
-              ...days.map((value) => ({ value, label: dayLabel(value) })),
-            ])}
-            {filterSelect("Kategori", category, setCategory, [
-              { value: "all", label: "Semua kategori" },
-              ...categories.map((item) => ({
-                value: item.id,
-                label: item.name,
-              })),
-            ])}
-            {filterSelect("Status pertandingan", status, setStatus, [
-              { value: "all", label: "Semua status" },
-              { value: "IN_PROGRESS", label: "Berlangsung" },
-              { value: "upcoming", label: "Akan datang" },
-              { value: "COMPLETED", label: "Selesai" },
-              { value: "CANCELLED", label: "Dibatalkan" },
-            ])}
-          </div>
-          <div
-            role="group"
-            aria-label="Tampilan pertandingan"
-            className="flex gap-1 rounded-xl border border-slate-200 bg-white p-1"
-          >
-            <Button
-              variant={view === "list" ? "default" : "ghost"}
-              size="sm"
-              aria-pressed={view === "list"}
-              onClick={() => setView("list")}
-            >
-              <List aria-hidden="true" className="mr-1 size-4" />
-              List
-            </Button>
-            <Button
-              variant={view === "grid" ? "default" : "ghost"}
-              size="sm"
-              aria-pressed={view === "grid"}
-              onClick={() => setView("grid")}
-            >
-              <LayoutGrid aria-hidden="true" className="mr-1 size-4" />
-              Grid
-            </Button>
+        <div className="space-y-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+          <div className="grid items-center gap-2 lg:grid-cols-[minmax(200px,1.4fr)_minmax(0,2.5fr)]">
+            <div className="relative">
+              <label htmlFor={id + "-search"} className="sr-only">
+                Cari pemain atau tim
+              </label>
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400"
+              />
+              <Input
+                id={id + "-search"}
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Cari pemain, klub, kategori..."
+                className="rounded-xl border-slate-200 pl-9 shadow-none"
+              />
+            </div>
+            <div className="grid min-w-0 grid-cols-3 gap-2">
+              {filterSelect("Hari pertandingan", day, setDay, [
+                { value: "all", label: "Semua hari" },
+                ...days.map((value) => ({ value, label: dayLabel(value) })),
+              ])}
+              {filterSelect("Kategori", category, setCategory, [
+                { value: "all", label: "Semua kategori" },
+                ...categories.map((item) => ({
+                  value: item.id,
+                  label: item.name,
+                })),
+              ])}
+              {filterSelect("Status pertandingan", status, setStatus, [
+                { value: "all", label: "Semua status" },
+                { value: "IN_PROGRESS", label: "Berlangsung" },
+                { value: "upcoming", label: "Akan datang" },
+                { value: "COMPLETED", label: "Selesai" },
+                { value: "CANCELLED", label: "Dibatalkan" },
+              ])}
+            </div>
           </div>
         </div>
+        
         <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
           <p role="status" className="text-xs text-slate-500">
             Menampilkan {visible.length} dari {entries.length} pertandingan{" "}
@@ -284,6 +263,32 @@ export function PublicMatchFilters({
               Reset filter
             </Button>
           ) : null}
+        </div>
+        <div className="flex justify-center">
+          <div
+            role="group"
+            aria-label="Tampilan pertandingan"
+            className="flex gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1 shadow-sm"
+          >
+            <Button
+              variant={view === "list" ? "default" : "ghost"}
+              size="sm"
+              aria-pressed={view === "list"}
+              onClick={() => setView("list")}
+            >
+              <List aria-hidden="true" className="mr-1 size-4" />
+              List
+            </Button>
+            <Button
+              variant={view === "grid" ? "default" : "ghost"}
+              size="sm"
+              aria-pressed={view === "grid"}
+              onClick={() => setView("grid")}
+            >
+              <LayoutGrid aria-hidden="true" className="mr-1 size-4" />
+              Grid
+            </Button>
+          </div>
         </div>
       </div>
       {visible.length ? (

@@ -39,6 +39,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte,
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
+import { renumberGroupFixtures } from './group-fixture-order.js';
 import { writeAudit } from './persistence.js';
 
 /** Tournament statuses in which categories may still be added. */
@@ -508,9 +509,21 @@ export function createTournamentService(context: ApplicationContext) {
         fail('CONFIGURATION_LOCKED', 'Format tidak bisa diubah setelah babak pertama dimulai');
       }
       const sectionNames = ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'] as const;
+      // The group play order is a scheduling choice, not a competition rule: it may
+      // change while the group stage runs, so it never counts as editing a locked section.
+      // Key order differs between the stored JSON and a request, so compare canonically.
+      const canonical = (value: unknown): unknown =>
+        Array.isArray(value)
+          ? value.map(canonical)
+          : value !== null && typeof value === 'object'
+            ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]))
+            : value;
+      const comparable = (configuration: TournamentConfiguration, section: (typeof sectionNames)[number]) =>
+        JSON.stringify(canonical(section === 'groupStage' ? { ...configuration.groupStage, orderingMethod: null } : configuration[section]));
       const changedSections = sectionNames.filter(
-        (section) => JSON.stringify(current[section]) !== JSON.stringify(input.configuration[section]),
+        (section) => comparable(current, section) !== comparable(input.configuration, section),
       );
+      const orderingChanged = current.groupStage.orderingMethod !== input.configuration.groupStage.orderingMethod;
       const accepted = unwrapDomain(applyConfigurationChange(
         current,
         {
@@ -527,6 +540,21 @@ export function createTournamentService(context: ApplicationContext) {
           await transaction.update(tournamentCategories).set({ format: accepted.format, formatChosen: true, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id));
         }
         if (override) await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, id));
+        if (orderingChanged) {
+          // A running group stage reads its frozen snapshot, so the new play order goes
+          // there too; switching back to automatic re-interleaves the rounds at once.
+          const running = await transaction.select({ id: stages.id, snapshot: stages.configSnapshot }).from(stages)
+            .where(and(eq(stages.categoryId, id), eq(stages.type, 'GROUP'), eq(stages.status, 'ACTIVE')));
+          for (const stage of running) {
+            if (stage.snapshot === null) continue;
+            const snapshot = stage.snapshot as TournamentConfiguration;
+            await transaction.update(stages).set({
+              configSnapshot: { ...snapshot, groupStage: { ...snapshot.groupStage, orderingMethod: accepted.groupStage.orderingMethod } },
+              updatedAt: context.now().toISOString(),
+            }).where(eq(stages.id, stage.id));
+            if (accepted.groupStage.orderingMethod !== 'MANUAL') await renumberGroupFixtures(transaction, stage.id, context.now().toISOString());
+          }
+        }
         await writeAudit(context, transaction, actor, { action: override ? 'OVERRIDE_CONFIGURATION' : 'REPLACE_CONFIGURATION', entityType: 'CATEGORY', entityId: id, tournamentId: category.tournamentId, categoryId: id, afterState: created, reason, requestId });
         return created;
       });

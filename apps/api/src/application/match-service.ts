@@ -815,8 +815,14 @@ export function createMatchService(context: ApplicationContext) {
      * go (see schedule-planner). `save: false` only reports the plan.
      */
     async autoScheduleTournament(tournamentId: string, input: AutoScheduleTournamentOptions, save: boolean) {
-      const categoryRows = await context.db.select({ id: tournamentCategories.id }).from(tournamentCategories).where(and(eq(tournamentCategories.tournamentId, tournamentId), inArray(tournamentCategories.id, input.categoryIds)));
+      const categoryRows = await context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name }).from(tournamentCategories).where(and(eq(tournamentCategories.tournamentId, tournamentId), inArray(tournamentCategories.id, input.categoryIds)));
       if (categoryRows.length !== input.categoryIds.length) fail('NOT_FOUND', 'Satu atau lebih kategori bukan milik turnamen ini');
+      // Every chosen category needs a session to play in.
+      const homeless = categoryRows.filter((category) =>
+        input.sessions.every((session) => session.categoryIds !== undefined && !session.categoryIds.includes(category.id)));
+      if (homeless.length > 0) {
+        fail('VALIDATION_FAILED', `Kategori ${homeless.map((category) => category.name).join(', ')} belum dipasang di hari main mana pun. Centang kategorinya di salah satu hari.`);
+      }
       const courtRows = await context.db.select({ id: courts.id }).from(courts).where(and(eq(courts.tournamentId, tournamentId), inArray(courts.id, input.courtIds), isNull(courts.deletedAt)));
       if (courtRows.length !== input.courtIds.length) fail('NOT_FOUND', 'Satu atau lebih lapangan bukan milik turnamen ini');
       for (const courtId of input.courtIds) await assertCourtUsable(context.db, courtId);
@@ -864,7 +870,11 @@ export function createMatchService(context: ApplicationContext) {
         })),
         categoryIds: input.categoryIds,
         courtIds: input.courtIds,
-        sessions: input.sessions.map((session) => ({ startMs: Date.parse(session.startAt), endMs: Date.parse(session.endAt) })),
+        sessions: input.sessions.map((session) => ({
+          startMs: Date.parse(session.startAt),
+          endMs: Date.parse(session.endAt),
+          ...(session.categoryIds === undefined ? {} : { categoryIds: session.categoryIds }),
+        })),
         durationMs,
         bufferMs: input.bufferMinutes * 60_000,
         restSlots: input.restSlots,

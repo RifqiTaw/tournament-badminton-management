@@ -407,8 +407,39 @@ describe('group fixture order', () => {
     const activated = await request(app).post(`/api/v1/admin/stages/${stageId}/activate`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ drawSeed: 5 });
     expect(activated.status, JSON.stringify(activated.body) + JSON.stringify(plan.body)).toBe(200);
     const fixtures = async () => (await request(app).get('/api/v1/admin/matches').query({ stageId }).set(headers)).body.data as Array<{ id: string; groupId: string; roundNumber: number; matchNumber: number; homeTeamId: string; awayTeamId: string }>;
-    return { headers, stageId, fixtures };
+    return { headers, stageId, fixtures, categoryId };
   }
+
+  it('switches between automatic and manual order after the draw, without unlocking the rest of the group rules', async () => {
+    const { headers, stageId, fixtures, categoryId } = await groupStage('CIRCLE');
+    const current = (await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers)).body.data;
+    const save = (groupStage: Record<string, unknown>) =>
+      request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers).send({ configuration: { ...current, groupStage: { ...current.groupStage, ...groupStage } } });
+
+    // The play order changes freely while the stage runs…
+    const toManual = await save({ orderingMethod: 'MANUAL' });
+    expect(toManual.status, JSON.stringify(toManual.body)).toBe(200);
+    const reversed = (await fixtures()).sort((a, b) => b.matchNumber - a.matchNumber).map((fixture) => fixture.id);
+    const reordered = await request(app).put(`/api/v1/admin/stages/${stageId}/fixture-order`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ matchIds: reversed });
+    expect(reordered.status, JSON.stringify(reordered.body)).toBe(200);
+
+    // …and back to automatic re-interleaves the rounds at once.
+    const latest = (await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers)).body.data;
+    const back = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers).send({ configuration: { ...latest, groupStage: { ...latest.groupStage, orderingMethod: 'CIRCLE' } } });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect((await fixtures()).sort((a, b) => a.matchNumber - b.matchNumber).map((fixture) => fixture.roundNumber)).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+
+    // Knockout rules are still open during the group stage; an untouched group section
+    // must not count as changed just because its stored keys come back in another order.
+    const knockoutEdit = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers)
+      .send({ configuration: { ...back.body.data, knockout: { ...back.body.data.knockout, thirdPlaceMatch: !back.body.data.knockout.thirdPlaceMatch } } });
+    expect(knockoutEdit.status, JSON.stringify(knockoutEdit.body)).toBe(200);
+
+    // The other group rules stay locked.
+    const locked = await save({ groupCount: 3 });
+    expect(locked.status).toBe(409);
+    expect(locked.body.error.code).toBe('CONFIGURATION_LOCKED');
+  });
 
   it('numbers fixtures round by round across groups, so no team is booked into consecutive slots', async () => {
     const { fixtures } = await groupStage('CIRCLE');
@@ -2469,6 +2500,16 @@ describe('court availability', () => {
     ]);
     // The tournament now measures clashes by the planned match length.
     expect((await connection.db.select().from(tournaments).where(eq(tournaments.id, tournamentId)))[0]?.matchDurationMinutes).toBe(40);
+  });
+
+  it('names a category that no playing day takes', async () => {
+    const { token, tournamentId, categoryId, courts: court } = await scheduleFixture();
+    const refused = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule/auto/preview`).set(bearer(token)).send({
+      categoryIds: [categoryId], courtIds: [court.open], matchDurationMinutes: 30,
+      sessions: [{ startAt: '2026-11-04T02:00:00.000Z', endAt: '2026-11-04T14:00:00.000Z', categoryIds: [randomUUID()] }],
+    });
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('Kategori Singles belum dipasang di hari main mana pun');
   });
 
   it('refuses categories and courts from another tournament', async () => {

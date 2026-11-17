@@ -18,7 +18,14 @@ import {
   type TieBreakerId,
   type TournamentConfiguration,
 } from "@tournament/contracts";
-import { AlertTriangle, Check, ClipboardCheck, LockKeyhole, Save, Settings2 } from "lucide-react";
+import {
+  AlertTriangle,
+  Check,
+  ClipboardCheck,
+  LockKeyhole,
+  Save,
+  Settings2,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { ConfirmAction } from "@/components/admin/confirm-action";
@@ -68,10 +75,14 @@ export interface KnockoutRoundOption {
  * the bracket, which nobody can map in their head; this does it for them. The third
  * place match shares the final's round number, so the final's rules cover it too.
  */
-export function knockoutRoundOptions(configuration: TournamentConfiguration, teamCount: number): KnockoutRoundOption[] {
+export function knockoutRoundOptions(
+  configuration: TournamentConfiguration,
+  teamCount: number,
+): KnockoutRoundOption[] {
   const { groupStage, qualification, knockout } = configuration;
   const qualifiers = groupStage.enabled
-    ? groupStage.groupCount * qualification.topNPerGroup + (qualification.includeBestThirds ? qualification.bestThirdCount : 0)
+    ? groupStage.groupCount * qualification.topNPerGroup +
+      (qualification.includeBestThirds ? qualification.bestThirdCount : 0)
     : teamCount;
   if (!Number.isFinite(qualifiers) || qualifiers < 2) return [];
   let size = 1;
@@ -82,7 +93,9 @@ export function knockoutRoundOptions(configuration: TournamentConfiguration, tea
     const teams = size / 2 ** index;
     const name =
       teams === 2
-        ? knockout.thirdPlaceMatch ? "Final & perebutan juara 3" : "Final"
+        ? knockout.thirdPlaceMatch
+          ? "Final & perebutan juara 3"
+          : "Final"
         : teams === 4
           ? "Semifinal"
           : teams === 8
@@ -105,7 +118,11 @@ function readDraft(key: string): ConfigurationDraft | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<ConfigurationDraft>;
     return parsed.configuration && typeof parsed.savedAt === "number"
-      ? { configuration: parsed.configuration, format: parsed.format ?? null, savedAt: parsed.savedAt }
+      ? {
+          configuration: parsed.configuration,
+          format: parsed.format ?? null,
+          savedAt: parsed.savedAt,
+        }
       : null;
   } catch {
     return null;
@@ -121,7 +138,7 @@ function writeDraft(key: string, draft: ConfigurationDraft | null): void {
   }
 }
 
-const FORMAT_OPTIONS:{ value: CompetitionFormat; description: string }[] = [
+const FORMAT_OPTIONS: { value: CompetitionFormat; description: string }[] = [
   {
     value: "GROUP_KNOCKOUT",
     description:
@@ -259,7 +276,9 @@ export function ConfigurationEditor({
       category.formatChosen ? competitionFormatOf(resource.data) : null,
     );
     const stored = readDraft(draftKey);
-    const differs = stored !== null && JSON.stringify(stored.configuration) !== JSON.stringify(resource.data);
+    const differs =
+      stored !== null &&
+      JSON.stringify(stored.configuration) !== JSON.stringify(resource.data);
     setDraft(differs ? stored : null);
     // A draft identical to what is saved has nothing left to offer.
     if (stored !== null && !differs) writeDraft(draftKey, null);
@@ -383,15 +402,32 @@ export function ConfigurationEditor({
 
   const { groupStage, scoring, standings, qualification, knockout, draw } =
     configuration;
+  const orderingField = (
+    <SelectField
+      label="Urutan jadwal grup"
+      hint="Menentukan urutan main pertandingan grup (lawan tetap sama). Otomatis: per putaran lintas grup — putaran 1 semua grup dulu, lalu putaran 2, agar tim tidak main dua kali berturut-turut. Manual: setelah fase grup aktif, Anda menyusun urutannya sendiri di tab Babak & undian. Jadwal otomatis mengikuti urutan ini."
+      value={groupStage.orderingMethod}
+      values={fixtureOrderingMethodSchema.options}
+      onChange={(orderingMethod) =>
+        update("groupStage", { ...groupStage, orderingMethod })
+      }
+    />
+  );
 
   return (
     <div className="space-y-5">
       {draft ? (
-        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"
+        >
           <p className="min-w-0">
             <strong>Ada isian yang belum disimpan</strong> dari{" "}
-            {new Date(draft.savedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" })}.
-            Pulihkan untuk melanjutkan, lalu simpan.
+            {new Date(draft.savedAt).toLocaleString("id-ID", {
+              dateStyle: "medium",
+              timeStyle: "short",
+            })}
+            . Pulihkan untuk melanjutkan, lalu simpan.
           </p>
           <div className="flex gap-2">
             <Button
@@ -424,7 +460,13 @@ export function ConfigurationEditor({
         <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle className="flex items-center gap-2"><Settings2 aria-hidden="true" className="size-5 text-brand-700" />Format & aturan</CardTitle>
+              <CardTitle className="flex items-center gap-2">
+                <Settings2
+                  aria-hidden="true"
+                  className="size-5 text-brand-700"
+                />
+                Format & aturan
+              </CardTitle>
               <CardDescription className="mt-2 max-w-2xl leading-relaxed">
                 Tentukan alur pertandingan dan aturan kategori. Cek pratinjau
                 untuk melihat dampaknya sebelum menyimpan.
@@ -432,13 +474,23 @@ export function ConfigurationEditor({
             </div>
             <Badge variant="outline">Versi {configuration.version}</Badge>
           </div>
-          <ol aria-label="Langkah pengaturan" className="mt-5 grid gap-2 sm:grid-cols-3">
-            {["Pilih format", "Sesuaikan aturan", "Cek & simpan"].map((step, index) => (
-              <li key={step} className="flex items-center gap-3 rounded-xl border border-white bg-white/80 p-3 text-sm font-medium text-slate-700 shadow-sm">
-                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-800">{index + 1}</span>
-                {step}
-              </li>
-            ))}
+          <ol
+            aria-label="Langkah pengaturan"
+            className="mt-5 grid gap-2 sm:grid-cols-3"
+          >
+            {["Pilih format", "Sesuaikan aturan", "Cek & simpan"].map(
+              (step, index) => (
+                <li
+                  key={step}
+                  className="flex items-center gap-3 rounded-xl border border-white bg-white/80 p-3 text-sm font-medium text-slate-700 shadow-sm"
+                >
+                  <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-100 text-xs font-bold text-brand-800">
+                    {index + 1}
+                  </span>
+                  {step}
+                </li>
+              ),
+            )}
           </ol>
         </CardHeader>
         <CardContent className="space-y-6 p-4 sm:p-6">
@@ -463,7 +515,10 @@ export function ConfigurationEditor({
               <p className="text-sm font-semibold text-amber-900">
                 Bagian yang terkunci
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-amber-800">Aturan ini sudah digunakan oleh babak yang berjalan. Perubahan paksa membutuhkan alasan dan akan dicatat.</p>
+              <p className="mt-1 text-xs leading-relaxed text-amber-800">
+                Aturan ini sudah digunakan oleh babak yang berjalan. Perubahan
+                paksa membutuhkan alasan dan akan dicatat.
+              </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 {[...locked].map((section) => (
                   <Badge key={section} variant="outline">
@@ -530,7 +585,15 @@ export function ConfigurationEditor({
                       <span className="mt-2 block text-xs leading-relaxed text-slate-600">
                         {option.description}
                       </span>
-                      {selected && <span aria-hidden="true" className="mt-3 inline-flex items-center gap-1 rounded-full bg-brand-100 px-2 py-1 text-xs font-semibold text-brand-800"><Check className="size-3" />Dipilih</span>}
+                      {selected && (
+                        <span
+                          aria-hidden="true"
+                          className="mt-3 inline-flex items-center gap-1 rounded-full bg-brand-100 px-2 py-1 text-xs font-semibold text-brand-800"
+                        >
+                          <Check className="size-3" />
+                          Dipilih
+                        </span>
+                      )}
                     </span>
                   </label>
                 );
@@ -582,18 +645,20 @@ export function ConfigurationEditor({
                     update("groupStage", { ...groupStage, groupSizePolicy })
                   }
                 />
-                <SelectField
-                  label="Urutan jadwal grup"
-                  hint="Menentukan urutan main pertandingan grup (lawan tetap sama). Otomatis: per putaran lintas grup — putaran 1 semua grup dulu, lalu putaran 2, agar tim tidak main dua kali berturut-turut. Manual: setelah fase grup aktif, Anda menyusun urutannya sendiri di tab Babak &amp; undian. Jadwal otomatis mengikuti urutan ini."
-                  value={groupStage.orderingMethod}
-                  values={fixtureOrderingMethodSchema.options}
-                  onChange={(orderingMethod) =>
-                    update("groupStage", { ...groupStage, orderingMethod })
-                  }
-                />
+                {disabled("groupStage") ? null : orderingField}
               </Grid>
             </ConfigSection>
           )}
+          {/* Play order is a scheduling choice, so it stays open while the group stage runs. */}
+          {format !== null && hasGroups && disabled("groupStage") ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-5">
+              <div className="max-w-md">{orderingField}</div>
+              <p className="mt-2 text-xs leading-relaxed text-slate-500">
+                Bisa diubah kapan saja, juga setelah undian. Kembali ke Otomatis langsung menyusun ulang nomor partai per
+                putaran; jalankan lagi Jadwalkan otomatis di halaman Pertandingan agar jam ikut berubah.
+              </p>
+            </div>
+          ) : null}
           {format !== null && category.teamMatchFormat !== "RELAY" && (
             <ConfigSection
               title="Penilaian"
@@ -928,7 +993,8 @@ export function ConfigurationEditor({
               ) : null}
               {draw.method === "MANUAL" ? (
                 <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
-                  Undian manual: Anda menempatkan setiap tim ke grup di tab Babak &amp; undian. Unggulan dan pemisahan klub tidak dipakai.
+                  Undian manual: Anda menempatkan setiap tim ke grup di tab
+                  Babak &amp; undian. Unggulan dan pemisahan klub tidak dipakai.
                 </p>
               ) : (
                 <BooleanField
@@ -949,7 +1015,11 @@ export function ConfigurationEditor({
           <div className="space-y-5 rounded-2xl border border-brand-200 bg-brand-50/50 p-4 sm:p-5">
             <div>
               <p className="flex items-center gap-2 text-base font-semibold text-slate-900">
-                <ClipboardCheck aria-hidden="true" className="size-5 text-brand-700" />Cek & pratinjau
+                <ClipboardCheck
+                  aria-hidden="true"
+                  className="size-5 text-brand-700"
+                />
+                Cek & pratinjau
               </p>
               <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-600">
                 Masukkan jumlah tim untuk melihat pembagian grup, tim lolos,
@@ -988,8 +1058,13 @@ export function ConfigurationEditor({
             {validationResult && <ValidationPlan result={validationResult} />}
             <div className="flex flex-col gap-4 border-t border-brand-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <p className="text-sm font-semibold text-slate-900">Simpan aturan kategori</p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">Pastikan format dan aturan sudah sesuai sebelum melanjutkan ke babak & undian.</p>
+                <p className="text-sm font-semibold text-slate-900">
+                  Simpan aturan kategori
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                  Pastikan format dan aturan sudah sesuai sebelum melanjutkan ke
+                  babak & undian.
+                </p>
               </div>
               {overrideMode ? (
                 <ConfirmAction
@@ -1037,20 +1112,34 @@ function ConfigSection({
   return (
     <fieldset
       disabled={locked}
-      className={cn("min-w-0 space-y-5 rounded-2xl border p-4 shadow-sm sm:p-5", locked ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white")}
+      className={cn(
+        "min-w-0 space-y-5 rounded-2xl border p-4 shadow-sm sm:p-5",
+        locked ? "border-slate-200 bg-slate-50" : "border-slate-200 bg-white",
+      )}
     >
       <legend className="px-2 text-base font-bold text-slate-900">
         {title}
-        {locked && <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 align-middle text-xs font-medium text-slate-600"><LockKeyhole aria-hidden="true" className="size-3" />Terkunci</span>}
+        {locked && (
+          <span className="ml-2 inline-flex items-center gap-1 rounded-full bg-slate-200 px-2 py-1 align-middle text-xs font-medium text-slate-600">
+            <LockKeyhole aria-hidden="true" className="size-3" />
+            Terkunci
+          </span>
+        )}
       </legend>
-      {description && <p className="border-b border-slate-100 pb-4 text-sm leading-relaxed text-slate-500">{description}</p>}
+      {description && (
+        <p className="border-b border-slate-100 pb-4 text-sm leading-relaxed text-slate-500">
+          {description}
+        </p>
+      )}
       {children}
     </fieldset>
   );
 }
 function Grid({ children }: { children: React.ReactNode }) {
   return (
-    <div className="grid gap-x-5 gap-y-5 md:grid-cols-2 xl:grid-cols-3">{children}</div>
+    <div className="grid gap-x-5 gap-y-5 md:grid-cols-2 xl:grid-cols-3">
+      {children}
+    </div>
   );
 }
 function NumberField({
@@ -1111,7 +1200,14 @@ function BooleanField({
   onChange: (value: boolean) => void;
 }) {
   return (
-    <div className={cn("rounded-xl border p-3 motion-safe:transition-colors", value ? "border-brand-200 bg-brand-50/60" : "border-slate-200 bg-slate-50/60")}>
+    <div
+      className={cn(
+        "rounded-xl border p-3 motion-safe:transition-colors",
+        value
+          ? "border-brand-200 bg-brand-50/60"
+          : "border-slate-200 bg-slate-50/60",
+      )}
+    >
       <label className="flex min-h-7 cursor-pointer items-center gap-3 text-sm font-medium text-slate-800">
         <input
           type="checkbox"
@@ -1121,7 +1217,11 @@ function BooleanField({
         />
         {label}
       </label>
-      {hint && <p className="ml-7 mt-1 text-xs leading-relaxed text-slate-600">{hint}</p>}
+      {hint && (
+        <p className="ml-7 mt-1 text-xs leading-relaxed text-slate-600">
+          {hint}
+        </p>
+      )}
     </div>
   );
 }
@@ -1174,7 +1274,9 @@ function OptionalNumberField({
         <input
           type="checkbox"
           checked={active}
-          onChange={(event) => onChange(event.target.checked ? fallback : undefined)}
+          onChange={(event) =>
+            onChange(event.target.checked ? fallback : undefined)
+          }
           aria-label={`Timpa ${label.toLowerCase()}`}
         />
         <Input
@@ -1257,7 +1359,8 @@ function RoundOverridesEditor({
   // Finals are what organisers usually lengthen, so a new row starts from the last
   // round without its own rules.
   const nextFree =
-    [...rounds].reverse().find((round) => !used.has(round.roundNumber))?.roundNumber ??
+    [...rounds].reverse().find((round) => !used.has(round.roundNumber))
+      ?.roundNumber ??
     overrides.reduce((max, row) => Math.max(max, row.roundNumber), 0) + 1;
   function addRow() {
     onChange([...overrides, { roundNumber: nextFree }]);
@@ -1277,15 +1380,19 @@ function RoundOverridesEditor({
           variant="outline"
           size="sm"
           onClick={addRow}
-          disabled={rounds.length > 0 && rounds.every((round) => used.has(round.roundNumber))}
+          disabled={
+            rounds.length > 0 &&
+            rounds.every((round) => used.has(round.roundNumber))
+          }
         >
           Tambah babak
         </Button>
       </div>
       <p className="text-xs text-slate-500">
-        Pilih babak yang aturannya berbeda, misalnya Semifinal dan Final dimainkan
-        best of 3 sementara babak awal 1 gim. Babak yang tidak ditambahkan di sini
-        memakai aturan penilaian di atas, begitu juga kolom yang tidak dicentang.
+        Pilih babak yang aturannya berbeda, misalnya Semifinal dan Final
+        dimainkan best of 3 sementara babak awal 1 gim. Babak yang tidak
+        ditambahkan di sini memakai aturan penilaian di atas, begitu juga kolom
+        yang tidak dicentang.
         {rounds.length > 0
           ? ` Dengan pengaturan sekarang, bagan gugur punya ${rounds.length} babak: ${rounds.map((round) => round.label.replace(/ \(babak \d+\)$/, "")).join(" → ")}.`
           : " Daftar babak muncul setelah jumlah grup dan tim lolos (atau jumlah tim pada pratinjau) terisi."}
@@ -1304,18 +1411,25 @@ function RoundOverridesEditor({
             <select
               className={selectClassName}
               value={row.roundNumber}
-              onChange={(event) => updateRow(index, { roundNumber: Number(event.target.value) })}
+              onChange={(event) =>
+                updateRow(index, { roundNumber: Number(event.target.value) })
+              }
             >
               {rounds.map((round) => (
                 <option
                   key={round.roundNumber}
                   value={round.roundNumber}
-                  disabled={round.roundNumber !== row.roundNumber && used.has(round.roundNumber)}
+                  disabled={
+                    round.roundNumber !== row.roundNumber &&
+                    used.has(round.roundNumber)
+                  }
                 >
                   {round.label}
                 </option>
               ))}
-              {rounds.some((round) => round.roundNumber === row.roundNumber) ? null : (
+              {rounds.some(
+                (round) => round.roundNumber === row.roundNumber,
+              ) ? null : (
                 <option value={row.roundNumber}>
                   Babak {row.roundNumber} (tidak ada di bagan sekarang)
                 </option>
@@ -1384,7 +1498,12 @@ function TieBreakerField({
           return (
             <label
               key={item}
-              className={cn("flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs motion-safe:transition-colors", position !== -1 ? "border-brand-200 bg-brand-50 text-brand-950" : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50")}
+              className={cn(
+                "flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs motion-safe:transition-colors",
+                position !== -1
+                  ? "border-brand-200 bg-brand-50 text-brand-950"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+              )}
             >
               <input
                 type="checkbox"
@@ -1413,7 +1532,13 @@ function TieBreakerField({
 }
 function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
   return (
-    <Card role="status" className={cn("rounded-2xl shadow-sm", result.valid ? "border-brand-200" : "border-red-200")}>
+    <Card
+      role="status"
+      className={cn(
+        "rounded-2xl shadow-sm",
+        result.valid ? "border-brand-200" : "border-red-200",
+      )}
+    >
       <CardHeader>
         <CardTitle>
           {result.valid ? "Pengaturan valid" : "Pengaturan perlu diperbaiki"}
@@ -1448,12 +1573,17 @@ function ValidationPlan({ result }: { result: ConfigurationValidationResult }) {
             key={`${issue.field}-${issue.message}`}
             className="mt-3 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800"
           >
-            <span className="font-semibold">Perlu diperbaiki: </span>{issue.message}
+            <span className="font-semibold">Perlu diperbaiki: </span>
+            {issue.message}
           </p>
         ))}
         {result.warnings.map((issue) => (
-          <p key={`${issue.field}-${issue.message}`} className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            <span className="font-semibold">Perhatian: </span>{issue.message}
+          <p
+            key={`${issue.field}-${issue.message}`}
+            className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900"
+          >
+            <span className="font-semibold">Perhatian: </span>
+            {issue.message}
           </p>
         ))}
       </CardContent>
@@ -1464,7 +1594,9 @@ function Plan({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="min-w-0 rounded-xl border border-slate-100 bg-slate-50 p-3 sm:p-4">
       <p className="text-xs text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-xl font-bold tabular-nums text-slate-900">{value}</p>
+      <p className="mt-1 break-words text-xl font-bold tabular-nums text-slate-900">
+        {value}
+      </p>
     </div>
   );
 }

@@ -118,6 +118,26 @@ describe('planSchedule', () => {
     expect(offsets.slice(0, 6)).toEqual([0, 30, 180, 210, 1740, 1770]);
   });
 
+  it('plays each category only in the sessions it is given', () => {
+    const dayTwo = START + 1440 * MIN;
+    const sessions = [
+      { startMs: START, endMs: START + 600 * MIN, categoryIds: ['E'] },
+      { startMs: dayTwo, endMs: dayTwo + 600 * MIN, categoryIds: ['D'] },
+    ];
+    const result = planSchedule(base({ matches: [...group('D', 'd'), ...group('E', 'e')], categoryIds: ['D', 'E'], sessions, courtIds: ['k1', 'k2'] }));
+    expect(result.unplaced).toEqual([]);
+    for (const slot of result.assignments) {
+      expect(slot.matchId.startsWith('e-') ? slot.startMs < dayTwo : slot.startMs >= dayTwo).toBe(true);
+    }
+  });
+
+  it('shares a session between the categories given to it', () => {
+    const sessions = [{ startMs: START, endMs: START + 600 * MIN, categoryIds: ['D', 'E'] }];
+    const result = planSchedule(base({ matches: [...group('D', 'd'), ...group('E', 'e')], categoryIds: ['D', 'E'], sessions, mode: 'INTERLEAVED' }));
+    expect(result.unplaced).toEqual([]);
+    expect(result.assignments.slice(0, 2).map((slot) => slot.matchId)).toEqual(['d-m1', 'e-m1']);
+  });
+
   it('leaves what does not fit in the sessions unplaced', () => {
     const result = planSchedule(base({ matches: group('C', 'a'), courtIds: ['k1'], restSlots: 0, sessions: [{ startMs: START, endMs: START + 90 * MIN }] }));
     expect(result.assignments).toHaveLength(3);

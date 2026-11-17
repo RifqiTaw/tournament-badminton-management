@@ -320,7 +320,7 @@ export function TournamentHero({
           <Button asChild variant="outline" size="sm" className="min-h-11 gap-2 rounded-xl border-brand-200 bg-white text-brand-800 shadow-sm hover:bg-brand-50">
             <Link href="/tournaments">
               <ArrowLeft aria-hidden="true" className="size-4" />
-              Kembali ke turnamen
+              Kembali
             </Link>
           </Button>
           <StatusBadge status={tournament.status} />

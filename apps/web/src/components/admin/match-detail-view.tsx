@@ -10,7 +10,7 @@ import {
   type MatchSummary,
 } from "@tournament/contracts";
 import { AlertTriangle, CalendarDays, ClipboardList, Save, Swords, Trophy } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { RelayPanel } from "@/components/relay-panel";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
@@ -115,18 +115,23 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
     teamKind ? undefined : resource.data?.match.revision,
   );
   const mutation = useAdminMutation();
-  const [courtId, setCourtId] = useState("");
-  const [scheduledAt, setScheduledAt] = useState("");
-  useEffect(() => {
-    if (resource.data) {
-      setCourtId(resource.data.match.courtId ?? "");
-      setScheduledAt(
-        resource.data.match.scheduledAt
-          ? toLocalInput(resource.data.match.scheduledAt)
-          : "",
-      );
-    }
-  }, [resource.data]);
+  // The form shows the stored schedule until the organiser edits it, and only what they
+  // edited is kept. Drafts are dropped when this match's stored schedule itself changes
+  // (a save, or another organiser) — not on the reloads any match in the tournament can
+  // trigger, which would wipe a time still being typed.
+  const storedCourtId = resource.data?.match.courtId ?? "";
+  const storedScheduledAt = resource.data?.match.scheduledAt ?? null;
+  const [courtDraft, setCourtId] = useState<string | null>(null);
+  const [timeDraft, setScheduledAt] = useState<string | null>(null);
+  const storedKey = `${matchId}|${storedCourtId}|${storedScheduledAt ?? ""}`;
+  const [seenKey, setSeenKey] = useState(storedKey);
+  if (seenKey !== storedKey) {
+    setSeenKey(storedKey);
+    setCourtId(null);
+    setScheduledAt(null);
+  }
+  const courtId = courtDraft ?? storedCourtId;
+  const scheduledAt = timeDraft ?? (storedScheduledAt ? toLocalInput(storedScheduledAt) : "");
   if (!resource.data)
     return resource.error ? (
       <ErrorState description={errorMessage(resource.error)} />
