@@ -4,6 +4,7 @@ import type { BracketSlot, BracketView, MatchSummary } from '@tournament/contrac
 import { Check, GitBranch, Medal, Trophy } from 'lucide-react';
 import Link from 'next/link';
 
+import { DownloadLink } from '@/components/admin/download-link';
 import { errorMessage } from '@/components/admin/feedback';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -57,7 +58,10 @@ export function BracketAdminView({ api, categoryId, hasKnockout = true }: { api:
     <div className="rounded-3xl bg-slate-950 p-5 text-white shadow-sm sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <h2 className="flex items-center gap-3 text-xl font-bold"><GitBranch aria-hidden="true" className="size-6 text-brand-300" />Perjalanan menuju juara</h2>
-        <Badge className="bg-white/10 text-white">{view.bracket.size} posisi</Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge className="bg-white/10 text-white">{view.bracket.size} posisi</Badge>
+          <DownloadLink href={`/print/categories/${categoryId}/bracket`} label="Unduh / cetak bagan" />
+        </div>
       </div>
       <p className="mt-2 text-sm text-slate-300">{played} dari {view.matches.length} pertandingan selesai</p>
       <div role="progressbar" aria-label="Pertandingan selesai" aria-valuenow={played} aria-valuemin={0} aria-valuemax={Math.max(1, view.matches.length)} className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-brand-400 motion-safe:transition-all" style={{ width: view.matches.length ? (played / view.matches.length * 100) + '%' : '0%' }} /></div>

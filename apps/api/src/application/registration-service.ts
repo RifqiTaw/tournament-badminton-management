@@ -450,12 +450,30 @@ export function createRegistrationService(context: ApplicationContext) {
       const matchRows = await context.db.select().from(matches).where(and(or(eq(matches.homeTeamId, id), eq(matches.awayTeamId, id)), ne(matches.kind, 'RUBBER')));
       const cancelledRubberIds: string[] = [];
       const team: Team = { id: teamRow.id, displayName: teamRow.displayName, status: teamRow.status, ...(teamRow.seed === null ? {} : { seed: teamRow.seed }), ...(teamRow.clubName === null ? {} : { clubName: teamRow.clubName }) };
-      const plan = unwrapDomain(planWithdrawal({ team, matches: matchRows.map((row) => domainMatch(row)), policy: WithdrawalPolicy.KEEP_PLAYED_RESULTS }));
+      const voidGroupResults = input.groupResults === 'VOID';
+      const plan = unwrapDomain(planWithdrawal({ team, matches: matchRows.map((row) => domainMatch(row)), policy: voidGroupResults ? WithdrawalPolicy.VOID_ALL_RESULTS : WithdrawalPolicy.KEEP_PLAYED_RESULTS }));
       const category = await loadCategory(teamRow.categoryId);
       if (category.teamMatchFormat === 'RELAY' && plan.matchesToWalkover.length > 0) fail('INVALID_TEAM_STATE', 'Selesaikan pertandingan estafet melalui walkover atau mundur sebelum menarik skuad');
+      if (plan.matchesVoided.length > 0) {
+        // Relay results are locked once final (they feed advancement atomically), so a relay
+        // squad's group results cannot be removed.
+        if (category.teamMatchFormat === 'RELAY') fail('INVALID_TEAM_STATE', 'Hasil grup kategori estafet tidak bisa dihapus. Selesaikan pertandingannya melalui walkover atau mundur');
+        // Once the group stage is complete the qualifiers are fixed, so its results are history.
+        const stageIds = [...new Set(matchRows.filter((row) => plan.matchesVoided.includes(row.id)).map((row) => row.stageId))];
+        const closed = await context.db.select({ id: stages.id }).from(stages).where(and(inArray(stages.id, stageIds), eq(stages.status, 'COMPLETED'))).limit(1);
+        if (closed.length > 0) fail('INVALID_TEAM_STATE', 'Fase grup sudah selesai, hasilnya tidak bisa dihapus. Pilih "Pertahankan hasil" agar sisa pertandingan menjadi walkover');
+      }
       await context.db.transaction(async (transaction) => {
         const status = disqualify ? TeamStatus.DISQUALIFIED : TeamStatus.WITHDRAWN;
+        const nowIso = context.now().toISOString();
         await transaction.update(teams).set({ status, withdrawnAt: context.now().toISOString(), withdrawalReason: input.reason, updatedAt: context.now().toISOString() }).where(eq(teams.id, id));
+        // What each voided match held, kept in the audit entry: the row itself is cleared so
+        // nothing downstream can mistake it for a result (its game scores stay on file).
+        const voidedBefore = matchRows.filter((row) => plan.matchesVoided.includes(row.id)).map((row) => ({ id: row.id, status: row.status, resultType: row.resultType, winnerTeamId: row.winnerTeamId, homeSetsWon: row.homeSetsWon, awaySetsWon: row.awaySetsWon, homeRubbersWon: row.homeRubbersWon, awayRubbersWon: row.awayRubbersWon }));
+        for (const matchId of plan.matchesVoided) {
+          const voided = await transaction.update(matches).set({ status: MatchStatus.CANCELLED, resultType: null, winnerTeamId: null, walkoverAgainstTeamId: null, retiredTeamId: null, homeSetsWon: 0, awaySetsWon: 0, homeRubbersWon: 0, awayRubbersWon: 0, completedAt: nowIso, updatedAt: nowIso, revision: sql`${matches.revision} + 1` }).where(eq(matches.id, matchId)).returning({ kind: matches.kind });
+          if (voided[0]?.kind === 'TIE') cancelledRubberIds.push(...await cancelRubbers(transaction, matchId, ['SCHEDULED', 'READY', 'IN_PROGRESS', 'COMPLETED'], nowIso));
+        }
         for (const item of plan.matchesToWalkover) {
           const changed = await transaction.update(matches).set({ status: MatchStatus.COMPLETED, resultType: 'WALKOVER', winnerTeamId: item.winnerTeamId, walkoverAgainstTeamId: item.walkoverAgainstTeamId, completedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, item.matchId)).returning();
           const match = changed[0];
@@ -484,14 +502,15 @@ export function createRegistrationService(context: ApplicationContext) {
           }
         }
         await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, teamRow.categoryId));
-        await writeAudit(context, transaction, actor, { action: disqualify ? 'DISQUALIFY' : 'WITHDRAW', entityType: 'TEAM', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: teamRow, afterState: { status, plan }, reason: input.reason, requestId });
+        await writeAudit(context, transaction, actor, { action: disqualify ? 'DISQUALIFY' : 'WITHDRAW', entityType: 'TEAM', entityId: id, tournamentId: category.tournamentId, categoryId: category.id, beforeState: voidedBefore.length === 0 ? teamRow : { team: teamRow, voidedMatches: voidedBefore }, afterState: { status, plan }, reason: input.reason, requestId });
       });
-      await Promise.all([...plan.matchesToWalkover.map((match) => match.matchId), ...cancelledRubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      await Promise.all([...plan.matchesToWalkover.map((match) => match.matchId), ...plan.matchesVoided, ...cancelledRubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
       await context.realtime.categoryChanged(teamRow.categoryId);
       return {
         teamId: id,
         matchesToWalkover: plan.matchesToWalkover,
         matchesLeftUnchanged: plan.matchesLeftUnchanged,
+        matchesVoided: plan.matchesVoided,
         warnings: plan.warnings.map((warning) => ({ code: warning.code, message: warning.message })),
       };
     },

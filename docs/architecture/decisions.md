@@ -297,15 +297,16 @@ scope for V1 and noted as such.
 
 **Decision.** Default `KEEP_PLAYED_RESULTS`: completed matches stand; remaining matches become
 walkovers to the opponents; the team stays in the table marked `WITHDRAWN` and cannot qualify.
-`VOID_ALL_RESULTS` is defined as a configuration option but **not implemented in V1**.
+`VOID_ALL_RESULTS` — the BWF group-stage rule — is an opt-in the admin picks per withdrawal
+(implemented after V1; see tournament-lifecycle.md §8.1).
 
 **Alternatives.** Void everything — arguably fairer, but retroactively changes opponents' records and
 can rewrite an already-published standings table mid-event.
 
 **Consequences.** Published results stay stable and the schedule is unaffected. Known asymmetry:
 teams that played the withdrawn team before it withdrew have a real result, while later opponents get
-a walkover. Because standings are derived, adding `VOID_ALL_RESULTS` later is a filter change, not a
-migration.
+a walkover. Because standings are derived, `VOID_ALL_RESULTS` needed no migration: voiding a group
+match is cancelling it, which standings already ignore.
 
 ---
 
@@ -427,7 +428,7 @@ These are **not** decided for V1 and are tracked deliberately:
 |---|---|---|
 | D-1 | Multi-tenancy / organisations | Single-organisation. `Tournament` has no `organisationId`; adding one later is a migration |
 | D-2 | Detailed court scheduling (rest time, conflict optimisation) | V1 assigns courts round-robin; an optimiser is a later concern |
-| D-3 | `VOID_ALL_RESULTS` withdrawal policy | Defined, not implemented ([ADR-015](#adr-015)) |
+| D-3 | `VOID_ALL_RESULTS` withdrawal policy | Implemented as an opt-in for group results ([ADR-015](#adr-015)) |
 | D-4 | Preliminary round bracket sizing | Enum reserved, not implemented ([ADR-008](#adr-008)) |
 | D-5 | Offline scoring with local queue and sync | Out of scope; would need a conflict model beyond revisions |
 | D-6 | Public self-registration and payments | Out of scope ([ADR-022](#adr-022)) |

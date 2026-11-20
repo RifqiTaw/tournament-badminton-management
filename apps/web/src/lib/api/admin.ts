@@ -41,6 +41,7 @@ import {
   type CreateTournamentRequest,
   type ExecuteDrawRequest,
   type GenerateBracketRequest,
+  type GroupResultsPolicy,
   type ListMatchesQuery,
   type ListRegistrationsQuery,
   type RecordTieBreakRequest,
@@ -463,6 +464,8 @@ export const adminApi = {
       id: string,
       reason: string,
       disqualify = false,
+      /** "VOID" removes every group-stage result of the team (BWF rule); default keeps them. */
+      groupResults: GroupResultsPolicy = "KEEP",
     ) =>
       (
         await api.request(
@@ -470,7 +473,7 @@ export const adminApi = {
           withdrawalPlanSchema,
           {
             method: "POST",
-            body: { reason },
+            body: groupResults === "VOID" ? { reason, groupResults } : { reason },
             headers: idempotentHeaders(),
             auth: true,
           },

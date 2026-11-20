@@ -1291,6 +1291,28 @@ describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
     expect(rows.find((row) => row.teamId === home.id)).toMatchObject({ wins: 1, setsWon: 0 });
   });
 
+  it('removes a withdrawing squad\'s tie and all its rubbers, played ones included, when group results are voided', async () => {
+    const { headers, communityId } = await organiser('ties-withdraw-void@example.test');
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const rubbers = await rubbersOf(headers, tie.id);
+    await lineUpDistinct(headers, rubbers, home, away);
+    await playRubber(headers, rubbers[0]!.id, 'AWAY');
+
+    const response = await request(app).post(`/api/v1/admin/teams/${away.id}/withdraw`).set(headers).send({ reason: 'Skuad mengundurkan diri', groupResults: 'VOID' });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.data).toMatchObject({ matchesVoided: [tie.id], matchesToWalkover: [] });
+    // No walkover and no winner: the tie never happened, and neither did the rubber already played.
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'CANCELLED', resultType: null, winnerTeamId: null, homeRubbersWon: 0, awayRubbersWon: 0 });
+    expect((await rubbersOf(headers, tie.id)).map((rubber) => rubber.status)).toEqual(['CANCELLED', 'CANCELLED', 'CANCELLED']);
+    const rows = (await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers)).body.data.tables[0].rows as Array<{ teamId: string; wins: number; played: number; setsWon: number }>;
+    expect(rows.find((row) => row.teamId === home.id)).toMatchObject({ played: 0, wins: 0, setsWon: 0 });
+  });
+
   it('gives rubbers their tie\'s schedule and tells scorers where the tie stands and who is on court', async () => {
     const { headers, communityId, userId } = await organiser('ties-scorer@example.test');
     const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2 });
@@ -2677,5 +2699,107 @@ describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
     let second = await details(f.auth, semis[1]!.id); second = await play(f.auth, second, lineup(second)); second = await play(f.auth, second, { type: 'POINT', side: 'HOME' }); second = await play(f.auth, second, { type: 'RETIRE', side: 'HOME' });
     expect(second).toMatchObject({ resultType: 'RETIREMENT', winnerTeamId: second.awayTeamId, relay: { homeScore: 1, awayScore: 0 } });
     expect((await command(f.auth, second, lineup(second))).status).toBe(409);
+  });
+});
+
+describe('withdrawal and group results', () => {
+  /** One group of four teams (top two advance), drawn and active. */
+  async function activeGroupOfFour(slug: string) {
+    const admin = await seedMember('ADMIN', `${slug}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: slug, slug, communityId: admin.communityId });
+    const tournamentId = tournament.body.data.id as string;
+    const base = twoTeamConfiguration();
+    const configuration = {
+      ...base,
+      groupStage: { ...base.groupStage, teamsPerGroup: 4 },
+      qualification: { ...base.qualification, topNPerGroup: 2 },
+    };
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Open', code: 'O', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', minTeams: 4, configuration });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    const categoryId = category.body.data.id as string;
+    const teamIds: [string, string, string, string] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    await connection.db.insert(teams).values(teamIds.map((id, index) => ({ id, categoryId, displayName: `Tim ${index + 1}` })));
+    const plan = await request(app).post(`/api/v1/admin/categories/${categoryId}/stages`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({});
+    const groupStage = (plan.body.data as Array<{ id: string; type: string }>).find((stage) => stage.type === 'GROUP')!;
+    const activated = await request(app).post(`/api/v1/admin/stages/${groupStage.id}/activate`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ drawSeed: 7 });
+    expect(activated.status, JSON.stringify(activated.body)).toBe(200);
+
+    type Fixture = { id: string; homeTeamId: string; awayTeamId: string; status: string; winnerTeamId: string | null; resultType: string | null };
+    const fixtures = async () => (await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as Fixture[];
+    const between = async (a: string, b: string) =>
+      (await fixtures()).find((match) => (match.homeTeamId === a && match.awayTeamId === b) || (match.homeTeamId === b && match.awayTeamId === a))!;
+    /** Records a finished match straight in the database: scoring itself is covered elsewhere. */
+    const finish = async (a: string, b: string, winnerTeamId: string) => {
+      await connection.db.update(matches).set({ status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId, homeSetsWon: 2, awaySetsWon: 0, completedAt: new Date().toISOString() }).where(eq(matches.id, (await between(a, b)).id));
+    };
+    const rows = async () => (await request(app).get(`/api/v1/admin/categories/${categoryId}/standings`).set(headers)).body.data.tables[0].rows as Array<{ teamId: string; rank: number; played: number; wins: number; teamStatus: string }>;
+    const withdraw = (teamId: string, body: Record<string, unknown> = {}) =>
+      request(app).post(`/api/v1/admin/teams/${teamId}/withdraw`).set(headers).send({ reason: 'Cedera, tidak bisa lanjut', ...body });
+    return { headers, categoryId, tournamentId, groupStageId: groupStage.id, teamIds, fixtures, between, finish, rows, withdraw };
+  }
+
+  it('keeps played results by default: the leaver stays in the table with what they played', async () => {
+    const { teamIds: [a, b, c, d], finish, rows, withdraw } = await activeGroupOfFour('withdraw-keep');
+    await finish(a, d, a);
+    const response = await withdraw(d);
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.data.matchesVoided).toEqual([]);
+    expect(response.body.data.matchesToWalkover).toHaveLength(2); // d's two unplayed matches
+    const table = await rows();
+    // a keeps the win over d; b and c are each awarded a walkover against d.
+    expect([a, b, c].map((id) => table.find((row) => row.teamId === id)!.wins)).toEqual([1, 1, 1]);
+    expect(table.find((row) => row.teamId === d)).toMatchObject({ played: 3, wins: 0, teamStatus: 'WITHDRAWN' });
+  });
+
+  it('removes every group result of the leaver when asked to, as BWF does', async () => {
+    const { teamIds: [a, b, c, d], tournamentId, fixtures, finish, rows, withdraw, headers } = await activeGroupOfFour('withdraw-void');
+    await finish(a, d, d); // the leaver beat a before leaving
+    await finish(a, b, a);
+    await finish(b, c, b);
+
+    const response = await withdraw(d, { groupResults: 'VOID' });
+    expect(response.status, JSON.stringify(response.body)).toBe(200);
+    expect(response.body.data.matchesVoided).toHaveLength(3); // the played one and both unplayed
+    expect(response.body.data.matchesToWalkover).toEqual([]);
+    expect(response.body.data.warnings.map((warning: { code: string }) => warning.code)).toContain('GROUP_RESULTS_VOIDED');
+
+    // d's win over a no longer exists, and nobody is awarded a walkover against d.
+    for (const match of (await fixtures()).filter((candidate) => candidate.homeTeamId === d || candidate.awayTeamId === d)) {
+      expect(match).toMatchObject({ status: 'CANCELLED', winnerTeamId: null, resultType: null });
+    }
+    const table = await rows();
+    const row = (id: string) => table.find((entry) => entry.teamId === id)!;
+    expect([row(a).wins, row(b).wins, row(c).wins]).toEqual([1, 1, 0]);
+    expect([row(a).played, row(b).played, row(c).played]).toEqual([1, 2, 1]);
+    expect(row(d)).toMatchObject({ played: 0, rank: 4, teamStatus: 'WITHDRAWN' });
+
+    // The audit entry keeps what was removed.
+    const audit = await request(app).get('/api/v1/admin/audit').query({ tournamentId }).set(headers);
+    expect(audit.status, JSON.stringify(audit.body)).toBe(200);
+    const entry = (audit.body.data as Array<{ action: string; beforeState: { voidedMatches?: Array<{ winnerTeamId: string | null }> } | null }>).find((item) => item.action === 'WITHDRAW');
+    expect(entry?.beforeState?.voidedMatches).toHaveLength(3);
+    expect(entry?.beforeState?.voidedMatches?.filter((match) => match.winnerTeamId === d)).toHaveLength(1);
+  });
+
+  it('lets the group finish without the leaver', async () => {
+    const { groupStageId, headers, teamIds: [a, b, c, d], finish, withdraw } = await activeGroupOfFour('withdraw-complete');
+    expect((await withdraw(d, { groupResults: 'VOID' })).status).toBe(200);
+    await finish(a, b, a);
+    await finish(a, c, a);
+    await finish(b, c, b);
+    const done = await request(app).post(`/api/v1/admin/stages/${groupStageId}/complete`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({});
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  });
+
+  it('refuses to remove results once the group stage is complete', async () => {
+    const { groupStageId, teamIds: [a, b, c, d], finish, withdraw } = await activeGroupOfFour('withdraw-closed');
+    for (const [home, away] of [[a, b], [a, c], [a, d], [b, c], [b, d], [c, d]] as const) await finish(home, away, home);
+    await connection.db.update(stages).set({ status: 'COMPLETED' }).where(eq(stages.id, groupStageId));
+    const refused = await withdraw(d, { groupResults: 'VOID' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('INVALID_TEAM_STATE');
+    // Nothing changed: the team is still active and its results stand.
+    expect((await connection.db.select().from(teams).where(eq(teams.id, d)))[0]?.status).toBe('ACTIVE');
   });
 });

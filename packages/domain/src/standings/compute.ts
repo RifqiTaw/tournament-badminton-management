@@ -58,7 +58,16 @@ export function computeStandings(input: StandingsInput): StandingsTable {
     return usesMatchPoints ? row.matchPoints : row.wins;
   };
 
-  const orderedByPrimary = sorted(teamIds, (a, b) => primaryOf(b) - primaryOf(a));
+  // A withdrawn or disqualified team whose results were all removed (the BWF group-stage
+  // rule) has nothing to rank by. It goes below everyone, one row each, so it can never
+  // share a rank with a real team or hold up the qualification cut-off.
+  const hasNoResults = (teamId: TeamId): boolean =>
+    (teamsById.get(teamId)?.status ?? TeamStatus.ACTIVE) !== TeamStatus.ACTIVE &&
+    (totals.get(teamId)?.played ?? 0) === 0;
+  const trailingTeamIds = teamIds.filter(hasNoResults);
+  const rankedTeamIds = teamIds.filter((teamId) => !hasNoResults(teamId));
+
+  const orderedByPrimary = sorted(rankedTeamIds, (a, b) => primaryOf(b) - primaryOf(a));
   const primaryBlocks: TeamId[][] = [];
   let currentPrimary: number | null = null;
   for (const teamId of orderedByPrimary) {
@@ -76,6 +85,7 @@ export function computeStandings(input: StandingsInput): StandingsTable {
   for (const block of primaryBlocks) {
     resolved.push(...resolveBlock(block, 0, standingsRules.tieBreakers, context, decisions));
   }
+  for (const teamId of trailingTeamIds) resolved.push([teamId]);
 
   // Step 4-5: assign ranks and mark any block that is still tied.
   const isComplete = matches.every(isTerminal);

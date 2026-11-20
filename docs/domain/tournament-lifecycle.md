@@ -222,10 +222,18 @@ Withdrawal should cost the withdrawing team its place, not reshape the tournamen
 The withdrawn team still appears in the published table with its real record and a `WITHDRAWN`
 marker; only its `qualificationStatus` is forced to `ELIMINATED`.
 
-The alternative policy `VOID_ALL_RESULTS` (expunge every result involving the team) is documented as
-a configuration option but **is not implemented in V1**. It is the fairer option in principle and the
-more disruptive one in practice; adding it later requires only a standings filter, because standings
-are derived.
+**Opt-in: `VOID_ALL_RESULTS` (the BWF group-stage rule).** The admin may instead choose, per
+withdrawal or disqualification, to remove every *group* result involving the team. Each of its group
+matches — played, scheduled or on court — is cancelled (`CANCELLED`, result cleared, rubbers of a
+team tie cancelled with it), so no opponent keeps a win over, or a walkover from, someone who left.
+Standings are derived, so nothing else changes: the leaver stays in the table marked `WITHDRAWN` with
+no record, ranked below every other team. What each cancelled match held is kept in the audit entry
+(`beforeState.voidedMatches`) and its game scores stay on file.
+
+Limits, enforced by the API: it applies only while the group stage is not `COMPLETED` (afterwards the
+qualifiers are fixed, so its results are history), and not to relay categories (whose results are
+locked once final). Knockout matches are unaffected by the choice and still become walkovers. The
+default stays `KEEP_PLAYED_RESULTS`.
 
 **In the knockout stage** — the opponent advances by walkover. If a withdrawal occurs in a slot
 whose match is not yet `READY`, the opponent is propagated forward as soon as the slot resolves.

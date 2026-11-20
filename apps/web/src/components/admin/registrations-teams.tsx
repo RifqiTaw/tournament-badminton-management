@@ -415,6 +415,7 @@ export function RegistrationsTeams({
       <TeamsTable
         api={api}
         teams={data.teams}
+        hasGroupStage={category.configuration.groupStage.enabled}
         pending={mutation.pending}
         onChanged={() => resource.reload()}
         run={mutation.run}
@@ -731,12 +732,14 @@ function SquadRow({
 function TeamsTable({
   api,
   teams,
+  hasGroupStage,
   pending,
   onChanged,
   run,
 }: {
   api: ApiClient;
   teams: AdminTeam[];
+  hasGroupStage: boolean;
   pending: boolean;
   onChanged: () => Promise<unknown>;
   run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
@@ -767,6 +770,7 @@ function TeamsTable({
                 key={team.id}
                 api={api}
                 team={team}
+                hasGroupStage={hasGroupStage}
                 pending={pending}
                 onChanged={onChanged}
                 run={run}
@@ -779,15 +783,23 @@ function TeamsTable({
   );
 }
 
+/** The BWF group-stage rule: a leaver's group results are removed, not just forfeited. */
+const VOID_GROUP_RESULTS_OPTION = {
+  label: "Hapus semua hasil pertandingan grup tim ini (aturan BWF)",
+  hint: "Pertandingan fase grup tim ini dibatalkan, yang sudah dimainkan maupun belum, dan tidak dihitung di klasemen — lawan tidak mendapat kemenangan dari tim yang mundur. Pertandingan babak gugur tetap menjadi walkover. Tidak bisa dipakai setelah fase grup selesai.",
+};
+
 function TeamRow({
   api,
   team,
+  hasGroupStage,
   pending,
   onChanged,
   run,
 }: {
   api: ApiClient;
   team: AdminTeam;
+  hasGroupStage: boolean;
   pending: boolean;
   onChanged: () => Promise<unknown>;
   run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
@@ -814,13 +826,15 @@ function TeamRow({
       await onChanged();
     }
   }
-  async function remove(reason: string, disqualify: boolean) {
+  async function remove(reason: string, disqualify: boolean, voidGroupResults: boolean) {
     const result = await run(
-      () => adminApi.teams.withdraw(api, team.id, reason, disqualify),
+      () => adminApi.teams.withdraw(api, team.id, reason, disqualify, voidGroupResults ? "VOID" : "KEEP"),
       disqualify ? "Tim didiskualifikasi." : "Tim diundurkan.",
     );
     if (result) await onChanged();
   }
+  // Only a category with a group stage has group results to remove.
+  const voidOption = hasGroupStage ? VOID_GROUP_RESULTS_OPTION : undefined;
   return (
     <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm motion-safe:transition-shadow hover:shadow-md">
       <div className="flex flex-col justify-between gap-4 p-4 lg:flex-row lg:items-start sm:p-5">
@@ -862,9 +876,10 @@ function TeamRow({
             <ReasonAction
               label="Undurkan"
               title="Undurkan tim?"
-              description="Server akan menentukan pertandingan yang menjadi walkover."
+              description="Pertandingan yang belum dimainkan menjadi walkover untuk lawannya. Hasil yang sudah dimainkan tetap berlaku, kecuali Anda menghapusnya di bawah."
               pending={pending}
-              onConfirm={(reason) => remove(reason, false)}
+              option={voidOption}
+              onConfirm={(reason, voidGroupResults) => remove(reason, false, voidGroupResults)}
             />
           )}
           {team.status === "ACTIVE" && (
@@ -874,7 +889,8 @@ function TeamRow({
               description="Tindakan ini dicatat di log dan bisa memengaruhi jadwal pertandingan."
               variant="destructive"
               pending={pending}
-              onConfirm={(reason) => remove(reason, true)}
+              option={voidOption}
+              onConfirm={(reason, voidGroupResults) => remove(reason, true, voidGroupResults)}
             />
           )}
         </div>
