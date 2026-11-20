@@ -97,8 +97,15 @@ describe('tournament auto scheduling', () => {
     const dates = screen.getAllByLabelText(/tanggal/) as HTMLInputElement[];
     expect(dates.map((input) => input.value)).toEqual(['2026-12-01', '2026-12-02']);
 
-    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '07:00' } });
-    expect(screen.getByText(/harus setelah jam mulai/)).toBeInTheDocument();
+    // Shorter than one 30-minute match.
+    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '08:10' } });
+    expect(screen.getByText(/harus cukup untuk minimal satu pertandingan/)).toBeInTheDocument();
+    // An end time before the start runs past midnight (18:00–00:00), so it is accepted.
+    fireEvent.change(screen.getAllByLabelText('Mulai')[1]!, { target: { value: '18:00' } });
+    fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '00:00' } });
+    expect(screen.queryByText(/harus cukup untuk minimal satu pertandingan/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Lihat pratinjau/ })).toBeEnabled();
+    fireEvent.change(screen.getAllByLabelText('Mulai')[1]!, { target: { value: '08:00' } });
     fireEvent.change(screen.getAllByLabelText('Selesai')[1]!, { target: { value: '22:00' } });
     // Same date twice is a break, but the two sessions must not overlap.
     fireEvent.change(dates[1]!, { target: { value: '2026-12-01' } });

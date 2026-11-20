@@ -127,14 +127,130 @@ describe('team withdrawal', () => {
     if (!result.ok) expect(result.error.code).toBe('INVALID_TEAM_STATE');
   });
 
-  it('reports VOID_ALL_RESULTS as not implemented rather than doing it wrong', () => {
-    const result = planWithdrawal({
-      team: team('c'),
-      matches: [],
-      policy: WithdrawalPolicy.VOID_ALL_RESULTS,
+  describe('VOID_ALL_RESULTS (the BWF group-stage rule)', () => {
+    const grouped = { groupId: 'group-a' };
+
+    it('voids every group match of the team, played or not, instead of forfeiting it', () => {
+      const plan = unwrap(
+        planWithdrawal({
+          team: team('c'),
+          policy: WithdrawalPolicy.VOID_ALL_RESULTS,
+          matches: [
+            completedMatch('a', 'c', [set(1, 21, 15), set(2, 21, 15)], { id: 'played', ...grouped }),
+            scheduledMatch('c', 'b', { id: 'upcoming', ...grouped }),
+            scheduledMatch('c', 'd', { id: 'live', status: MatchStatus.IN_PROGRESS, ...grouped }),
+            scheduledMatch('a', 'b', { id: 'not-theirs', ...grouped }),
+          ],
+        }),
+      );
+
+      expect(plan.matchesVoided).toEqual(['played', 'upcoming', 'live']);
+      expect(plan.matchesToWalkover).toEqual([]);
+      expect(plan.matchesLeftUnchanged).toEqual([]);
+      expect(plan.warnings.map((warning) => warning.code)).toEqual(['GROUP_RESULTS_VOIDED']);
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error.code).toBe('UNSUPPORTED_STRATEGY');
+
+    it('still forfeits knockout matches and keeps knockout results', () => {
+      const plan = unwrap(
+        planWithdrawal({
+          team: team('c'),
+          policy: WithdrawalPolicy.VOID_ALL_RESULTS,
+          matches: [
+            scheduledMatch('c', 'b', { id: 'group-upcoming', ...grouped }),
+            completedMatch('c', 'a', [set(1, 21, 15), set(2, 21, 15)], { id: 'ko-played' }),
+            scheduledMatch('c', 'd', { id: 'ko-upcoming' }),
+          ],
+        }),
+      );
+
+      expect(plan.matchesVoided).toEqual(['group-upcoming']);
+      expect(plan.matchesLeftUnchanged).toEqual(['ko-played']);
+      expect(plan.matchesToWalkover).toEqual([
+        { matchId: 'ko-upcoming', walkoverAgainstTeamId: 'c', winnerTeamId: 'd' },
+      ]);
+      // Nothing was played in the group, so there is no group result to warn about.
+      expect(plan.warnings.map((warning) => warning.code)).not.toContain('GROUP_RESULTS_VOIDED');
+    });
+
+    it('leaves a group match that was already cancelled alone', () => {
+      const plan = unwrap(
+        planWithdrawal({
+          team: team('c'),
+          policy: WithdrawalPolicy.VOID_ALL_RESULTS,
+          matches: [scheduledMatch('c', 'b', { id: 'cancelled', status: MatchStatus.CANCELLED, ...grouped })],
+        }),
+      );
+      expect(plan.matchesVoided).toEqual([]);
+      expect(plan.matchesLeftUnchanged).toEqual(['cancelled']);
+    });
+
+    it('voids nothing under KEEP_PLAYED_RESULTS', () => {
+      const plan = unwrap(
+        planWithdrawal({
+          team: team('c'),
+          policy: WithdrawalPolicy.KEEP_PLAYED_RESULTS,
+          matches: [scheduledMatch('c', 'b', { id: 'upcoming', ...grouped })],
+        }),
+      );
+      expect(plan.matchesVoided).toEqual([]);
+      expect(plan.matchesToWalkover).toHaveLength(1);
+    });
+
+    it('removes the withdrawn team from everyone else’s record and ranks it last', () => {
+      // Four teams; d played a (and beat them) before leaving. With the result removed,
+      // a keeps no win over d, and d has no record to rank by.
+      const cancelled = (home: string, away: string) =>
+        scheduledMatch(home, away, { status: MatchStatus.CANCELLED, ...grouped });
+      const table = computeStandings({
+        groupId: 'group-a',
+        teams: [team('a'), team('b'), team('c'), team('d', { status: TeamStatus.WITHDRAWN })],
+        matches: [
+          completedMatch('a', 'b', [set(1, 21, 10), set(2, 21, 10)], grouped),
+          completedMatch('b', 'c', [set(1, 21, 10), set(2, 21, 10)], grouped),
+          completedMatch('c', 'a', [set(1, 21, 10), set(2, 21, 10)], grouped),
+          cancelled('d', 'a'),
+          cancelled('d', 'b'),
+          cancelled('d', 'c'),
+        ],
+        standingsRules: DEFAULT_STANDINGS,
+        topNPerGroup: 3,
+      });
+
+      const row = (id: string) => table.rows.find((candidate) => candidate.teamId === id)!;
+      // a, b, c each beat one of the other two; d's matches count for nobody.
+      expect([row('a').wins, row('b').wins, row('c').wins]).toEqual([1, 1, 1]);
+      expect([row('a').played, row('b').played, row('c').played]).toEqual([2, 2, 2]);
+      expect(row('d')).toMatchObject({ played: 0, rank: 4, isTied: false, qualificationStatus: 'ELIMINATED' });
+      expect(table.isComplete).toBe(true);
+      // The three-way tie for first is real, and d's last place does not add to it.
+      expect(table.unresolvedTies).toHaveLength(1);
+      expect([...table.unresolvedTies[0]!.teamIds].sort()).toEqual(['a', 'b', 'c']);
+    });
+
+    it('does not let two voided teams hold up the qualification cut-off', () => {
+      const table = computeStandings({
+        groupId: 'group-a',
+        teams: [
+          team('a'),
+          team('b'),
+          team('c', { status: TeamStatus.WITHDRAWN }),
+          team('d', { status: TeamStatus.DISQUALIFIED }),
+        ],
+        matches: [
+          completedMatch('a', 'b', [set(1, 21, 10), set(2, 21, 10)], grouped),
+          ...['c', 'd'].flatMap((id) => [
+            scheduledMatch(id, 'a', { status: MatchStatus.CANCELLED, ...grouped }),
+            scheduledMatch(id, 'b', { status: MatchStatus.CANCELLED, ...grouped }),
+          ]),
+          scheduledMatch('c', 'd', { status: MatchStatus.CANCELLED, ...grouped }),
+        ],
+        standingsRules: DEFAULT_STANDINGS,
+        topNPerGroup: 3,
+      });
+
+      expect(table.rows.map((row) => [row.teamId, row.rank])).toEqual([['a', 1], ['b', 2], ['c', 3], ['d', 4]]);
+      expect(table.unresolvedTies).toEqual([]);
+    });
   });
 
   it('leaves the withdrawn team in the standings, ineligible to qualify', () => {

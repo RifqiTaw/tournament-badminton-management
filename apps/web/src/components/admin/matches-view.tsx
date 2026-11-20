@@ -13,6 +13,7 @@ import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 
 import { AutoSchedulePanel } from "@/components/admin/auto-schedule-panel";
+import { DownloadLink } from "@/components/admin/download-link";
 import { errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
@@ -127,6 +128,16 @@ export function MatchesView() {
   return (
     <>
       {heading}
+      {resource.data?.lookups ? (
+        <div className="mb-4 flex flex-wrap items-center gap-3">
+          <DownloadLink
+            tone="light"
+            label="Unduh / cetak jadwal per hari"
+            href={`/print/tournaments/${resource.data.lookups.tournamentId}/schedule${categoryId ? `?categoryId=${categoryId}` : ""}`}
+          />
+          <p className="text-xs text-slate-500">Urutan main per lapangan, bisa disimpan sebagai PDF atau Excel.</p>
+        </div>
+      ) : null}
       {resource.data?.lookups ? (
         <AutoSchedulePanel
           tournamentId={resource.data.lookups.tournamentId}

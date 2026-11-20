@@ -1,4 +1,3 @@
-import { domainError, DomainErrorCode } from '../errors/domain-error.js';
 import type { DomainError } from '../errors/domain-error.js';
 import { invalidTeamState } from '../errors/constructors.js';
 import { err, ok } from '../support/result.js';
@@ -14,10 +13,12 @@ import { isMatchTerminal } from '../state-machines/match-state.js';
  * matches become walkovers to the opponents, and the team stays in the standings
  * table marked WITHDRAWN and ineligible to qualify.
  *
- * `VOID_ALL_RESULTS` is defined here as a policy value but is deliberately NOT
- * implemented in V1. It is fairer in principle and more disruptive in practice, and
- * because standings are derived, adding it later is a filter change rather than a
- * migration.
+ * `VOID_ALL_RESULTS` is the BWF group-stage rule: when a competitor cannot finish the
+ * group stage, every group result involving them is removed, as if they had never
+ * entered, so no opponent keeps a win (or a loss) against someone who left. Group
+ * fixtures are voided (cancelled) and, because standings are derived, that is all it
+ * takes — nothing is migrated. Knockout fixtures are not part of a group table, so
+ * they still become walkovers exactly as under `KEEP_PLAYED_RESULTS`.
  *
  * This module returns a PLAN rather than performing the work. The engine says what
  * must happen; the application layer applies it inside one transaction.
@@ -39,11 +40,16 @@ export interface WithdrawalPlan {
   }[];
   /** Already-terminal matches, which stand exactly as they are. */
   readonly matchesLeftUnchanged: readonly MatchId[];
+  /**
+   * Group matches whose result is removed (VOID_ALL_RESULTS only), whatever their
+   * state: played, scheduled or on court. Empty under KEEP_PLAYED_RESULTS.
+   */
+  readonly matchesVoided: readonly MatchId[];
   readonly warnings: readonly WithdrawalWarning[];
 }
 
 export interface WithdrawalWarning {
-  readonly code: 'GROUP_NO_LONGER_VIABLE' | 'TEAM_HAD_PLAYED_MATCHES';
+  readonly code: 'GROUP_NO_LONGER_VIABLE' | 'TEAM_HAD_PLAYED_MATCHES' | 'GROUP_RESULTS_VOIDED';
   readonly message: string;
   readonly details?: Readonly<Record<string, unknown>>;
 }
@@ -68,25 +74,30 @@ export function planWithdrawal(
     );
   }
 
-  if (policy === WithdrawalPolicy.VOID_ALL_RESULTS) {
-    return err(
-      domainError(
-        DomainErrorCode.UNSUPPORTED_STRATEGY,
-        'Opsi membatalkan semua hasil belum tersedia',
-        { policy },
-      ),
-    );
-  }
+  const voidGroupResults = policy === WithdrawalPolicy.VOID_ALL_RESULTS;
 
   const matchesToWalkover: WithdrawalPlan['matchesToWalkover'] = [];
   const matchesLeftUnchanged: MatchId[] = [];
+  const matchesVoided: MatchId[] = [];
   const warnings: WithdrawalWarning[] = [];
 
   let hasPlayed = false;
+  let voidedPlayed = 0;
 
   for (const match of matches) {
     const involves = match.homeTeamId === team.id || match.awayTeamId === team.id;
     if (!involves) continue;
+
+    if (voidGroupResults && match.groupId !== undefined) {
+      // A match cancelled earlier has no result to remove.
+      if (match.status === MatchStatus.CANCELLED) {
+        matchesLeftUnchanged.push(match.id);
+        continue;
+      }
+      if (match.status === MatchStatus.COMPLETED) voidedPlayed += 1;
+      matchesVoided.push(match.id);
+      continue;
+    }
 
     if (isMatchTerminal(match)) {
       // Completed matches stand as played. This is the asymmetry ADR-015 accepts:
@@ -120,6 +131,14 @@ export function planWithdrawal(
     });
   }
 
+  if (voidedPlayed > 0) {
+    warnings.push({
+      code: 'GROUP_RESULTS_VOIDED',
+      message: `Hasil ${voidedPlayed} pertandingan grup tim ini dihapus; klasemen dihitung ulang tanpa pertandingan itu`,
+      details: { teamId: team.id, voidedPlayedMatches: voidedPlayed },
+    });
+  }
+
   if (input.remainingActiveByGroup !== undefined) {
     for (const [groupId, remaining] of input.remainingActiveByGroup) {
       // A group needs at least two active teams to remain meaningful.
@@ -137,6 +156,7 @@ export function planWithdrawal(
     team: { ...team, status: TeamStatus.WITHDRAWN },
     matchesToWalkover,
     matchesLeftUnchanged,
+    matchesVoided,
     warnings,
   });
 }

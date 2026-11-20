@@ -50,7 +50,12 @@ function defaultSessions(startDate: string | null, endDate: string | null): Sess
 }
 
 const sessionStart = (session: Session) => new Date(`${session.date}T${session.start}`);
-const sessionEnd = (session: Session) => new Date(`${session.date}T${session.end}`);
+/** An end time earlier than the start (e.g. 18:00–00:00) runs past midnight into the next day. */
+const sessionEnd = (session: Session) => {
+  const end = new Date(`${session.date}T${session.end}`);
+  if (!Number.isNaN(end.getTime()) && end.getTime() < sessionStart(session).getTime()) end.setDate(end.getDate() + 1);
+  return end;
+};
 
 const clock = (iso: string | null) =>
   iso
@@ -223,7 +228,7 @@ function ScheduleForm({
       const end = sessionEnd(session).getTime();
       if (Number.isNaN(start) || Number.isNaN(end)) return "Lengkapi tanggal dan jam setiap hari main.";
       if (end - start < Math.max(5, Number(duration) || 0) * 60_000)
-        return "Jam selesai setiap hari main harus setelah jam mulai, cukup untuk minimal satu pertandingan.";
+        return "Jam main setiap hari harus cukup untuk minimal satu pertandingan.";
       const previous = ordered[index - 1];
       if (previous && start < sessionEnd(previous).getTime()) return "Ada hari main yang jamnya tumpang tindih.";
     }

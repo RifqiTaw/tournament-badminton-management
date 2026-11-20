@@ -46,6 +46,8 @@ import {
   matchSummarySchema,
   setRubberLineupRequestSchema,
   tieRubbersSchema,
+  withdrawTeamRequestSchema,
+  withdrawalPlanSchema,
 } from '../src/index.js';
 
 /** The TEAM fields every match projection carries, as they read on an ordinary match. */
@@ -746,6 +748,26 @@ describe('team contract', () => {
         }).success,
       ).toBe(true);
     });
+  });
+});
+
+describe('team withdrawal contract', () => {
+  const reason = 'Pemain cedera, tidak bisa melanjutkan';
+
+  it('keeps the group results by default and lets the admin remove them', () => {
+    expect(withdrawTeamRequestSchema.parse({ reason }).groupResults).toBeUndefined();
+    expect(withdrawTeamRequestSchema.parse({ reason, groupResults: 'VOID' }).groupResults).toBe('VOID');
+    expect(withdrawTeamRequestSchema.safeParse({ reason, groupResults: 'DELETE' }).success).toBe(false);
+  });
+
+  it('reads a plan that predates voided matches as having none', () => {
+    const plan = withdrawalPlanSchema.parse({ teamId: 't1', matchesToWalkover: [], matchesLeftUnchanged: [], warnings: [] });
+    expect(plan.matchesVoided).toEqual([]);
+    const voided = withdrawalPlanSchema.parse({
+      teamId: 't1', matchesToWalkover: [], matchesLeftUnchanged: [], matchesVoided: ['m1'],
+      warnings: [{ code: 'GROUP_RESULTS_VOIDED', message: 'x' }],
+    });
+    expect(voided.matchesVoided).toEqual(['m1']);
   });
 });
 

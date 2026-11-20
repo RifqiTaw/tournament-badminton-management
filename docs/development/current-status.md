@@ -232,6 +232,28 @@
   it was interrupted, so there is no clean combined-run exit status. Test assertions all passed.
   Existing unrelated trailing whitespace in auth/account-menu.tsx:38 remains untouched.
   No deployment or Phase 12.9 work.
+- Printable documents and Excel export (admin only, web-only, no API or migration change).
+  `/print/categories/:id/bracket`, `/print/categories/:id/standings` and
+  `/print/tournaments/:id/schedule` render A4 sheets outside the admin shell, opened in a new tab
+  from the Bagan and Klasemen tabs and the Pertandingan page. PDF comes from the browser's print
+  dialog (`document.title` names the file); "Unduh Excel" writes a real .xlsx through a
+  dependency-free store-only ZIP writer (`apps/web/src/lib/export/xlsx.ts`). The bracket prints as
+  a connected tree (brackets above 32 positions split into 32-position parts plus a finals page),
+  with final placings (both semifinal losers share third without a third-place match). Standings
+  print per group with that group's results. The schedule prints by day in the tournament's own
+  time zone, either as a court board or one page per court, filterable by day and category.
+  Print and spreadsheet read the same row builders (`lib/export/competition-export.ts`).
+- Withdrawal can remove the leaver's group results (the BWF rule). `POST /admin/teams/:id/withdraw`
+  and `/disqualify` accept `groupResults: "KEEP" | "VOID"` (omitted = KEEP, unchanged behaviour). VOID
+  cancels every group match of the team, played or not (rubbers of a team tie with it), so opponents
+  keep no win or walkover from them; knockout matches still become walkovers. The standings engine
+  ranks a non-active team with no record last, one row each, so it cannot tie with real teams or hold
+  up qualification. Refused after the group stage is `COMPLETED` and for relay categories; the audit
+  entry keeps what was removed. The admin team list shows a "Hapus semua hasil pertandingan grup"
+  checkbox in both dialogs when the category has a group stage. No migration. Domain 596, contracts
+  303, API 115 (new: 5 integration tests on Postgres), web 162. Known unrelated failure:
+  `database/tests/integration/relay-migration.test.ts` inserts `scorer_device_id` (migration 0016)
+  into a database migrated only through 0015.
 
 ## Current architecture
 

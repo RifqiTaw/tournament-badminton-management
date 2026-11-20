@@ -86,6 +86,43 @@ describe('admin category workflows', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalled());
   });
 
+  describe('withdrawing a team', () => {
+    const plan = { teamId: teamA.id, matchesToWalkover: [], matchesLeftUnchanged: [], matchesVoided: [], warnings: [] };
+
+    async function openWithdrawDialog(teamCategory = category) {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+      vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([]));
+      vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([teamA]));
+      const withdraw = vi.spyOn(adminApi.teams, 'withdraw').mockResolvedValue(plan);
+      renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={teamCategory} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Undurkan' }));
+      return { withdraw, dialog: await screen.findByRole('dialog') };
+    }
+
+    it('keeps group results unless the admin ticks the BWF option', async () => {
+      const { withdraw, dialog } = await openWithdrawDialog();
+      const option = within(dialog).getByRole('checkbox', { name: /Hapus semua hasil pertandingan grup/ });
+      expect(option).not.toBeChecked();
+      fireEvent.change(within(dialog).getByLabelText('Alasan'), { target: { value: 'Cedera' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Ya, lanjutkan' }));
+      await waitFor(() => expect(withdraw).toHaveBeenCalledWith(expect.anything(), teamA.id, 'Cedera', false, 'KEEP'));
+    });
+
+    it('removes the group results when the option is ticked', async () => {
+      const { withdraw, dialog } = await openWithdrawDialog();
+      fireEvent.click(within(dialog).getByRole('checkbox', { name: /Hapus semua hasil pertandingan grup/ }));
+      fireEvent.change(within(dialog).getByLabelText('Alasan'), { target: { value: 'Cedera' } });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Ya, lanjutkan' }));
+      await waitFor(() => expect(withdraw).toHaveBeenCalledWith(expect.anything(), teamA.id, 'Cedera', false, 'VOID'));
+    });
+
+    it('offers no such option when the category has no group stage', async () => {
+      const knockoutOnly = { ...category, configuration: { ...category.configuration, groupStage: { ...category.configuration.groupStage, enabled: false } } };
+      const { dialog } = await openWithdrawDialog(knockoutOnly);
+      expect(within(dialog).queryByRole('checkbox')).not.toBeInTheDocument();
+    });
+  });
+
   it('registers a squad directly for a TEAM category (Phase 12.3)', async () => {
     const teamCategory = { ...category, competitionMode: 'TEAM' as const, rosterSize: 2 };
     const directoryPlayerTwo: PlayerDirectorySummary = { ...directoryPlayer, id: 'player-2', fullName: 'Player Two' };

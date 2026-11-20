@@ -112,12 +112,27 @@ export const replaceTeamRosterRequestSchema = z.object({
 });
 export type ReplaceTeamRosterRequest = z.infer<typeof replaceTeamRosterRequestSchema>;
 
+/**
+ * What happens to the team's group-stage results when it withdraws or is disqualified.
+ *
+ * - `KEEP` (default): played matches stand and the rest become walkovers.
+ * - `VOID`: every group match of the team is removed from the table, played or not, as
+ *   if it had never entered (the BWF group-stage rule). Knockout matches are unaffected
+ *   by this choice: they still become walkovers.
+ */
+export const groupResultsPolicySchema = z.enum(['KEEP', 'VOID']);
+export type GroupResultsPolicy = z.infer<typeof groupResultsPolicySchema>;
+
 /** `POST /admin/teams/:id/withdraw` — applies the withdrawal policy. */
-export const withdrawTeamRequestSchema = z.object({ reason: reasonSchema });
+export const withdrawTeamRequestSchema = z.object({
+  reason: reasonSchema,
+  /** Omitted means KEEP. */
+  groupResults: groupResultsPolicySchema.optional(),
+});
 export type WithdrawTeamRequest = z.infer<typeof withdrawTeamRequestSchema>;
 
 /** `POST /admin/teams/:id/disqualify` */
-export const disqualifyTeamRequestSchema = z.object({ reason: reasonSchema });
+export const disqualifyTeamRequestSchema = withdrawTeamRequestSchema;
 export type DisqualifyTeamRequest = z.infer<typeof disqualifyTeamRequestSchema>;
 
 /**
@@ -167,9 +182,11 @@ export const withdrawalPlanSchema = z.object({
     }),
   ),
   matchesLeftUnchanged: z.array(entityIdSchema),
+  /** Group matches removed from the table (a VOID withdrawal); empty otherwise. */
+  matchesVoided: z.array(entityIdSchema).default([]),
   warnings: z.array(
     z.object({
-      code: z.enum(['GROUP_NO_LONGER_VIABLE', 'TEAM_HAD_PLAYED_MATCHES']),
+      code: z.enum(['GROUP_NO_LONGER_VIABLE', 'TEAM_HAD_PLAYED_MATCHES', 'GROUP_RESULTS_VOIDED']),
       message: z.string(),
     }),
   ),
