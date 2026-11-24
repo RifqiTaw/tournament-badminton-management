@@ -4,6 +4,7 @@ import {
   scorerTournamentCourtsSchema,
   type RelayCommandRequest,
   type ScorerMatch,
+  type ServiceState,
 } from '@tournament/contracts';
 
 import type { ApiClient } from './client';
@@ -82,10 +83,18 @@ export const scorerApi = {
    * The phone's live score for a set; safe to repeat. `previous` is the score this phone
    * last synced, so an organiser's correction made meanwhile is refused, not overwritten.
    */
-  syncScore: async (api: ApiClient, id: string, setNumber: number, score: { home: number; away: number }, previous: { home: number; away: number }) => (
+  syncScore: async (api: ApiClient, id: string, setNumber: number, score: { home: number; away: number; serviceState?: ServiceState | null }, previous: { home: number; away: number }) => (
     await api.request(`${matchPath(id)}/sets/${setNumber}/score`, scorerMatchSchema, {
       method: 'PUT',
-      body: { homeScore: score.home, awayScore: score.away, previousHomeScore: previous.home, previousAwayScore: previous.away },
+      body: { homeScore: score.home, awayScore: score.away, previousHomeScore: previous.home, previousAwayScore: previous.away, serviceState: score.serviceState },
+      auth: true,
+      headers: deviceHeaders(),
+    })
+  ).data,
+  setService: async (api: ApiClient, id: string, setNumber: number, serviceState: ServiceState, previous: { home: number; away: number }) => (
+    await api.request(`${matchPath(id)}/sets/${setNumber}/service`, scorerMatchSchema, {
+      method: 'PUT',
+      body: { serviceState, previousHomeScore: previous.home, previousAwayScore: previous.away },
       auth: true,
       headers: deviceHeaders(),
     })

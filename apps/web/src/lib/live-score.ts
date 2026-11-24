@@ -1,4 +1,4 @@
-import type { MatchSummary } from '@tournament/contracts';
+import type { MatchSummary, ServiceState } from '@tournament/contracts';
 
 import { isTie, scoreOf, showsScore } from './team-tie';
 
@@ -8,6 +8,7 @@ export interface LiveScoreFields {
   score: string | null;
   /** Points per game; empty for walkovers, ties and relays. */
   sets: { home: number; away: number; live: boolean }[];
+  serviceState: ServiceState | null;
   winner: 'home' | 'away' | null;
   /** When the score last changed on the server. */
   updatedAt: string | null;
@@ -31,6 +32,7 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
       match.resultType === 'WALKOVER' || isTie(match) || match.relay
         ? []
         : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
+    serviceState: match.status === 'IN_PROGRESS' ? match.sets?.find((set) => set.status === 'IN_PROGRESS')?.serviceState ?? null : null,
     updatedAt: match.updatedAt ?? null,
     winner:
       match.winnerTeamId && match.winnerTeamId === match.homeTeamId

@@ -7,7 +7,9 @@ import type {
   Court,
   Group,
   MatchDetail,
+  MatchSet,
   MatchSummary,
+  ServiceState,
   Stage,
   Team,
   TournamentDetail,
@@ -627,12 +629,16 @@ export function CategoryHeader({
   active: string;
 }) {
   const root = `/tournaments/${tournament.slug}/category/${category.id}`;
-  const sections = [
-    { key: "matches", icon: Activity },
-    { key: "groups", icon: Users },
-    { key: "standings", icon: Medal },
-    { key: "bracket", icon: Trophy },
-  ];
+  // An imported (PBSI) schedule keeps groups, standings and bracket in Tournament
+  // Planner; here it is only played and scored live.
+  const sections = category.scheduleSource === "IMPORT"
+    ? [{ key: "matches", icon: Activity }]
+    : [
+        { key: "matches", icon: Activity },
+        { key: "groups", icon: Users },
+        { key: "standings", icon: Medal },
+        { key: "bracket", icon: Trophy },
+      ];
   return (
     <>
       <div className="mb-6 motion-safe:animate-fade-up">
@@ -1264,12 +1270,13 @@ export function PublicMatches({
   const categoryNames = new Map(
     categories.map((category) => [category.id, category.name]),
   );
-  const memberDetails = (teamId: string | null) => {
+  const memberDetails = (teamId: string | null, lineup?: string[] | null) => {
     const team = teams.find((item) => item.id === teamId);
+    const members = lineup ? lineup.flatMap((id) => [...(team?.roster ?? [])].filter(({ player }) => player.id === id)) : team?.members ?? [];
     return (
-      team?.members.map(({ player }) => ({
+      members.map(({ player }) => ({
         name: player.displayName || player.fullName,
-        club: player.club || team.clubName,
+        club: player.club || team?.clubName || null,
       })) ?? []
     );
   };
@@ -1344,9 +1351,9 @@ export function PublicMatches({
           id: match.id,
           courtId: match.courtId,
           homePlayers:
-            match.kind === "SINGLE" ? memberDetails(match.homeTeamId) : [],
+            match.kind === "TIE" ? [] : memberDetails(match.homeTeamId, match.kind === "RUBBER" ? match.homeLineup : null),
           awayPlayers:
-            match.kind === "SINGLE" ? memberDetails(match.awayTeamId) : [],
+            match.kind === "TIE" ? [] : memberDetails(match.awayTeamId, match.kind === "RUBBER" ? match.awayLineup : null),
           ...liveScoreFields(match),
           revision: match.revision,
           categoryId: match.categoryId,
@@ -1820,24 +1827,38 @@ export function MatchDetailView({
   const historySets = orderedSets.filter(
     (set) => set.setNumber !== featuredSet?.setNumber,
   );
+  const playersFor = (teamId: string | null, lineup: string[] | null) => {
+    const team = teams.find((item) => item.id === teamId);
+    if (lineup !== null) return lineupNames(lineup, team?.roster ?? null) ?? [];
+    return [...(team?.members ?? [])]
+      .sort((a, b) => a.position - b.position)
+      .map(({ player }) => player.displayName || player.fullName);
+  };
+  const homePlayers = playersFor(match.homeTeamId, match.homeLineup);
+  const awayPlayers = playersFor(match.awayTeamId, match.awayLineup);
+  const service = activeSet?.serviceState;
+  const servingPlayers = service?.side === "HOME" ? homePlayers : awayPlayers;
+  const servingName = service ? servingPlayers[service.playerIndex] : null;
+  const servingTeam = service?.side === "HOME" ? home : away;
   return (
-    <div className="min-w-0 space-y-6 motion-safe:animate-fade-up">
-      <div>
+    <div className="min-w-0 space-y-4 motion-safe:animate-fade-up sm:space-y-5">
+      <div className="space-y-3">
         <Link
-          href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
-          className="inline-flex rounded-lg text-sm font-semibold text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          href={`/tournaments/${tournament.slug}`}
+          className="inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
         >
-          ← Pertandingan {category.name}
+          <ArrowLeft aria-hidden="true" className="size-4" />
+          Semua pertandingan
         </Link>
-        <div className="mt-5 flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-sm text-slate-500">
+            <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
               {tournament.name} · {category.name}
             </p>
-            <h1 className="mt-2 break-words text-3xl font-black tracking-tight sm:text-4xl">
+            <h1 className="mt-1 break-words text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">
               {match.roundLabel}
             </h1>
-            <p className="mt-3 text-sm leading-relaxed text-slate-500">
+            <p className="mt-1 text-sm leading-relaxed text-slate-500">
               {match.scheduledAt
                 ? new Date(match.scheduledAt).toLocaleString("id-ID", {
                     dateStyle: "medium",
@@ -1860,77 +1881,18 @@ export function MatchDetailView({
         />
       ) : null}
       {featuredSet ? (
-        <Card className="overflow-hidden rounded-3xl border-brand-200 bg-gradient-to-br from-white to-brand-50/40 shadow-xl shadow-brand-950/10">
-          <div className="flex flex-wrap items-center justify-between gap-3 bg-gradient-to-r from-brand-950 to-brand-800 px-5 py-4 text-white sm:px-8 sm:py-5">
-            <h2 className="flex items-center gap-2 font-bold text-white">
-              <Activity aria-hidden="true" className="size-4 text-accent-300" />
-              Gim {featuredSet.setNumber}
-            </h2>
-            {activeSet ? (
-              <Badge className="gap-1.5 bg-white text-brand-800 ring-1 ring-brand-200">
-                <span
-                  aria-hidden="true"
-                  className="size-1.5 rounded-full bg-brand-600 motion-safe:animate-pulse"
-                />
-                Berlangsung
-              </Badge>
-            ) : (
-              <span className="text-xs font-medium text-brand-100">
-                Menunggu gim berikutnya
-              </span>
-            )}
-          </div>
-          <CardContent className="px-4 py-8 sm:px-8 sm:py-12">
-            <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-x-3 gap-y-5 text-center sm:gap-x-6">
-              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">
-                {home}
-              </p>
-              <span className="self-center text-xs font-medium uppercase text-slate-400">
-                vs
-              </span>
-              <p className="min-w-0 break-words text-sm font-bold text-slate-800 sm:text-lg">
-                {away}
-              </p>
-              <div
-                className="col-span-3 grid grid-cols-subgrid items-center"
-                role="status"
-                aria-label={`Poin gim ${featuredSet.setNumber}`}
-                aria-atomic="true"
-              >
-                <p
-                  className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl lg:text-9xl ${featuredSet.homeScore > featuredSet.awayScore ? "text-brand-700" : "text-slate-950"}`}
-                >
-                  <span className="sr-only">{home}: </span>
-                  {featuredSet.homeScore}
-                </p>
-                <span
-                  aria-hidden="true"
-                  className="text-3xl font-light text-slate-300"
-                >
-                  :
-                </span>
-                <p
-                  className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl lg:text-9xl ${featuredSet.awayScore > featuredSet.homeScore ? "text-brand-700" : "text-slate-950"}`}
-                >
-                  <span className="sr-only">{away}: </span>
-                  {featuredSet.awayScore}
-                </p>
-              </div>
-            </div>
-            <p className="mt-5 text-center text-xs text-slate-500">
-              {activeSet ? "Poin diperbarui otomatis" : "Gim selesai"}
-            </p>
-          </CardContent>
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-t border-slate-100 bg-slate-50 px-4 py-3 text-sm">
-            <span className="text-slate-500">Gim dimenangkan</span>
-            <span
-              className="font-bold tabular-nums text-slate-800"
-              aria-label={`${home}: ${match.homeSetsWon} gim, ${away}: ${match.awaySetsWon} gim`}
-            >
-              {match.homeSetsWon} – {match.awaySetsWon}
-            </span>
-          </div>
-        </Card>
+        <LiveMatchScoreCard
+          set={featuredSet}
+          active={!!activeSet}
+          home={home}
+          away={away}
+          homePlayers={homePlayers}
+          awayPlayers={awayPlayers}
+          homeSetsWon={match.homeSetsWon}
+          awaySetsWon={match.awaySetsWon}
+          service={service}
+          servingName={servingName ?? servingTeam}
+        />
       ) : (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <p className="bg-gradient-to-r from-brand-950 to-brand-800 px-6 py-4 text-center text-xs font-semibold uppercase tracking-widest text-brand-100">
@@ -2022,6 +1984,97 @@ export function MatchDetailView({
         />
       ) : null}
     </div>
+  );
+}
+
+function LiveMatchScoreCard({
+  set,
+  active,
+  home,
+  away,
+  homePlayers,
+  awayPlayers,
+  homeSetsWon,
+  awaySetsWon,
+  service,
+  servingName,
+}: {
+  set: MatchSet;
+  active: boolean;
+  home: string;
+  away: string;
+  homePlayers: string[];
+  awayPlayers: string[];
+  homeSetsWon: number;
+  awaySetsWon: number;
+  service: ServiceState | null | undefined;
+  servingName: string;
+}) {
+  const sides = [
+    { side: "HOME", label: home, players: homePlayers, setsWon: homeSetsWon, points: set.homeScore },
+    { side: "AWAY", label: away, players: awayPlayers, setsWon: awaySetsWon, points: set.awayScore },
+  ] as const;
+  return (
+    <Card className="overflow-hidden rounded-3xl border-brand-200 bg-white shadow-xl shadow-brand-950/10">
+      <CardContent className="p-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50/70 px-4 py-3 sm:px-7">
+          <div className="flex items-center gap-2.5">
+            <span className="font-bold text-brand-950">Gim {set.setNumber}</span>
+            {active ? (
+              <Badge className="gap-1.5 bg-brand-700 text-white">
+                <span aria-hidden="true" className="size-1.5 rounded-full bg-white motion-safe:animate-pulse" />
+                Live
+              </Badge>
+            ) : (
+              <span className="text-xs font-medium text-slate-600">Menunggu gim berikutnya</span>
+            )}
+          </div>
+          {active ? (
+            <span className="inline-flex min-w-0 items-center gap-1.5 text-xs font-semibold text-brand-800 sm:text-sm">
+              <Shuttlecock className="size-4 shrink-0" />
+              <span className="min-w-0 break-words">{service ? `Servis: ${servingName}` : "Servis belum ditentukan"}</span>
+            </span>
+          ) : null}
+        </div>
+        <div className="divide-y divide-slate-100 px-4 sm:px-7" role="status" aria-label={`Poin gim ${set.setNumber}`} aria-atomic="true">
+          {sides.map((entry) => (
+            <div key={entry.side} className="grid min-h-28 grid-cols-[minmax(0,1fr)_3rem_4.5rem] items-center gap-2 py-4 sm:min-h-36 sm:grid-cols-[minmax(0,1fr)_4rem_7rem] sm:gap-4 sm:py-5">
+              <div className="min-w-0">
+                <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500 sm:text-xs">{entry.side === "HOME" ? "Kandang" : "Tamu"}</p>
+                <div className="space-y-0.5">
+                  {(entry.players.length ? entry.players : [entry.label]).map((player, index) => (
+                    <p key={`${entry.side}-${index}`} className="flex min-w-0 items-center gap-1.5 break-words text-sm font-bold leading-snug text-slate-900 sm:text-lg">
+                      {player}
+                      {active && entry.players.length > 0 && service?.side === entry.side && service.playerIndex === index ? (
+                        <span aria-label={`${player} sedang servis`} className="inline-flex shrink-0 text-brand-700">
+                          <Shuttlecock className="size-4 sm:size-5" />
+                        </span>
+                      ) : null}
+                    </p>
+                  ))}
+                </div>
+                {entry.players.length > 0 && entry.label !== entry.players.join(" / ") ? (
+                  <p className="mt-1 truncate text-xs text-slate-500">{entry.label}</p>
+                ) : null}
+              </div>
+              <div className="text-center">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Gim</p>
+                <p className="mt-1 text-xl font-bold tabular-nums text-slate-600 sm:text-2xl">{entry.setsWon}</p>
+              </div>
+              <div className="text-right">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Poin</p>
+                <p className={`mt-1 text-5xl font-black leading-none tracking-tight tabular-nums sm:text-7xl ${entry.points > (entry.side === "HOME" ? set.awayScore : set.homeScore) ? "text-brand-700" : "text-slate-900"}`}>
+                  <span className="sr-only">{entry.label}: </span>{entry.points}
+                </p>
+              </div>
+            </div>
+          ))}
+        </div>
+        <p className="border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-center text-xs text-slate-500">
+          {active ? "Poin diperbarui otomatis" : "Gim selesai"}
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 

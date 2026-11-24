@@ -7,6 +7,7 @@ import {
   ExternalLink,
   LayoutDashboard,
   ListChecks,
+  Megaphone,
   MapPin,
   Menu,
   Trophy,
@@ -36,6 +37,7 @@ const navigationGroups: { title: string; items: NavItem[] }[] = [
       { href: "/admin", label: "Dasbor", icon: LayoutDashboard },
       { href: "/admin/tournaments", label: "Turnamen", icon: Trophy },
       { href: "/admin/matches", label: "Pertandingan", icon: ListChecks },
+      { href: "/admin/call-desk", label: "Meja panggil", icon: Megaphone },
     ],
   },
   {

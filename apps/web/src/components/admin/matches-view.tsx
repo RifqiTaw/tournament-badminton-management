@@ -5,7 +5,9 @@ import {
   ArrowUpRight,
   CalendarDays,
   Clock3,
+  FileSpreadsheet,
   MapPin,
+  Megaphone,
   Swords,
 } from "lucide-react";
 import Link from "next/link";
@@ -14,6 +16,7 @@ import { useState } from "react";
 
 import { AutoSchedulePanel } from "@/components/admin/auto-schedule-panel";
 import { DownloadLink } from "@/components/admin/download-link";
+import { ResultsExport } from "@/components/admin/results-export";
 import { errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
@@ -136,6 +139,29 @@ export function MatchesView() {
             href={`/print/tournaments/${resource.data.lookups.tournamentId}/schedule${categoryId ? `?categoryId=${categoryId}` : ""}`}
           />
           <p className="text-xs text-slate-500">Urutan main per lapangan, bisa disimpan sebagai PDF atau Excel.</p>
+          <div className="flex flex-wrap gap-2 sm:ml-auto">
+            <Button asChild size="sm" variant="outline">
+              <Link href={`/admin/schedule-import?tournamentId=${resource.data.lookups.tournamentId}`}>
+                <FileSpreadsheet aria-hidden="true" className="size-4" />
+                Impor jadwal PBSI
+              </Link>
+            </Button>
+            <Button asChild size="sm">
+              <Link href={`/admin/call-desk?tournamentId=${resource.data.lookups.tournamentId}`}>
+                <Megaphone aria-hidden="true" className="size-4" />
+                Meja panggil
+              </Link>
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      {resource.data?.lookups ? (
+        <div className="mb-4">
+          <ResultsExport
+            matches={resource.data.matches}
+            lookups={resource.data.lookups}
+            tournamentId={resource.data.lookups.tournamentId}
+          />
         </div>
       ) : null}
       {resource.data?.lookups ? (

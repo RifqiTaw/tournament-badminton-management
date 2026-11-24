@@ -25,9 +25,14 @@ export function LiveMatchDetail(props: ComponentProps<typeof MatchDetailView>) {
   return (
     <div className="space-y-4">
       {current.status === "IN_PROGRESS" ? (
-        <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
+        <LiveStatusNotice
+          problem={live.problem}
+          lastUpdated={live.lastUpdated}
+        />
       ) : null}
-      {current.status === "IN_PROGRESS" ? <ScoreAge updatedAt={current.updatedAt} /> : null}
+      {current.status === "IN_PROGRESS" ? (
+        <ScoreAge updatedAt={current.updatedAt} />
+      ) : null}
       <MatchDetailView {...props} match={current} />
     </div>
   );

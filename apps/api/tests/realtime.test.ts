@@ -1,7 +1,7 @@
 import { createServer, type Server as HttpServer } from 'node:http';
 
 import type { RealtimeSubscription, RealtimeSubscriptionAck } from '@tournament/contracts';
-import { communityMemberships, tournaments as tournamentsTable } from '@tournament/database';
+import { communityMemberships, matchSets, tournaments as tournamentsTable } from '@tournament/database';
 import { io as createClient, type Socket } from 'socket.io-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -41,7 +41,7 @@ const categoryRows = new Map([
   ['category-2', { id: 'category-2', tournamentId: 'published' }],
 ]);
 const matchRows = new Map([
-  ['match-1', { id: 'match-1', tournamentId: 'published', categoryId: 'category-1', courtId: null, assignedScorerId: null, revision: 7 }],
+  ['match-1', { id: 'match-1', tournamentId: 'published', categoryId: 'category-1', courtId: 'court-1', assignedScorerId: null, revision: 7, status: 'IN_PROGRESS', homeSetsWon: 1, awaySetsWon: 0, winnerTeamId: null, updatedAt: '2026-09-24T09:59:00.000Z' }],
   ['match-2', { id: 'match-2', tournamentId: 'published', categoryId: 'category-2', courtId: null, assignedScorerId: null, revision: 1 }],
 ]);
 
@@ -63,6 +63,10 @@ function context(): ApplicationContext {
     select: vi.fn(() => ({
       from: (table: unknown) => ({
         where: () => ({
+          // The games a match.changed event carries with it.
+          orderBy: () => Promise.resolve(table === matchSets
+            ? [{ setNumber: 1, homeScore: 21, awayScore: 15, status: 'COMPLETED', serviceState: null }, { setNumber: 2, homeScore: 6, awayScore: 4, status: 'IN_PROGRESS', serviceState: { side: 'AWAY', playerIndex: 0, homeRight: 0, awayRight: 0 } }]
+            : []),
           limit: () => {
             const communityId = tournamentCommunity.get(currentLookupId) ?? COMMUNITY_ID;
             if (table === tournamentsTable) return Promise.resolve([{ communityId }]);
@@ -167,6 +171,12 @@ describe('realtime server', () => {
     await createSocketRealtimePublisher(ioServer!, application).matchChanged('match-1');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(received).toHaveBeenCalledWith(expect.objectContaining({ matchId: 'match-1', revision: 7 }));
+    // The score rides along, so screens need not ask for the match again.
+    expect(received.mock.calls[0]![0].score).toEqual({
+      status: 'IN_PROGRESS', courtId: 'court-1', homeSetsWon: 1, awaySetsWon: 0, winnerTeamId: null,
+      updatedAt: '2026-09-24T09:59:00.000Z',
+      sets: [{ setNumber: 1, homeScore: 21, awayScore: 15, status: 'COMPLETED', serviceState: null }, { setNumber: 2, homeScore: 6, awayScore: 4, status: 'IN_PROGRESS', serviceState: { side: 'AWAY', playerIndex: 0, homeRight: 0, awayRight: 0 } }],
+    });
     expect(isolated).not.toHaveBeenCalled();
   });
 });

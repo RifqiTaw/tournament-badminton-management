@@ -1,13 +1,15 @@
 'use client';
 
-import type { ScorerMatch } from '@tournament/contracts';
+import type { ScorerMatch, ServiceState } from '@tournament/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/auth-provider';
 import { useRealtime } from '@/components/realtime/realtime-provider';
 import { ApiClientError } from '@/lib/api/client';
 import { scorerApi } from '@/lib/api/scorer';
+import { publishLocalScore } from '@/lib/scorer/local-channel';
 import { matchWinner, scoreCap, setWinner, setsWon, type Side } from '@/lib/scorer/local-rules';
+import { afterRally } from '@/lib/scorer/service';
 
 /**
  * Court-phone scoring that never waits for the network.
@@ -24,7 +26,8 @@ import { matchWinner, scoreCap, setWinner, setsWon, type Side } from '@/lib/scor
  */
 
 export type SyncOp =
-  | { readonly id: string; readonly kind: 'score'; readonly setNumber: number; readonly home: number; readonly away: number }
+  | { readonly id: string; readonly kind: 'score'; readonly setNumber: number; readonly home: number; readonly away: number; readonly serviceState?: ServiceState | null }
+  | { readonly id: string; readonly kind: 'service'; readonly setNumber: number; readonly serviceState: ServiceState; readonly home: number; readonly away: number }
   | { readonly id: string; readonly kind: 'completeSet'; readonly setNumber: number }
   | { readonly id: string; readonly kind: 'startSet'; readonly setNumber: number }
   | { readonly id: string; readonly kind: 'completeMatch' };
@@ -112,6 +115,8 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     recordRef.current = next;
     setRecord(next);
     writeRecord(next, next.view.id);
+    // A court monitor on this same device shows it at once, online or not.
+    publishLocalScore(next.view);
   }, []);
 
   // Start from what this phone still has queued, or from the server.
@@ -150,7 +155,9 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     const id = current.view.id;
     switch (op.kind) {
       case 'score':
-        return scorerApi.syncScore(api, id, op.setNumber, { home: op.home, away: op.away }, current.confirmed[op.setNumber] ?? { home: 0, away: 0 });
+        return scorerApi.syncScore(api, id, op.setNumber, { home: op.home, away: op.away, serviceState: op.serviceState }, current.confirmed[op.setNumber] ?? { home: 0, away: 0 });
+      case 'service':
+        return scorerApi.setService(api, id, op.setNumber, op.serviceState, { home: op.home, away: op.away });
       case 'completeSet':
         return scorerApi.completeSetReplayable(api, id, op.setNumber);
       case 'startSet':
@@ -253,21 +260,21 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
 
   /** Applies a change on this phone at once and queues it for the server. */
   const change = useCallback((build: (current: SyncRecord) => SyncRecord | null) => {
-    const current = recordRef.current;
+    const current = recordRef.current ?? (server ? fromServer(server) : null);
     if (current === null || current.view.status !== 'IN_PROGRESS') return;
     const next = build(current);
     if (next !== null) {
       setNotice(null);
       commit(next);
     }
-  }, [commit]);
+  }, [commit, server]);
 
   /** Queues the set's new score, merged into a score update not yet on its way. */
-  const withScore = (current: SyncRecord, setNumber: number, home: number, away: number, taps: readonly Side[]): SyncRecord => {
-    const sets = current.view.sets.map((set) => (set.setNumber === setNumber ? { ...set, homeScore: home, awayScore: away } : set));
+  const withScore = (current: SyncRecord, setNumber: number, home: number, away: number, taps: readonly Side[], serviceState: ServiceState | null | undefined): SyncRecord => {
+    const sets = current.view.sets.map((set) => (set.setNumber === setNumber ? { ...set, homeScore: home, awayScore: away, serviceState } : set));
     const last = current.ops[current.ops.length - 1];
     const merge = last?.kind === 'score' && last.setNumber === setNumber && last.id !== inFlight.current;
-    const op: SyncOp = { id: merge ? last.id : newId(), kind: 'score', setNumber, home, away };
+    const op: SyncOp = { id: merge ? last.id : newId(), kind: 'score', setNumber, home, away, ...(serviceState === undefined ? {} : { serviceState }) };
     return {
       ...current,
       view: { ...current.view, sets },
@@ -285,7 +292,10 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     const away = set.awayScore + (side === 'AWAY' ? 1 : 0);
     const cap = scoreCap(set.setNumber, current.view.scoringRules);
     if (cap !== null && Math.max(home, away) > cap) return null;
-    return withScore(current, set.setNumber, home, away, [...(current.taps[set.setNumber] ?? []), side]);
+    const serviceState = set.serviceState
+      ? afterRally(set.serviceState, side, { home, away }, { home: (current.view.context.players?.home.length ?? 0) > 1, away: (current.view.context.players?.away.length ?? 0) > 1 })
+      : set.serviceState;
+    return withScore(current, set.setNumber, home, away, [...(current.taps[set.setNumber] ?? []), side], serviceState);
   }), [change]);
 
   /** Takes one point off a side — for a point given to the wrong side. */
@@ -295,7 +305,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     const history = [...(current.taps[set.setNumber] ?? [])];
     const index = history.lastIndexOf(side);
     if (index >= 0) history.splice(index, 1);
-    return withScore(current, set.setNumber, set.homeScore - (side === 'HOME' ? 1 : 0), set.awayScore - (side === 'AWAY' ? 1 : 0), history);
+    return withScore(current, set.setNumber, set.homeScore - (side === 'HOME' ? 1 : 0), set.awayScore - (side === 'AWAY' ? 1 : 0), history, set.serviceState === undefined ? undefined : null);
   }), [change]);
 
   /** Takes back the last point tapped in this set, whichever side it went to. */
@@ -304,7 +314,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     const history = [...(current.taps[set?.setNumber ?? 0] ?? [])];
     const side = history.pop();
     if (!set || side === undefined) return null;
-    return withScore(current, set.setNumber, set.homeScore - (side === 'HOME' ? 1 : 0), set.awayScore - (side === 'AWAY' ? 1 : 0), history);
+    return withScore(current, set.setNumber, set.homeScore - (side === 'HOME' ? 1 : 0), set.awayScore - (side === 'AWAY' ? 1 : 0), history, set.serviceState === undefined ? undefined : null);
   }), [change]);
 
   /** Sets the live score outright (a correction); the point history starts over. */
@@ -313,7 +323,14 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     if (!set || home < 0 || away < 0) return null;
     const cap = scoreCap(set.setNumber, current.view.scoringRules);
     if (cap !== null && Math.max(home, away) > cap) return null;
-    return withScore(current, set.setNumber, home, away, []);
+    return withScore(current, set.setNumber, home, away, [], set.serviceState === undefined ? undefined : null);
+  }), [change]);
+
+  const setService = useCallback((serviceState: ServiceState) => change((current) => {
+    const set = activeSet(current);
+    if (!set) return null;
+    const sets = current.view.sets.map((candidate) => candidate.setNumber === set.setNumber ? { ...candidate, serviceState } : candidate);
+    return { ...current, view: { ...current.view, sets }, ops: [...current.ops, { id: newId(), kind: 'service', setNumber: set.setNumber, serviceState, home: set.homeScore, away: set.awayScore }] };
   }), [change]);
 
   /** Confirms the set; the deciding set also ends the match, as on the server. */
@@ -369,6 +386,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     minus,
     undo,
     setScore,
+    setService,
     completeSet,
     startSet,
     completeMatch,

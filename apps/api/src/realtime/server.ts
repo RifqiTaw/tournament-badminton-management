@@ -3,12 +3,14 @@ import {
   REALTIME_SUBSCRIBE_EVENT,
   REALTIME_UNSUBSCRIBE_EVENT,
   realtimeRoomName,
+  serviceStateSchema,
   realtimeSubscriptionSchema,
   type RealtimeChangeEvent,
   type RealtimeSubscription,
   type RealtimeSubscriptionAck,
 } from '@tournament/contracts';
-import { matches } from '@tournament/database';
+import { matches, matchSets } from '@tournament/database';
+import { asc, eq } from 'drizzle-orm';
 import { Server } from 'socket.io';
 
 import type { AuthService } from '../application/auth-service.js';
@@ -197,6 +199,14 @@ export function createSocketRealtimePublisher(
         where: (table, operators) => operators.eq(table.id, matchId),
       });
       if (match === undefined) return;
+      // The score is a shortcut; should reading it fail, the event still goes out and
+      // screens fall back to refetching the match.
+      const sets = await context.db
+        .select({ setNumber: matchSets.setNumber, homeScore: matchSets.homeScore, awayScore: matchSets.awayScore, status: matchSets.status, serviceState: matchSets.serviceState })
+        .from(matchSets)
+        .where(eq(matchSets.matchId, matchId))
+        .orderBy(asc(matchSets.setNumber))
+        .catch(() => null);
       const event: RealtimeChangeEvent = {
         version: 1,
         type: 'match.changed',
@@ -205,6 +215,18 @@ export function createSocketRealtimePublisher(
         matchId,
         revision: match.revision,
         occurredAt: context.now().toISOString(),
+        // The score travels with the event, so watching screens skip a refetch.
+        ...(sets === null ? {} : {
+          score: {
+            status: match.status,
+            courtId: match.courtId,
+            homeSetsWon: match.homeSetsWon,
+            awaySetsWon: match.awaySetsWon,
+            winnerTeamId: match.winnerTeamId,
+            updatedAt: new Date(match.updatedAt).toISOString(),
+            sets: sets.map((set) => ({ ...set, serviceState: serviceStateSchema.nullable().parse(set.serviceState ?? null) })),
+          },
+        }),
       };
       io.to(realtimeRoomName({ scope: 'TOURNAMENT', id: match.tournamentId }))
         .to(realtimeRoomName({ scope: 'CATEGORY', id: match.categoryId }))

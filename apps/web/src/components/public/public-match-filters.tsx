@@ -7,6 +7,8 @@ import { ScoreAge } from "@/components/realtime/score-age";
 import { useLiveMatches } from "@/hooks/use-live-matches";
 import { matchStatusLabel } from "@/lib/labels";
 import { liveScoreFields } from "@/lib/live-score";
+import type { ServiceState } from "@tournament/contracts";
+import { Shuttlecock } from "@/components/public/court-art";
 import {
   Activity,
   CalendarClock,
@@ -102,6 +104,7 @@ export function PublicMatchFilters({
     winner?: "home" | "away" | null;
     /** Points per game, in order; `live` marks the game being played now. */
     sets?: { home: number; away: number; live: boolean }[];
+    serviceState?: ServiceState | null;
     revision?: number;
     updatedAt?: string | null;
   }[];
@@ -135,7 +138,7 @@ export function PublicMatchFilters({
   const [category, setCategory] = useState("all");
   const [status, setStatus] = useState("all");
   const [day, setDay] = useState("all");
-  const [view, setView] = useState<"list" | "grid">("grid");
+  const [view, setView] = useState<"list" | "grid">("list");
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))
       ? new Intl.DateTimeFormat("en-CA", {
@@ -359,6 +362,7 @@ export function PublicMatchFilters({
                                     <div key={index}>
                                       <p className="break-words text-sm font-medium leading-snug">
                                         {player.name}
+                                        {entry.status === "IN_PROGRESS" && entry.serviceState?.side === (side === "home" ? "HOME" : "AWAY") && entry.serviceState.playerIndex === index ? <span aria-label={`${player.name} sedang servis`} className="ml-1.5 inline-flex align-middle text-brand-700"><Shuttlecock className="size-4" /></span> : null}
                                       </p>
                                       {player.club && (
                                         <p className="mt-0.5 text-xs font-normal text-slate-500">
@@ -394,18 +398,19 @@ export function PublicMatchFilters({
                           const scores = entry.score?.split(/\u2013| /);
                           const sets = entry.sets ?? [];
                           const setLine = sets.length ? (
-                            <p className="text-xs tabular-nums text-slate-500">
+                            <p aria-label="Poin per gim" className="flex max-w-32 flex-wrap justify-center gap-x-2 gap-y-0.5 text-base font-semibold tabular-nums text-slate-700 sm:max-w-none sm:text-xl">
                               {sets.map((set, setIndex) => (
                                 <span
                                   key={setIndex}
                                   className={
                                     set.live
-                                      ? "font-bold text-brand-700"
-                                      : undefined
+                                      ? "whitespace-nowrap font-extrabold text-brand-800"
+                                      : "whitespace-nowrap"
                                   }
                                 >
-                                  {setIndex > 0 && ", "}
-                                  {set.home}-{set.away}
+                                  <span aria-label={`Gim ${setIndex + 1}${set.live ? " (berlangsung)" : ""}: ${set.home} poin`}>{set.home}</span>
+                                  <span aria-hidden="true">-</span>
+                                  <span aria-label={`Gim ${setIndex + 1}${set.live ? " (berlangsung)" : ""}: ${set.away} poin`}>{set.away}</span>
                                 </span>
                               ))}
                             </p>
@@ -586,12 +591,12 @@ export function PublicMatchFilters({
                                       <p className="text-xs text-slate-400">
                                         vs
                                       </p>
+                                      {setLine}
                                       {entry.score && (
-                                        <p className="text-lg font-bold tabular-nums text-brand-800">
-                                          {score}
+                                        <p className="text-xs font-semibold tabular-nums text-slate-500">
+                                          Gim {score}
                                         </p>
                                       )}
-                                      {setLine}
                                       {statusBadge}
                                     </div>
                                     <div

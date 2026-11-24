@@ -41,6 +41,7 @@ import { createApp } from '../../src/app.js';
 import { createApplicationContext } from '../../src/application/context.js';
 import type { ApiConfig } from '../../src/config.js';
 import { tmsEventSchema, type TmsClient } from '../../src/integrations/tms-client.js';
+import { buildXlsx, ORDER_OF_PLAY_HEADER } from '../support/xlsx-fixture.js';
 
 const connection = createDatabase(testDatabaseUrl());
 const config: ApiConfig = {
@@ -1552,19 +1553,32 @@ describe('concurrency and failure handling', () => {
     await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
     await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId, awayTeamId, scoringRulesSnapshot: { ...DEFAULT_EXAMPLE_CONFIGURATION.scoring, bestOf: 1 } });
     const phone = { ...bearer(token), 'X-Scorer-Device': 'court-phone-1' };
-    const sync = (home: number, away: number, previousHome: number, previousAway: number) => request(app)
+    const sync = (home: number, away: number, previousHome: number, previousAway: number, serviceState?: { side: 'HOME' | 'AWAY'; playerIndex: number; homeRight: number; awayRight: number }) => request(app)
       .put(`/api/v1/scorer/matches/${matchId}/sets/1/score`).set(phone)
-      .send({ homeScore: home, awayScore: away, previousHomeScore: previousHome, previousAwayScore: previousAway });
+      .send({ homeScore: home, awayScore: away, previousHomeScore: previousHome, previousAwayScore: previousAway, ...(serviceState ? { serviceState } : {}) });
 
     await request(app).post(`/api/v1/scorer/matches/${matchId}/start`).set(phone).send({}).expect(200);
     await request(app).post(`/api/v1/scorer/matches/${matchId}/sets`).set(phone).send({ setNumber: 1 }).expect(200);
+
+    const opening = { side: 'HOME' as const, playerIndex: 0, homeRight: 0, awayRight: 0 };
+    const service = () => request(app).put(`/api/v1/scorer/matches/${matchId}/sets/1/service`).set(phone)
+      .send({ serviceState: opening, previousHomeScore: 0, previousAwayScore: 0 });
+    const picked = await service().expect(200);
+    expect(picked.body.data.sets[0].serviceState).toEqual(opening);
+    const repeated = await service().expect(200);
+    expect(repeated.body.data.revision).toBe(picked.body.data.revision);
     // A start replayed after a lost response is answered, not refused.
     await request(app).post(`/api/v1/scorer/matches/${matchId}/sets`).set(phone).send({ setNumber: 1 }).expect(200);
 
     // Several taps sent as one score; the same score again changes nothing.
-    const first = await sync(5, 3, 0, 0);
+    const first = await sync(5, 3, 0, 0, { ...opening, side: 'AWAY' });
     expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data.sets[0].serviceState).toMatchObject({ side: 'AWAY' });
+    expect((await request(app).get(`/api/v1/admin/matches/${matchId}`).set(bearer(token)).expect(200)).body.data.sets[0].serviceState).toMatchObject({ side: 'AWAY' });
     const revision = first.body.data.revision as number;
+    const staleService = await service();
+    expect(staleService.status).toBe(409);
+    expect(staleService.body.error.code).toBe('SCORE_CONFLICT');
     const replay = await sync(5, 3, 0, 0);
     expect(replay.status).toBe(200);
     expect(replay.body.data.revision).toBe(revision);
@@ -2801,5 +2815,179 @@ describe('withdrawal and group results', () => {
     expect(refused.body.error.code).toBe('INVALID_TEAM_STATE');
     // Nothing changed: the team is still active and its results stand.
     expect((await connection.db.select().from(teams).where(eq(teams.id, d)))[0]?.status).toBe('ACTIVE');
+  });
+});
+
+describe('order of play import and match desk', () => {
+  const ROW_TITLE = [['BROSIST 1 ST ANNIVERSARY'], ['Matches of Friday 13/11/2026'], ORDER_OF_PLAY_HEADER];
+  const fileOf = (rows: (string | number | null)[][]) =>
+    buildXlsx([{ name: 'Matches', rows: [...ROW_TITLE, ...rows] }]).toString('base64');
+  const ROWS = [
+    ['06:15', 'KELAS B - Group 07', '#2', 'RR1', 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)', '(ShuttleX) Eko Julian Danang Setiawan+I Made Sura Pratama'],
+    ['06:15', 'KELAS B - Group 07', '#1', 'RR1', 'Marcello Rizal Efendi+Nino Endarsan (REBORN BC)', '(Pura Demak) Erman Sulanto+Roni Kusuma'],
+    ['07:00', 'KELAS B - Group 07', '#3', 'RR2', 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)', '(REBORN BC) Marcello Rizal Efendi+Nino Endarsan'],
+  ];
+
+  async function fixture() {
+    const admin = await seedMember('ADMIN', `oop-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Brosist', slug: `brosist-${randomUUID().slice(0, 8)}`, communityId: admin.communityId, timezone: 'Asia/Makassar' });
+    const tournamentId = tournament.body.data.id as string;
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Kelas B', code: 'KB', discipline: 'DOUBLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    const categoryId = category.body.data.id as string;
+    const pairs: Record<string, [string, string]> = {
+      happy: ['Kadek Aurelia Erna', 'Komang Wijaya'],
+      reborn: ['Marcello Rizal Efendi', 'Nino Endarsan'],
+      demak: ['Erman Sulanto', 'Kadek Adrian Sapitra'],
+      shuttle: ['Eko Julian Danang Setiawan', 'I Made Sura Pratama'],
+    };
+    const teamIds: Record<string, string> = {};
+    for (const [key, names] of Object.entries(pairs)) {
+      const teamId = randomUUID();
+      teamIds[key] = teamId;
+      await connection.db.insert(teams).values({ id: teamId, categoryId, displayName: names.join(' / ') });
+      for (const [index, fullName] of names.entries()) {
+        const playerId = randomUUID();
+        await connection.db.insert(players).values({ id: playerId, fullName });
+        await connection.db.insert(teamMembers).values({ id: randomUUID(), teamId, categoryId, playerId, position: index + 1 });
+      }
+    }
+    const courtIds = [randomUUID(), randomUUID()];
+    await connection.db.insert(courts).values(courtIds.map((id, index) => ({ id, tournamentId, name: `Lapangan ${index + 1}`, displayOrder: index })));
+    const preview = (body: Record<string, unknown>) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule-import/preview`).set(headers).send({ fileName: 'oop.xlsx', ...body });
+    const commit = (body: Record<string, unknown>) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule-import`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ fileName: 'oop.xlsx', ...body });
+    const imported = async () => (await connection.db.select().from(matches).where(eq(matches.categoryId, categoryId)).orderBy(asc(matches.playOrder)));
+    return { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported };
+  }
+
+  it('previews, asks for the team whose partner changed, imports, then re-imports by itself', async () => {
+    const { categoryId, teamIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+
+    const first = await preview({ fileBase64 });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data.events).toEqual([expect.objectContaining({ source: 'KELAS B', categoryId, matchedBy: 'AUTO', matches: 3, groups: ['Grup 07'] })]);
+    const changed = first.body.data.teams.find((team: { source: string }) => team.source.startsWith('Erman Sulanto+Roni Kusuma'));
+    expect(changed).toMatchObject({ teamId: null, matchedBy: 'NONE', suggestions: [{ teamId: teamIds.demak, reason: 'PARTNER_CHANGED' }] });
+    expect(first.body.data.summary).toEqual({ create: 2, update: 0, unchanged: 0, locked: 0, blocked: 1 });
+    expect(first.body.data.ready).toBe(false);
+    // Nothing can be saved while a team is undecided.
+    expect((await commit({ fileBase64 })).status).toBe(400);
+
+    const teamMappings = { [changed.key]: teamIds.demak };
+    const saved = await commit({ fileBase64, teamMappings });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.data).toMatchObject({ saved: true, summary: { create: 3, blocked: 0 } });
+    const rows = await imported();
+    expect(rows.map((row) => [row.externalRef, row.playOrder, row.matchNumber, row.roundLabel, row.scheduledAt && new Date(row.scheduledAt).toISOString()])).toEqual([
+      ['KELAS B - Group 07#2', 1, 2, 'Grup 07 · Putaran 1', '2026-11-12T22:15:00.000Z'],
+      ['KELAS B - Group 07#1', 2, 1, 'Grup 07 · Putaran 1', '2026-11-12T22:15:00.000Z'],
+      ['KELAS B - Group 07#3', 3, 3, 'Grup 07 · Putaran 2', '2026-11-12T23:00:00.000Z'],
+    ]);
+    expect(rows[1]!.awayTeamId).toBe(teamIds.demak);
+    expect((await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)))[0]?.scheduleSource).toBe('IMPORT');
+    expect((await connection.db.select().from(stages).where(eq(stages.categoryId, categoryId))).map((stage) => [stage.name, stage.status])).toEqual([['Jadwal impor', 'ACTIVE']]);
+
+    // The next file finds the changed pair on its own and changes nothing.
+    const again = await preview({ fileBase64 });
+    expect(again.body.data).toMatchObject({ ready: true, summary: { create: 0, unchanged: 3 } });
+    expect(again.body.data.teams.find((team: { key: string }) => team.key === changed.key)).toMatchObject({ teamId: teamIds.demak, matchedBy: 'SAVED' });
+
+    // A moved time updates; a match already being played here is left alone.
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: new Date().toISOString() }).where(eq(matches.id, rows[0]!.id));
+    const moved = ROWS.map((row) => (row[2] === '#1' ? row : ['07:30', ...row.slice(1)]));
+    const update = await commit({ fileBase64: fileOf(moved) });
+    expect(update.status, JSON.stringify(update.body)).toBe(200);
+    expect(update.body.data.summary).toMatchObject({ update: 1, unchanged: 1, locked: 1 });
+    const after = await imported();
+    expect(new Date(after[0]!.scheduledAt!).toISOString()).toBe('2026-11-12T22:15:00.000Z');
+    expect(new Date(after[2]!.scheduledAt!).toISOString()).toBe('2026-11-12T23:30:00.000Z');
+  });
+
+  it("calls matches to courts, keeps players off two courts, and shows the call on that court's phone", async () => {
+    const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const [second, first, third] = await imported();
+    const desk = async () => (await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/call-desk`).set(headers)).body.data;
+    const call = (matchId: string, courtId: string) => request(app).post(`/api/v1/admin/matches/${matchId}/call`).set(headers).send({ courtId });
+
+    const before = await desk();
+    expect(before.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, first!.id, third!.id]);
+    expect(before.courts.map((court: { name: string; playing: unknown; waiting: unknown }) => [court.name, court.playing, court.waiting])).toEqual([['Lapangan 1', null, null], ['Lapangan 2', null, null]]);
+
+    expect((await call(second!.id, courtIds[0]!)).status).toBe(200);
+    const called = await desk();
+    expect(called.courts[0].waiting).toMatchObject({ id: second!.id, context: { homeTeam: { id: teamIds.happy } } });
+    expect(called.queue.find((match: { id: string }) => match.id === third!.id).busy).toBe('Kadek Aurelia Erna / Komang Wijaya sudah dipanggil ke Lapangan 1');
+    // The court's phone lists the called match first.
+    const phone = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[0]}/queue`).set(headers);
+    expect(phone.body.data[0]).toMatchObject({ id: second!.id, calledAt: expect.any(String) });
+
+    const busy = await call(third!.id, courtIds[1]!);
+    expect(busy.status).toBe(409);
+    expect(busy.body.error.code).toBe('TEAM_ALREADY_PLAYING');
+    const full = await call(first!.id, courtIds[0]!);
+    expect(full.status).toBe(409);
+    expect(full.body.error.code).toBe('COURT_OCCUPIED');
+
+    expect((await request(app).post(`/api/v1/admin/matches/${second!.id}/uncall`).set(headers)).status).toBe(200);
+    expect((await call(third!.id, courtIds[1]!)).status).toBe(200);
+    const after = await desk();
+    expect(after.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, first!.id]);
+    expect(after.courts[1].waiting.id).toBe(third!.id);
+  });
+});
+
+describe('imported matches follow the category rules', () => {
+  it('scores group rounds by the category rules and knockout rounds by their own, and keeps unstarted matches on the latest rules', async () => {
+    const admin = await seedMember('ADMIN', `rules-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Rules', slug: `rules-${randomUUID().slice(0, 8)}`, communityId: admin.communityId, timezone: 'Asia/Makassar' });
+    const tournamentId = tournament.body.data.id as string;
+    // One game to 21 by default; the semifinal is best of three.
+    const configuration = {
+      ...DEFAULT_EXAMPLE_CONFIGURATION,
+      scoring: { ...DEFAULT_EXAMPLE_CONFIGURATION.scoring, bestOf: 1 },
+      knockout: { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, roundOverrides: [{ roundNumber: 106, bestOf: 3 }] },
+    };
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Kelas B', code: 'KB', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', configuration });
+    expect(category.status, JSON.stringify(category.body)).toBe(201);
+    const categoryId = category.body.data.id as string;
+    for (const name of ['Alpha', 'Bravo', 'Charlie', 'Delta']) {
+      const teamId = randomUUID();
+      const playerId = randomUUID();
+      await connection.db.insert(teams).values({ id: teamId, categoryId, displayName: name });
+      await connection.db.insert(players).values({ id: playerId, fullName: name });
+      await connection.db.insert(teamMembers).values({ id: randomUUID(), teamId, categoryId, playerId, position: 1 });
+    }
+    const fileBase64 = buildXlsx([{ name: 'Saturday 28 Nov 2026', rows: [
+      ORDER_OF_PLAY_HEADER,
+      ['Sat 28/11/2026 09:00', 'KELAS B - Group 01', '#1', 'RR1', 'Alpha (A)', 'Bravo (B)'],
+      ['Sat 28/11/2026 09:00', 'KELAS B - Group 01', '#2', 'RR1', 'Charlie (C)', 'Delta (D)'],
+      ['Sat 28/11/2026 13:00', 'KELAS B', '#29', 'SF', 'Alpha (A)', 'Charlie (C)'],
+    ] }]).toString('base64');
+    const saved = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule-import`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ fileName: 'oop.xlsx', fileBase64 });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const rulesOf = async () => Object.fromEntries(
+      (await connection.db.select().from(matches).where(eq(matches.categoryId, categoryId)))
+        .map((row) => [row.externalRef, row.scoringRulesSnapshot as { bestOf: number; pointsToWin: number }]),
+    );
+    const before = await rulesOf();
+    expect(before['KELAS B - Group 01#1']).toMatchObject({ bestOf: 1, pointsToWin: 21 });
+    expect(before['KELAS B#29']).toMatchObject({ bestOf: 3, pointsToWin: 21 });
+
+    // One group match is under way when the organiser shortens games to 15.
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: new Date().toISOString() }).where(eq(matches.externalRef, 'KELAS B - Group 01#1'));
+    const current = (await request(app).get(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers)).body.data;
+    const changed = await request(app).put(`/api/v1/admin/categories/${categoryId}/configuration`).set(headers)
+      .send({ configuration: { ...current, scoring: { ...current.scoring, pointsToWin: 15, maxPoints: 20 } } });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    const after = await rulesOf();
+    expect(after['KELAS B - Group 01#1']).toMatchObject({ pointsToWin: 21 });
+    expect(after['KELAS B - Group 01#2']).toMatchObject({ bestOf: 1, pointsToWin: 15 });
+    expect(after['KELAS B#29']).toMatchObject({ bestOf: 3, pointsToWin: 15 });
   });
 });

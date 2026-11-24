@@ -40,6 +40,7 @@ import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { renumberGroupFixtures } from './group-fixture-order.js';
+import { refreshImportedRules } from './schedule-import/imported-rules.js';
 import { writeAudit } from './persistence.js';
 
 /** Tournament statuses in which categories may still be added. */
@@ -59,7 +60,7 @@ function configurationDocuments(configuration: TournamentConfiguration) {
   };
 }
 
-function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
+export function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect): TournamentConfiguration {
   return {
     version: row.version,
     format: row.format,
@@ -70,6 +71,27 @@ function configurationFromRow(row: typeof tournamentConfigurations.$inferSelect)
     standings: row.standings as TournamentConfiguration['standings'],
     draw: row.draw as TournamentConfiguration['draw'],
   };
+}
+
+/** A category's current configuration, or the tournament's when it has none of its own. */
+export async function loadEffectiveConfiguration(db: ApplicationContext['db'] | Transaction, tournamentId: string, categoryId: string) {
+  const rows = await db
+    .select()
+    .from(tournamentConfigurations)
+    .where(
+      and(
+        eq(tournamentConfigurations.isCurrent, true),
+        or(
+          eq(tournamentConfigurations.categoryId, categoryId),
+          and(eq(tournamentConfigurations.tournamentId, tournamentId), isNull(tournamentConfigurations.categoryId)),
+        ),
+      ),
+    )
+    .orderBy(asc(sql`${tournamentConfigurations.categoryId} is null`), desc(tournamentConfigurations.version))
+    .limit(1);
+  const row = rows[0];
+  if (row === undefined) fail('NOT_FOUND', 'Kategori ini belum punya pengaturan');
+  return configurationFromRow(row);
 }
 
 function defaultForFormat(format: 'GROUP_KNOCKOUT' | 'SINGLE_ELIMINATION'): TournamentConfiguration {
@@ -154,25 +176,8 @@ export function createTournamentService(context: ApplicationContext) {
     return row;
   }
 
-  async function effectiveConfiguration(tournamentId: string, categoryId: string) {
-    const rows = await context.db
-      .select()
-      .from(tournamentConfigurations)
-      .where(
-        and(
-          eq(tournamentConfigurations.isCurrent, true),
-          or(
-            eq(tournamentConfigurations.categoryId, categoryId),
-            and(eq(tournamentConfigurations.tournamentId, tournamentId), isNull(tournamentConfigurations.categoryId)),
-          ),
-        ),
-      )
-      .orderBy(asc(sql`${tournamentConfigurations.categoryId} is null`), desc(tournamentConfigurations.version))
-      .limit(1);
-    const row = rows[0];
-    if (row === undefined) fail('NOT_FOUND', 'Kategori ini belum punya pengaturan');
-    return configurationFromRow(row);
-  }
+  const effectiveConfiguration = (tournamentId: string, categoryId: string) =>
+    loadEffectiveConfiguration(context.db, tournamentId, categoryId);
 
   async function detail(row: typeof tournaments.$inferSelect, admin: boolean) {
     const [courtRows, categoryCounts] = await Promise.all([
@@ -213,6 +218,7 @@ export function createTournamentService(context: ApplicationContext) {
       teamMatchFormat: row.teamMatchFormat,
       relayCheckpoints: row.relayCheckpoints,
       tieRubbers: row.tieRubbers as Array<{ discipline: 'SINGLES' | 'DOUBLES' }> | null,
+      scheduleSource: row.scheduleSource as 'APP' | 'IMPORT',
       confirmedTeams: confirmed[0]?.value ?? 0,
       formatSummary: { ...formatSummary(configuration), ...(row.teamMatchFormat === 'RELAY' ? { scoring: 'Estafet: ' + (row.relayCheckpoints?.join(' / ') ?? 'checkpoint belum diatur') } : {}) },
     };
@@ -221,7 +227,11 @@ export function createTournamentService(context: ApplicationContext) {
           ...base,
           formatChosen: row.formatChosen,
           configuration,
-          configurationLockedSections: activeStages.length === 0 ? [] : ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'],
+          // An imported schedule has no draw, groups or bracket of its own here; only the
+          // rules its matches are scored and ranked by stay editable.
+          configurationLockedSections: row.scheduleSource === 'IMPORT'
+            ? ['groupStage', 'qualification', 'knockout', 'draw']
+            : activeStages.length === 0 ? [] : ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'],
         }
       : base;
   }
@@ -533,8 +543,11 @@ export function createTournamentService(context: ApplicationContext) {
         },
         { stages: stageRows, tournamentCompleted: tournament.status === 'COMPLETED' },
       ));
+      const refreshed: string[] = [];
       const created = await context.db.transaction(async (transaction) => {
         const created = await createConfigurationVersion(transaction, category.tournamentId, id, accepted);
+        // Imported matches not started yet play by the rules just saved.
+        if (category.scheduleSource === 'IMPORT') refreshed.push(...await refreshImportedRules(transaction, id, accepted, context.now().toISOString()));
         if (structureChanged) await transaction.delete(stages).where(and(eq(stages.categoryId, id), eq(stages.status, 'PENDING')));
         if (!category.formatChosen || category.format !== accepted.format) {
           await transaction.update(tournamentCategories).set({ format: accepted.format, formatChosen: true, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id));
@@ -559,6 +572,7 @@ export function createTournamentService(context: ApplicationContext) {
         return created;
       });
       await context.realtime.categoryChanged(id);
+      for (const matchId of refreshed) await context.realtime.matchChanged(matchId);
       return created;
     },
 

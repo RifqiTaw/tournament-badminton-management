@@ -1,5 +1,5 @@
 import type { MatchDetail, MatchSummary, RealtimeChangeEvent, Team } from '@tournament/contracts';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -50,6 +50,18 @@ describe('public live score cards', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     realtime.listeners.length = 0;
+  });
+
+  it('shows the current server beside the player in both list and grid and updates it live', async () => {
+    const opening = { side: 'HOME' as const, playerIndex: 0, homeRight: 0, awayRight: 0 };
+    const switched = { side: 'AWAY' as const, playerIndex: 0, homeRight: 0, awayRight: 0 };
+    vi.spyOn(publicApi, 'match').mockResolvedValue({ ...live, revision: 11, sets: [{ ...live.sets![0]!, serviceState: switched }] } as MatchDetail);
+    renderSchedule([{ ...live, sets: [{ ...live.sets![0]!, serviceState: opening }] }]);
+    expect(screen.getByLabelText('Alice sedang servis')).toBeInTheDocument();
+    act(() => realtime.listeners.find((entry) => entry.id === 'category-1')!.listener(event(11)));
+    await waitFor(() => expect(screen.getByLabelText('Bob sedang servis')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(screen.getByLabelText('Bob sedang servis')).toBeInTheDocument();
   });
 
   it('patches the changed card from the browser without waiting for a page refresh', async () => {

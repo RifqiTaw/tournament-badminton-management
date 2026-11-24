@@ -5,6 +5,8 @@ import {
   assignSeedsRequestSchema,
   autoScheduleRequestSchema,
   autoScheduleTournamentRequestSchema,
+  callMatchRequestSchema,
+  scheduleImportRequestSchema,
   cancelMatchRequestSchema,
   cancelTournamentRequestSchema,
   confirmRegistrationRequestSchema,
@@ -60,6 +62,7 @@ import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
+import { createScheduleImportService } from '../../application/schedule-import/schedule-import-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
 import type { TmsSyncService } from '../../application/tms-sync-service.js';
@@ -97,6 +100,7 @@ export function adminRoutes(
 ) {
   const router = Router();
   const idem = idempotent(context);
+  const scheduleImport = createScheduleImportService(context);
   const tenant = (kind: Parameters<typeof requireTenantAdmin>[1], source?: Parameters<typeof requireTenantAdmin>[2]) =>
     requireTenantAdmin(context, kind, source);
   const community = (source?: Parameters<typeof requireCommunityRole>[2]) =>
@@ -223,6 +227,13 @@ export function adminRoutes(
   router.post('/categories/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleRequestSchema), tenant('category'), idem, async (request, response) => collection(response, await matches.autoSchedule(String(request.params.id), request.body)));
   router.post('/tournaments/:id/schedule/auto/preview', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, false)));
   router.post('/tournaments/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, true)));
+  // Match desk: call a waiting match to a court; that court's phone shows it at once.
+  router.get('/tournaments/:id/call-desk', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await matches.callDesk(String(request.params.id))));
+  router.post('/matches/:id/call', validate('params', idParams), validate('body', callMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.call(String(request.params.id), request.body.courtId)));
+  router.post('/matches/:id/uncall', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.uncall(String(request.params.id))));
+  // An order of play exported from Tournament Planner (PBSI): preview, then import.
+  router.post('/tournaments/:id/schedule-import/preview', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduleImport.preview(String(request.params.id), request.body)));
+  router.post('/tournaments/:id/schedule-import', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduleImport.commit(String(request.params.id), request.body, request.principal!, request.requestId)));
 
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));
   router.post('/tournaments/:id/courts', validate('params', idParams), validate('body', createCourtRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.createCourt(String(request.params.id), request.body), 201));

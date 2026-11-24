@@ -1,0 +1,156 @@
+import type { CallDesk, MatchSummary, ScheduleImportPlan } from '@tournament/contracts';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { Desk } from '@/components/admin/call-desk-view';
+import { resultRows } from '@/components/admin/results-export';
+import { ImportWorkspace } from '@/components/admin/schedule-import-view';
+import { adminApi } from '@/lib/api/admin';
+import { ApiClientError } from '@/lib/api/client';
+
+import { SINGLE_MATCH, renderAsAdmin, tournament } from './admin-support';
+
+const plan = (overrides: Partial<ScheduleImportPlan> = {}): ScheduleImportPlan => ({
+  file: { sheets: ['Matches'], rows: 2, firstAt: '2026-11-12T22:15:00.000Z', lastAt: '2026-11-12T23:00:00.000Z' },
+  categories: [{ id: 'category-b', name: 'Kelas B' }],
+  events: [{ source: 'KELAS B', categoryId: 'category-b', matchedBy: 'AUTO', matches: 2, groups: ['Grup 07'] }],
+  teams: [
+    { key: 'category-b::erman sulanto|roni kusuma', categoryId: 'category-b', source: 'Erman Sulanto+Roni Kusuma (Pura Demak)', teamId: null, matchedBy: 'NONE', suggestions: [{ teamId: 'team-demak', displayName: 'Erman Sulanto / Kadek Adrian Sapitra', reason: 'PARTNER_CHANGED' }], matches: 1 },
+    { key: 'category-b::komang wijaya|kadek aurelia erna', categoryId: 'category-b', source: 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)', teamId: 'team-happy', matchedBy: 'AUTO', suggestions: [], matches: 2 },
+  ],
+  categoryTeams: { 'category-b': [{ id: 'team-demak', displayName: 'Erman Sulanto / Kadek Adrian Sapitra' }, { id: 'team-happy', displayName: 'Kadek Aurelia Erna / Komang Wijaya' }] },
+  matches: [
+    { sheet: 'Matches', line: 4, event: 'KELAS B - Group 07', nr: 1, round: 'RR1', roundLabel: 'Grup 07 · Putaran 1', scheduledAt: '2026-11-12T22:15:00.000Z', categoryId: 'category-b', home: 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)', away: 'Erman Sulanto+Roni Kusuma (Pura Demak)', homeTeamId: 'team-happy', awayTeamId: null, action: 'BLOCKED', changes: [] },
+  ],
+  problems: [],
+  warnings: [],
+  summary: { create: 0, update: 0, unchanged: 0, locked: 0, blocked: 1 },
+  ready: false,
+  saved: false,
+  ...overrides,
+});
+
+describe('order of play import', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('reads the file, takes the suggested team for a changed pair, then saves with that choice', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const preview = vi.spyOn(adminApi.scheduleImport, 'preview')
+      .mockResolvedValueOnce(plan())
+      .mockResolvedValue(plan({ ready: true, summary: { create: 1, update: 0, unchanged: 0, locked: 0, blocked: 0 }, teams: plan().teams.map((team) => (team.teamId === null ? { ...team, teamId: 'team-demak', matchedBy: 'CHOSEN' } : team)) }));
+    const commit = vi.spyOn(adminApi.scheduleImport, 'commit').mockResolvedValue(plan({ ready: true, saved: true, summary: { create: 1, update: 0, unchanged: 0, locked: 0, blocked: 0 } }));
+    renderAsAdmin(<ImportWorkspace tournamentId={tournament.id} />);
+
+    const file = new File([new Uint8Array([80, 75, 3, 4])], 'oop.xlsx');
+    fireEvent.change(await screen.findByLabelText('File order of play'), { target: { files: [file] } });
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.anything(), tournament.id, { fileName: 'oop.xlsx', fileBase64: 'UEsDBA==', eventMappings: {}, teamMappings: {} }));
+    expect(await screen.findByText('Erman Sulanto+Roni Kusuma (Pura Demak)')).toBeInTheDocument();
+    // Time shown in the tournament's zone: 22:15 UTC is 06:15 WITA.
+    expect(screen.getByText(/06:15–07:00 WITA/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Simpan jadwal' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: /Pasangan berbeda: Erman Sulanto \/ Kadek Adrian Sapitra/ }));
+    await waitFor(() => expect(preview).toHaveBeenLastCalledWith(expect.anything(), tournament.id, expect.objectContaining({ teamMappings: { 'category-b::erman sulanto|roni kusuma': 'team-demak' } })));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Simpan jadwal' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
+    await waitFor(() => expect(commit).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ teamMappings: { 'category-b::erman sulanto|roni kusuma': 'team-demak' } })));
+    expect(await screen.findByRole('link', { name: /Buka meja panggil/ })).toHaveAttribute('href', `/admin/call-desk?tournamentId=${tournament.id}`);
+  });
+});
+
+describe('order of play upload problems', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('refuses an unsupported file before sending it, and shows why the server refused one', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const preview = vi.spyOn(adminApi.scheduleImport, 'preview').mockRejectedValue(
+      new ApiClientError(400, { code: 'VALIDATION_FAILED', message: 'Baris judul kolom belum lengkap. … yang kurang: Team 2 (Tim 2).' }, 'request-1'),
+    );
+    renderAsAdmin(<ImportWorkspace tournamentId={tournament.id} />);
+    const input = await screen.findByLabelText('File order of play');
+
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'oop.pdf')] } });
+    expect(await screen.findByText(/File \.pdf tidak didukung\. Gunakan \.xlsx, \.xls, atau \.csv/)).toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { files: [new File(['Time,Event'], 'oop.csv')] } });
+    expect(await screen.findByText('File belum bisa diimpor')).toBeInTheDocument();
+    expect(screen.getByText(/yang kurang: Team 2 \(Tim 2\)/)).toBeInTheDocument();
+  });
+});
+
+const deskMatch = (id: string, overrides: Partial<CallDesk['queue'][number]> = {}): CallDesk['queue'][number] => ({
+  id, categoryId: 'category-b', stageId: 'stage-1', groupId: null, bracketSlotId: null, roundNumber: 1, roundLabel: 'Grup 07 · Putaran 1',
+  matchNumber: 1, homeTeamId: 'team-happy', awayTeamId: 'team-shuttle', courtId: null, scheduledAt: '2026-11-12T22:15:00.000Z', status: 'SCHEDULED',
+  resultType: null, winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, revision: 1, ...SINGLE_MATCH, externalRef: 'KELAS B - Group 07#1', playOrder: 1, calledAt: null,
+  context: {
+    tournament: { id: tournament.id, name: tournament.name, slug: tournament.slug },
+    category: { id: 'category-b', name: 'Kelas B', code: 'KB' },
+    court: null,
+    homeTeam: { id: 'team-happy', displayName: 'Kadek / Komang' },
+    awayTeam: { id: 'team-shuttle', displayName: 'Eko / Suta' },
+    tie: null,
+    lineup: null,
+  },
+  busy: null,
+  ...overrides,
+});
+
+describe('match desk', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('calls a match to a free court, shows the announcement, and keeps busy matches back', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const desk: CallDesk = {
+      courts: [
+        { id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null },
+        { id: 'court-2', name: 'Lapangan 2', status: 'UNAVAILABLE', playing: null, waiting: null },
+      ],
+      queue: [
+        deskMatch('match-1'),
+        deskMatch('match-2', {
+          matchNumber: 3,
+          awayTeamId: 'team-reborn',
+          context: { ...deskMatch('match-2').context, awayTeam: { id: 'team-reborn', displayName: 'Marcello / Nino' } },
+          busy: 'Kadek / Komang sudah dipanggil ke Lapangan 3',
+        }),
+      ],
+    };
+    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue(desk);
+    const call = vi.spyOn(adminApi.callDesk, 'call').mockResolvedValue(deskMatch('match-1') as unknown as MatchSummary);
+    renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+    const first = await screen.findByRole('group', { name: 'Panggil Kadek / Komang vs Eko / Suta ke' });
+    // A closed court is never offered.
+    expect(within(first).queryByRole('button', { name: /Lapangan 2/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Saran berikutnya')).toBeInTheDocument();
+    expect(screen.getByText('Kadek / Komang sudah dipanggil ke Lapangan 3')).toBeInTheDocument();
+    const buttons = screen.getAllByRole('button', { name: /^Lapangan 1/ });
+    expect(buttons[1]).toBeDisabled();
+
+    fireEvent.click(within(first).getByRole('button', { name: /Lapangan 1/ }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'match-1', 'court-1'));
+    expect(await screen.findByText(/Panggilan pertandingan Kelas B, Grup 07 · Putaran 1 nomor 1: Kadek \/ Komang melawan Eko \/ Suta. Silakan menuju Lapangan 1./)).toBeInTheDocument();
+  });
+});
+
+describe('results export', () => {
+  it('lists one day in order of play, keyed by event and number as Tournament Planner has them', () => {
+    const base = deskMatch('x');
+    const finished = { ...base, id: 'done', externalRef: 'KELAS B - Group 07#2', matchNumber: 2, playOrder: 1, status: 'COMPLETED' as const, resultType: 'NORMAL' as const, winnerTeamId: 'team-shuttle', courtId: 'court-1', sets: [{ setNumber: 1, homeScore: 18, awayScore: 21, status: 'COMPLETED' as const, winner: 'AWAY' as const }] };
+    const later = { ...base, id: 'later', externalRef: 'KELAS B - Group 07#1', playOrder: 2 };
+    const otherDay = { ...base, id: 'other', scheduledAt: '2026-11-13T22:15:00.000Z' };
+    const lookups = {
+      teams: new Map([['team-happy', 'Kadek / Komang'], ['team-shuttle', 'Eko / Suta']]),
+      courts: new Map([['court-1', 'Lapangan 1']]),
+      categories: new Map([['category-b', 'Kelas B']]),
+    };
+    const rows = resultRows([later, otherDay, finished], lookups, '2026-11-13', 'Asia/Makassar');
+    expect(rows).toEqual([
+      ['Waktu', 'Event', 'Nr', 'Babak', 'Tim 1', 'Tim 2', 'Lapangan', 'Status', 'Pemenang', 'Skor', 'Keterangan'],
+      ['06:15', 'KELAS B - Group 07', 2, 'Grup 07 · Putaran 1', 'Kadek / Komang', 'Eko / Suta', 'Lapangan 1', 'Selesai', 'Tim 2: Eko / Suta', '18-21', ''],
+      ['06:15', 'KELAS B - Group 07', 1, 'Grup 07 · Putaran 1', 'Kadek / Komang', 'Eko / Suta', '', 'Terjadwal', '', '', ''],
+    ]);
+  });
+});

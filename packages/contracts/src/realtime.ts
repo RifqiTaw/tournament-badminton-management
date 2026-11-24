@@ -1,6 +1,8 @@
 import { z } from 'zod';
 
 import { entityIdSchema, isoDateTimeSchema } from './common/primitives.js';
+import { matchStatusSchema, setStatusSchema } from './enums.js';
+import { serviceStateSchema } from './resources/match.js';
 
 export const realtimeSubscriptionSchema = z.discriminatedUnion('scope', [
   z.object({ scope: z.literal('TOURNAMENT'), id: entityIdSchema }),
@@ -14,6 +16,23 @@ const eventBaseSchema = z.object({
   version: z.literal(1),
   occurredAt: isoDateTimeSchema,
 });
+
+export const realtimeMatchScoreSchema = z.object({
+  status: matchStatusSchema,
+  courtId: entityIdSchema.nullable(),
+  homeSetsWon: z.number().int().nonnegative(),
+  awaySetsWon: z.number().int().nonnegative(),
+  winnerTeamId: entityIdSchema.nullable(),
+  updatedAt: isoDateTimeSchema,
+  sets: z.array(z.object({
+    setNumber: z.number().int().positive(),
+    homeScore: z.number().int().nonnegative(),
+    awayScore: z.number().int().nonnegative(),
+    status: setStatusSchema,
+    serviceState: serviceStateSchema.nullable().optional(),
+  })),
+});
+export type RealtimeMatchScore = z.infer<typeof realtimeMatchScoreSchema>;
 
 export const realtimeChangeEventSchema = z.discriminatedUnion('type', [
   eventBaseSchema.extend({
@@ -31,6 +50,12 @@ export const realtimeChangeEventSchema = z.discriminatedUnion('type', [
     categoryId: entityIdSchema,
     matchId: entityIdSchema,
     revision: z.number().int().nonnegative(),
+    /**
+     * The score as of `revision`, so a screen can show it at once instead of asking
+     * for the match again (one round trip less: what court monitors rely on). Older
+     * servers omit it; clients then refetch.
+     */
+    score: realtimeMatchScoreSchema.optional(),
   }),
 ]);
 

@@ -90,6 +90,14 @@ export function createStageService(context: ApplicationContext, standings: Stand
   const renumberGroupFixtures = (transaction: Transaction, stageId: string, order?: readonly string[]) =>
     renumberFixtures(transaction, stageId, context.now().toISOString(), order);
 
+  /** Draws and brackets of an imported schedule are made in Tournament Planner, not here. */
+  async function assertAppSchedule(categoryId: string) {
+    const category = await loadCategory(categoryId);
+    if (category.scheduleSource === 'IMPORT') {
+      fail('INVALID_STATE_TRANSITION', 'Jadwal kategori ini diimpor dari Tournament Planner; undian dan bagannya dibuat di sana, lalu diimpor ulang.');
+    }
+  }
+
   async function loadCategory(id: string) {
     const row = await context.db.query.tournamentCategories.findFirst({ where: (table, operators) => operators.eq(table.id, id) });
     if (row === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id });
@@ -116,6 +124,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
   async function draw(stageId: string, input: ExecuteDrawRequest) {
     const stage = await loadStage(stageId);
     if (stage.type !== 'GROUP') fail('INVALID_DRAW', 'Undian grup hanya untuk fase grup');
+    await assertAppSchedule(stage.categoryId);
     const [category, configuration, teamRows] = await Promise.all([
       loadCategory(stage.categoryId),
       loadConfiguration(stage.categoryId),
@@ -146,6 +155,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
   async function bracketPlan(stageId: string, input: GenerateBracketRequest) {
     const stage = await loadStage(stageId);
     if (stage.type !== 'KNOCKOUT') fail('INVALID_BRACKET_STATE', 'Hanya babak gugur yang punya bagan');
+    await assertAppSchedule(stage.categoryId);
     const category = await loadCategory(stage.categoryId);
     const rubbers = await tieRubbersFor(context.db, stage.categoryId);
     const configuration = stage.configSnapshot === null

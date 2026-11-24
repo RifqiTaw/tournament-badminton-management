@@ -48,7 +48,15 @@ export default async function CategoryPage({
     if (category.tournamentId !== tournament.id) notFound();
     const teams = teamResponse.data;
     let content: ReactNode;
-    if (active === "groups") {
+    if (category.scheduleSource === "IMPORT" && ["groups", "standings", "bracket"].includes(active)) {
+      // Groups, standings and bracket of an imported (PBSI) schedule are published by the organiser.
+      content = (
+        <p className="rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-600">
+          Grup, klasemen, dan bagan kategori ini diumumkan panitia dari sistem PBSI (Tournament Planner). Di sini Anda
+          bisa mengikuti jadwal dan skor langsung setiap pertandingan.
+        </p>
+      );
+    } else if (active === "groups") {
       const [groups, matches] = await Promise.all([
         publicApi.groups(api, categoryId),
         publicApi.matches(api, categoryId),

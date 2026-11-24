@@ -29,6 +29,14 @@ import { scoringRulesSchema } from './configuration.js';
  * here would create two sources of truth for the same rule.
  */
 
+export const serviceStateSchema = z.object({
+  side: sideSchema,
+  playerIndex: z.number().int().min(0).max(1),
+  homeRight: z.number().int().min(0).max(1),
+  awayRight: z.number().int().min(0).max(1),
+});
+export type ServiceState = z.infer<typeof serviceStateSchema>;
+
 export const matchSetSchema = z.object({
   setNumber: positiveIntSchema,
   homeScore: countSchema,
@@ -36,6 +44,7 @@ export const matchSetSchema = z.object({
   status: setStatusSchema,
   /** Null for a set completed without being won — the interrupted set of a retirement. */
   winner: sideSchema.nullable(),
+  serviceState: serviceStateSchema.nullable().optional(),
 });
 export type MatchSet = z.infer<typeof matchSetSchema>;
 
@@ -71,6 +80,9 @@ export const matchSummarySchema = z.object({
   parentMatchId: entityIdSchema.nullable(),
   rubberNumber: positiveIntSchema.nullable(),
   rubberDiscipline: disciplineSchema.nullable(),
+  /** Player IDs in on-court order for a TEAM NORMAL rubber. */
+  homeLineup: z.array(entityIdSchema).nullable().optional(),
+  awayLineup: z.array(entityIdSchema).nullable().optional(),
   /** Rubbers won, on a TIE only (0 elsewhere) — deliberately separate from games won. */
   homeRubbersWon: countSchema,
   awayRubbersWon: countSchema,
@@ -79,6 +91,15 @@ export const matchSummarySchema = z.object({
    * opening the match. Present on list responses; a TIE has none of its own.
    */
   sets: z.array(matchSetSchema).optional(),
+  /**
+   * An imported match's identity in its source order of play — event and number, e.g.
+   * "KELAS B - Group 01#1". Null for matches this app laid out itself.
+   */
+  externalRef: z.string().nullable().optional(),
+  /** Its row in the imported order of play, which the match desk calls in. */
+  playOrder: z.number().int().nullable().optional(),
+  /** When the match desk called it to its court; null while it waits for a call. */
+  calledAt: isoDateTimeSchema.nullable().optional(),
 });
 export type MatchSummary = z.infer<typeof matchSummarySchema>;
 
@@ -123,6 +144,8 @@ export const scorerMatchContextSchema = z.object({
     .nullable(),
   /** For a rubber with both lineups set: the players' names, home then away. Null otherwise. */
   lineup: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).nullable(),
+  /** On-court names in stable service order, including ordinary singles and doubles. */
+  players: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).optional(),
 });
 export type ScorerMatchContext = z.infer<typeof scorerMatchContextSchema>;
 
@@ -133,6 +156,31 @@ export const scorerMatchSummarySchema = matchSummarySchema.extend({
   scorerDeviceId: z.string().nullable().optional(),
 });
 export type ScorerMatchSummary = z.infer<typeof scorerMatchSummarySchema>;
+
+/**
+ * `GET /admin/tournaments/:id/call-desk`: the match desk's view — what each court is
+ * playing and has been called to next, and the matches still waiting for a court, in
+ * order of play.
+ */
+export const callDeskSchema = z.object({
+  courts: z.array(z.object({
+    id: entityIdSchema,
+    name: nonEmptyTextSchema,
+    status: z.enum(['AVAILABLE', 'IN_USE', 'UNAVAILABLE']),
+    playing: scorerMatchSummarySchema.nullable(),
+    /** Called and not started yet: next on this court. */
+    waiting: scorerMatchSummarySchema.nullable(),
+  })),
+  queue: z.array(scorerMatchSummarySchema.extend({
+    /** Why it cannot be called now (a player on court, teams unknown); null if it can. */
+    busy: z.string().nullable(),
+  })),
+});
+export type CallDesk = z.infer<typeof callDeskSchema>;
+
+/** `POST /admin/matches/:id/call`: calls the match to a court (moving it if called elsewhere). */
+export const callMatchRequestSchema = z.object({ courtId: entityIdSchema });
+export type CallMatchRequest = z.infer<typeof callMatchRequestSchema>;
 
 /** `GET /scorer/courts`: tournaments a scorer can work, with their courts. */
 export const scorerTournamentCourtsSchema = z.object({
@@ -198,8 +246,16 @@ export const syncSetScoreRequestSchema = z.object({
   awayScore: countSchema,
   previousHomeScore: countSchema,
   previousAwayScore: countSchema,
+  serviceState: serviceStateSchema.nullable().optional(),
 });
 export type SyncSetScoreRequest = z.infer<typeof syncSetScoreRequestSchema>;
+/** Select the opening server/receiver, or correct the live server and court positions. */
+export const setServiceRequestSchema = z.object({
+  serviceState: serviceStateSchema,
+  previousHomeScore: countSchema,
+  previousAwayScore: countSchema,
+});
+export type SetServiceRequest = z.infer<typeof setServiceRequestSchema>;
 export type StartSetRequest = z.infer<typeof startSetRequestSchema>;
 
 /** `PATCH /scorer/matches/:id/sets/:setNumber` — correct a live score to a value. */
