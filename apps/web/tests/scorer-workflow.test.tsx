@@ -8,11 +8,25 @@ import { scorerApi } from '@/lib/api/scorer';
 
 import { assignedMatch, collection, liveMatch, onCourtOne, renderAsScorer, scheduledMatch, scorerCourts } from './scorer-support';
 
+/**
+ * Taps a referee makes are far apart; the screen ignores a second tap on one card within
+ * a fraction of a second (a bounce of the finger). Tests that tap one card several times
+ * in a row move the clock between taps, as real taps would.
+ */
+function tapClock() {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  return (element: HTMLElement) => {
+    vi.setSystemTime(Date.now() + 400);
+    fireEvent.click(element);
+  };
+}
+
 describe('scorer workflow', () => {
   afterEach(() => {
     // Close the screens first: until then a phone's sync engine may still write its
     // queue or call the API, which would leak into the next test.
     cleanup();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     window.localStorage.clear();
   });
@@ -69,9 +83,12 @@ describe('scorer workflow', () => {
     vi.spyOn(scorerApi, 'setService').mockImplementation(async (_api, _id, _set, state) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, serviceState: state }] }) as never);
     const sync = vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, homeScore: score.home, awayScore: score.away, serviceState: score.serviceState }] }) as never);
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('Alice');
-    fireEvent.click(screen.getByRole('button', { name: 'Simpan servis' }));
+    // Nothing can be scored until the first server is chosen: tap the server, then the receiver.
+    fireEvent.click(await screen.findByRole('button', { name: 'Servis Alice' }));
+    expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
+    expect(screen.getByText('Ketuk penerima servis')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Penerima Anya' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Penerima Bob' }));
     await waitFor(() => expect(screen.getByLabelText('Poin untuk Alpha')).toHaveTextContent('Alice'));
     const opening = { side: 'HOME', playerIndex: 0, homeRight: 0, awayRight: 0 };
     expect(scorerApi.setService).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, opening, { home: 0, away: 0 });
@@ -104,9 +121,10 @@ describe('scorer workflow', () => {
   it('keeps unsent points through a reload, even while the server is unreachable', async () => {
     const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
     vi.spyOn(scorerApi, 'syncScore').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    const tap = tapClock();
     const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     first.unmount();
 
     get.mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
@@ -119,9 +137,10 @@ describe('scorer workflow', () => {
     const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
     let rejectFirst!: (error: unknown) => void;
     const sync = vi.spyOn(scorerApi, 'syncScore').mockReturnValueOnce(new Promise((_resolve, reject) => { rejectFirst = reject; }));
+    const tap = tapClock();
     const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     first.unmount();
 
     // The old send now comes back refused; the closed screen must not act on it.
@@ -141,10 +160,11 @@ describe('scorer workflow', () => {
       .mockReturnValueOnce(new Promise((resolve) => { resolveFirst = resolve; }))
       .mockResolvedValue({ ...liveMatch, revision: 4, sets: [{ ...liveMatch.sets[0]!, homeScore: 7, awayScore: 3 }] });
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const tap = tapClock();
     const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
-    fireEvent.click(alpha);
-    fireEvent.click(alpha);
-    fireEvent.click(alpha);
+    tap(alpha);
+    tap(alpha);
+    tap(alpha);
     expect(alpha).toHaveTextContent('7');
     expect(sync).toHaveBeenCalledTimes(1);
     expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 5, away: 3 }, { home: 4, away: 3 });
@@ -179,8 +199,9 @@ describe('scorer workflow', () => {
     let resolveComplete!: (value: typeof liveMatch) => void;
     const completeSet = vi.spyOn(scorerApi, 'completeSetReplayable').mockReturnValue(new Promise((resolve) => { resolveComplete = resolve; }));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    // One tap on the green bar finishes the game; there is no dialog in between.
     fireEvent.click(await screen.findByRole('button', { name: 'Konfirmasi hasil gim' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     await waitFor(() => expect(completeSet).toHaveBeenCalledWith(expect.anything(), 'match-1', 2));
     expect(await screen.findByRole('button', { name: /Hasil akhir menunggu sinkron/ })).toBeDisabled();
     resolveComplete({ ...decidingGame, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, revision: 5, sets: [decidingGame.sets[0]!, { ...decidingGame.sets[1]!, status: 'COMPLETED', winner: 'HOME' }] });
@@ -204,7 +225,6 @@ describe('scorer workflow', () => {
     vi.spyOn(scorerApi, 'completeSetReplayable').mockRejectedValue(new ApiClientError(409, { code: 'INVALID_MATCH_TRANSITION', message: 'Set is not complete' }, 'request-2'));
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     fireEvent.click(await screen.findByRole('button', { name: 'Konfirmasi hasil gim' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
     expect(await screen.findByText(/Set is not complete/)).toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('21');
   });
@@ -319,6 +339,120 @@ describe('scorer workflow', () => {
     expect(await screen.findByRole('button', { name: 'Mulai pertandingan' })).toBeInTheDocument();
     expect(get).toHaveBeenCalledTimes(6);
   }, 15_000);
+
+  describe('the scoring screen', () => {
+    const finishedGame = (setNumber: number, winner: 'HOME' | 'AWAY') => ({
+      setNumber, homeScore: winner === 'HOME' ? 21 : 15, awayScore: winner === 'HOME' ? 15 : 21, status: 'COMPLETED' as const, winner,
+    });
+    const running = (setNumber: number, homeScore: number, awayScore: number) => ({ setNumber, homeScore, awayScore, status: 'IN_PROGRESS' as const, winner: null });
+    /** The server answers each score with the match as it is now: the running game at the sent score, other games as they were. */
+    const sync = (base: typeof liveMatch = liveMatch) => vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...base, sets: base.sets.map((set) => (set.status === 'IN_PROGRESS' ? { ...set, homeScore: score.home, awayScore: score.away } : set)) }) as never);
+
+    it('turns the card of the side that just won a point green, the same for both sides', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+      sync();
+      const tap = tapClock();
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+      const bravo = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+      // No rally yet: neither card is lit.
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['false', 'false']);
+      tap(bravo);
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['false', 'true']);
+      tap(alpha);
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['true', 'false']);
+      // One colour for whoever scored, whichever side it is.
+      expect(alpha.className).toContain('bg-brand-700');
+      expect(bravo.className).not.toContain('bg-brand-700');
+      expect(`${alpha.className} ${bravo.className}`).not.toMatch(/sky|orange/);
+      // Undoing lights whoever won the rally before.
+      fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['false', 'true']);
+    });
+
+    it('shows which service box the server uses from the server\'s own score', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, sets: [running(1, 4, 3)] });
+      sync();
+      const tap = tapClock();
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      tap(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
+      expect(screen.getByRole('img', { name: 'Servis dari kotak kiri' })).toBeInTheDocument();
+      tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+      expect(screen.getByRole('img', { name: 'Servis dari kotak kanan' })).toBeInTheDocument();
+    });
+
+    it('marks game point, match point and deuce without words to read', async () => {
+      const gameOne = { ...liveMatch, sets: [running(1, 20, 10)] };
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(gameOne);
+      const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('GP');
+      expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).not.toHaveTextContent('GP');
+      first.unmount();
+
+      vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, homeSetsWon: 1, sets: [finishedGame(1, 'HOME'), running(2, 20, 18)] });
+      const second = renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('MP');
+      second.unmount();
+
+      vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, sets: [running(1, 20, 20)] });
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      expect(await screen.findByText('DEUCE')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).not.toHaveTextContent(/GP|MP/);
+    });
+
+    it('draws the games as dots with their scores, instead of words', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, homeSetsWon: 1, sets: [finishedGame(1, 'HOME'), running(2, 3, 4)] });
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const tracker = await screen.findByRole('img', { name: 'Gim 2 dari 3. Alpha menang 1, Bravo menang 0' });
+      expect(tracker).toHaveTextContent('21–15');
+      expect(tracker.querySelector('.bg-brand-700')).not.toBeNull();
+    });
+
+    it('takes a point off a side straight from the scoring screen', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, sets: [running(1, 0, 4)] });
+      sync();
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      expect(await screen.findByRole('button', { name: 'Kurangi satu poin Alpha' })).toBeDisabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Kurangi satu poin Bravo' }));
+      expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('3');
+    });
+
+    it('ignores a second tap on the same card that comes right after the first', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+      const syncScore = sync();
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+      const bravo = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+      fireEvent.click(alpha);
+      fireEvent.click(alpha);
+      expect(alpha).toHaveTextContent('5');
+      expect(alpha).not.toHaveTextContent('6');
+      // The other card is not held back by it.
+      fireEvent.click(bravo);
+      expect(bravo).toHaveTextContent('4');
+      await waitFor(() => expect(syncScore).toHaveBeenCalled());
+    });
+
+    it('chooses the first server of a singles rubber with a single tap', async () => {
+      const singles = { ...liveMatch, context: { ...liveMatch.context, players: { home: ['Alice'], away: ['Bob'] } }, sets: [running(1, 0, 0)] };
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(singles);
+      const setService = vi.spyOn(scorerApi, 'setService').mockImplementation(async (_api, _id, _set, state) => ({ ...singles, sets: [{ ...singles.sets[0]!, serviceState: state }] }) as never);
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Servis Bob' }));
+      await waitFor(() => expect(setService).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { side: 'AWAY', playerIndex: 0, homeRight: 0, awayRight: 0 }, { home: 0, away: 0 }));
+      expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeEnabled();
+    });
+
+    it('keeps the sync status quiet while all is well and spells it out only when it is not', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+      expect(screen.getByText('Tersinkron')).toHaveClass('sr-only');
+      // The live connection is an icon, its words only for screen readers.
+      expect(screen.getByText(/^Live (tersambung|terputus)$/)).toHaveClass('sr-only');
+      expect(screen.queryByText(/dimenangkan/)).not.toBeInTheDocument();
+    });
+  });
 
   it('shows a server-derived final result without normal scoring controls', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: 'team-a', homeSetsWon: 2, revision: 6, completedAt: '2026-10-01T09:40:00.000Z' });

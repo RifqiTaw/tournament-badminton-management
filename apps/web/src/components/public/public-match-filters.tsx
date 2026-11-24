@@ -430,6 +430,7 @@ export function PublicMatchFilters({
                           const statusBadge = entry.status ? (
                             <MatchStatusBadge status={entry.status} />
                           ) : null;
+                          const winner = entry.status === "COMPLETED" ? entry.winner : null;
                           return (
                             <article
                               key={entry.id}
@@ -453,24 +454,29 @@ export function PublicMatchFilters({
                                     </div>
                                     {statusBadge}
                                   </div>
-                                  <div className="grid flex-1 grid-rows-2 divide-y divide-slate-100 px-4">
+                                  <div className="grid flex-1 grid-rows-2 divide-y divide-slate-100">
                                     {(["home", "away"] as const).map(
                                       (side, index) => (
                                         <div
                                           key={side}
-                                          className="flex min-h-28 items-center justify-between gap-4 py-4"
+                                          className={
+                                            "flex min-h-28 items-center justify-between gap-4 border-l-4 px-4 py-4 " +
+                                            (winner === side
+                                              ? "border-brand-600 bg-brand-50/70"
+                                              : "border-transparent")
+                                          }
                                         >
                                           <div
                                             className={
                                               "min-w-0 flex-1 " +
-                                              (entry.winner === side
+                                              (winner === side
                                                 ? "text-brand-800"
                                                 : "text-slate-800")
                                             }
                                           >
                                             {players(side)}
-                                            {entry.winner === side && (
-                                              <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-semibold text-brand-700">
+                                            {winner === side && (
+                                              <span aria-label={`Pemenang: ${side === "home" ? entry.home : entry.away}`} className="mt-1 inline-flex items-center gap-1 rounded-full border border-brand-200 bg-white px-2 py-0.5 text-[10px] font-bold text-brand-800">
                                                 <Check
                                                   aria-hidden="true"
                                                   className="size-3"
@@ -516,7 +522,7 @@ export function PublicMatchFilters({
                                                   }
                                                   className={
                                                     "ml-1 flex size-10 shrink-0 items-center justify-center rounded-xl text-xl font-bold tabular-nums " +
-                                                    (entry.winner === side
+                                                    (winner === side
                                                       ? "bg-brand-100 text-brand-800"
                                                       : "bg-slate-50 text-slate-700")
                                                   }
@@ -576,18 +582,24 @@ export function PublicMatchFilters({
                                       )?.name ?? "Lapangan belum ditentukan"}
                                     </p>
                                   </div>
-                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+                                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-stretch gap-1.5 sm:gap-3">
                                     <div
                                       className={
-                                        "text-right " +
-                                        (entry.winner === "home"
-                                          ? "text-brand-800"
-                                          : "text-slate-900")
+                                        "min-w-0 rounded-xl border p-2 text-right sm:p-3 " +
+                                        (winner === "home"
+                                          ? "border-brand-200 bg-brand-50/80 text-brand-900 shadow-sm"
+                                          : "border-transparent text-slate-800")
                                       }
                                     >
                                       {players("home")}
+                                      {winner === "home" ? (
+                                        <span aria-label={`Pemenang: ${entry.home}`} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-brand-800 ring-1 ring-brand-200">
+                                          <Check aria-hidden="true" className="size-3" />
+                                          Pemenang
+                                        </span>
+                                      ) : null}
                                     </div>
-                                    <div className="space-y-1 text-center">
+                                    <div className="flex flex-col items-center justify-center gap-1 text-center">
                                       <p className="text-xs text-slate-400">
                                         vs
                                       </p>
@@ -601,12 +613,19 @@ export function PublicMatchFilters({
                                     </div>
                                     <div
                                       className={
-                                        entry.winner === "away"
-                                          ? "text-brand-800"
-                                          : "text-slate-900"
+                                        "min-w-0 rounded-xl border p-2 sm:p-3 " +
+                                        (winner === "away"
+                                          ? "border-brand-200 bg-brand-50/80 text-brand-900 shadow-sm"
+                                          : "border-transparent text-slate-800")
                                       }
                                     >
                                       {players("away")}
+                                      {winner === "away" ? (
+                                        <span aria-label={`Pemenang: ${entry.away}`} className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-brand-800 ring-1 ring-brand-200">
+                                          <Check aria-hidden="true" className="size-3" />
+                                          Pemenang
+                                        </span>
+                                      ) : null}
                                     </div>
                                   </div>
                                   <Link

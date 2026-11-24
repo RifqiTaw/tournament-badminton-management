@@ -193,6 +193,23 @@ describe('public tournament experience', () => {
     expect(screen.getByText('Pemenang: Alpha.')).toBeInTheDocument();
   });
 
+  it('marks the declared winning side in list and grid without marking an active match', () => {
+    const awayResult: MatchSummary = { ...completed, id: 'away-result', winnerTeamId: 'team-b', homeSetsWon: 0, awaySetsWon: 2 };
+    const active: MatchSummary = { ...scheduled, id: 'active', status: 'IN_PROGRESS', homeSetsWon: 1, awaySetsWon: 0 };
+    const { rerender } = render(<PublicMatches matches={[completed, awayResult, active]} teams={teams} courts={tournament.courts} slug={tournament.slug} />);
+    expect(screen.getByLabelText('Pemenang: Alpha')).toBeInTheDocument();
+    expect(screen.getByLabelText('Pemenang: Bravo')).toBeInTheDocument();
+    expect(screen.getAllByText('Pemenang')).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(screen.getByLabelText('Pemenang: Alpha')).toBeInTheDocument();
+    expect(screen.getByLabelText('Pemenang: Bravo')).toBeInTheDocument();
+    expect(screen.getAllByText('Pemenang')).toHaveLength(2);
+
+    rerender(<PublicMatches matches={[completed, awayResult, active]} teams={teams} courts={tournament.courts} slug={tournament.slug} compact />);
+    expect(screen.getAllByText('Pemenang')).toHaveLength(2);
+  });
+
   it('shows completed set scores from public match detail', () => {
     render(<MatchDetailView match={matchDetail} category={category} tournament={tournament} teams={teams} />);
     expect(screen.getByText('Pemenang: Alpha.')).toBeInTheDocument();

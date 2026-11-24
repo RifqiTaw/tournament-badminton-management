@@ -382,6 +382,8 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     notice,
     dismissNotice: () => setNotice(null),
     canUndo: active !== undefined && (record?.taps[active.setNumber]?.length ?? 0) > 0,
+    /** Who won the last rally of the running game — the one serving next (rally-point scoring). */
+    lastPoint: active === undefined ? null : record?.taps[active.setNumber]?.at(-1) ?? null,
     point,
     minus,
     undo,

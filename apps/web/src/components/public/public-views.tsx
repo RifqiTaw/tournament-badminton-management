@@ -93,14 +93,14 @@ const CATEGORY_SECTION_LABEL: Record<string, string> = {
 
 export function TournamentsHero() {
   return (
-    <header className="mb-7 border-b border-slate-200 pb-6 sm:mb-8">
+    <header className="mb-7 border-b border-slate-200 sm:mb-8">
       <p className="text-xs font-semibold uppercase tracking-widest text-brand-700">
         Bulu tangkis
       </p>
-      <h1 className="mt-2 text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
+      <h1 className="text-3xl font-bold tracking-tight text-slate-950 sm:text-4xl">
         Live turnamen
       </h1>
-      <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-600">
+      <p className="max-w-2xl text-sm leading-relaxed text-slate-600">
         Ikuti skor langsung, cek jadwal turnamen mendatang, dan lihat hasil
         turnamen yang sudah selesai.
       </p>
@@ -1464,7 +1464,9 @@ export function PublicMatches({
                 </p>
               </div>
               <div className="my-5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl bg-slate-50 p-4 text-center">
-                <div className="min-w-0 break-words">
+                <div
+                  className={`min-w-0 break-words rounded-xl border p-2 sm:p-3 ${match.status === "COMPLETED" && match.winnerTeamId && match.winnerTeamId === match.homeTeamId ? "border-brand-200 bg-brand-50 text-brand-900 shadow-sm" : "border-transparent"}`}
+                >
                   <strong
                     className={
                       match.winnerTeamId === match.homeTeamId &&
@@ -1482,11 +1484,18 @@ export function PublicMatches({
                       {scoreOf(match).home}
                     </p>
                   ) : null}
+                  {match.status === "COMPLETED" && match.winnerTeamId && match.winnerTeamId === match.homeTeamId ? (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-brand-800 ring-1 ring-brand-200">
+                      <Check aria-hidden="true" className="size-3" /> Pemenang
+                    </span>
+                  ) : null}
                 </div>
                 <span className="text-xs font-semibold uppercase text-slate-400">
                   vs
                 </span>
-                <div className="min-w-0 break-words">
+                <div
+                  className={`min-w-0 break-words rounded-xl border p-2 sm:p-3 ${match.status === "COMPLETED" && match.winnerTeamId && match.winnerTeamId === match.awayTeamId ? "border-brand-200 bg-brand-50 text-brand-900 shadow-sm" : "border-transparent"}`}
+                >
                   <strong
                     className={
                       match.winnerTeamId === match.awayTeamId &&
@@ -1503,6 +1512,11 @@ export function PublicMatches({
                     <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">
                       {scoreOf(match).away}
                     </p>
+                  ) : null}
+                  {match.status === "COMPLETED" && match.winnerTeamId && match.winnerTeamId === match.awayTeamId ? (
+                    <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-brand-800 ring-1 ring-brand-200">
+                      <Check aria-hidden="true" className="size-3" /> Pemenang
+                    </span>
                   ) : null}
                 </div>
               </div>
