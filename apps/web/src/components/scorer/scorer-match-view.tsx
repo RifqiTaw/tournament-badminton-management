@@ -1,7 +1,7 @@
 "use client";
 
-import type { ScorerMatch } from "@tournament/contracts";
-import { Activity, ArrowLeft, ArrowRight, CheckCircle2, CloudOff, Loader2, MapPin, Minus, Plus, RefreshCw, Smartphone, Trophy, Undo2, Wifi, WifiOff } from "lucide-react";
+import type { ScorerMatch, ServiceState } from "@tournament/contracts";
+import { ArrowLeft, ArrowRight, CheckCircle2, CloudOff, Loader2, MapPin, Minus, Plus, RefreshCw, Smartphone, Trophy, Undo2, Wifi, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -9,12 +9,14 @@ import { classifyLiveError, useOnline, type LiveProblem } from "@/hooks/use-live
 import { storedScorerView, useScorerSync, type SyncState } from "@/hooks/use-scorer-sync";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import { setWinner } from "@/lib/scorer/local-rules";
+import { chooseService } from "@/lib/scorer/service";
 
 import { RelayPanel } from "@/components/relay-panel";
 import { errorMessage, Feedback } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
+import { Shuttlecock } from "@/components/public/court-art";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -311,8 +313,12 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </Button>
         </div>
       </div>
-      <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
-        <CardHeader className={`border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white ${focus ? "p-3 sm:p-4" : "p-5 sm:p-7"}`}>
+      {focus ? (
+        <p className="px-1 text-sm font-semibold text-slate-600">
+          {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
+        </p>
+      ) : <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
+        <CardHeader className="border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white p-5 sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-brand-700">
@@ -335,7 +341,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
             </Badge>
           </div>
         </CardHeader>
-        {!focus && <CardContent className="p-5 sm:p-7">
+        <CardContent className="p-5 sm:p-7">
           <p className="mb-4 flex items-center justify-center gap-2 text-[10px] font-bold uppercase tracking-widest text-slate-500"><Trophy aria-hidden="true" className="size-3.5 text-brand-700" />Gim dimenangkan</p>
           <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 text-center sm:gap-6">
             <div className="min-w-0">
@@ -354,8 +360,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
               </p>
             </div>
           </div>
-        </CardContent>}
-      </Card>
+        </CardContent>
+      </Card>}
 
       {!focus ? <RubberContext match={match} home={home} away={away} /> : null}
 
@@ -449,13 +455,14 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
 
       {match.status === "IN_PROGRESS" && activeSet && !lockedElsewhere ? (
         <LiveSet
+          key={activeSet.setNumber}
           match={match}
           setNumber={activeSet.setNumber}
           canUndo={sync.canUndo}
           onPoint={sync.point}
-          onMinus={sync.minus}
           onUndo={sync.undo}
           onConfirm={sync.completeSet}
+          onService={sync.setService}
         />
       ) : null}
 
@@ -481,6 +488,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       </Button>
       {optionsOpen ? <section id="match-options" aria-label="Opsi pertandingan" className="space-y-4">
         {focus ? <RubberContext match={match} home={home} away={away} /> : null}
+        {focus && activeSet ? <div className="grid grid-cols-2 gap-2">
+          <Button variant="outline" className="min-h-11 bg-white" disabled={activeSet.homeScore === 0} onClick={() => sync.minus("HOME")}><Minus className="size-4" />Kurangi satu poin {home}</Button>
+          <Button variant="outline" className="min-h-11 bg-white" disabled={activeSet.awayScore === 0} onClick={() => sync.minus("AWAY")}><Minus className="size-4" />Kurangi satu poin {away}</Button>
+        </div> : null}
         {focus && activeSet ? <ScoreCorrection key={activeSet.setNumber} match={match} setNumber={activeSet.setNumber} onApply={sync.setScore} /> : null}
       {match.sets.length > 0 ? (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
@@ -602,61 +613,80 @@ function LiveSet({
   setNumber,
   canUndo,
   onPoint,
-  onMinus,
   onUndo,
   onConfirm,
+  onService,
 }: {
   match: ScorerMatch;
   setNumber: number;
   canUndo: boolean;
   onPoint: (side: "HOME" | "AWAY") => void;
-  onMinus: (side: "HOME" | "AWAY") => void;
   onUndo: () => void;
   onConfirm: () => void;
+  onService: (serviceState: ServiceState) => void;
 }) {
   const set = match.sets.find((candidate) => candidate.setNumber === setNumber)!;
   const home = match.context.homeTeam?.displayName ?? "Kandang";
   const away = match.context.awayTeam?.displayName ?? "Tamu";
+  const canTrackService = Boolean(match.context.players?.home.length && match.context.players?.away.length);
+  const [serviceOpen, setServiceOpen] = useState(!set.serviceState && canTrackService);
+  const [serviceSide, setServiceSide] = useState<"HOME" | "AWAY">(set.serviceState?.side ?? "HOME");
+  const [serverIndex, setServerIndex] = useState<0 | 1>((set.serviceState?.playerIndex ?? 0) as 0 | 1);
+  const [receiverIndex, setReceiverIndex] = useState<0 | 1>(0);
+  useEffect(() => { if (!set.serviceState && canTrackService) setServiceOpen(true); }, [set.serviceState, canTrackService]);
+  const names = {
+    HOME: match.context.players?.home.length ? match.context.players.home : [home],
+    AWAY: match.context.players?.away.length ? match.context.players.away : [away],
+  };
   // Taps are applied on this phone at once, so the buttons never wait for the network.
   const readyToConfirm = setWinner(setNumber, set.homeScore, set.awayScore, match.scoringRules) !== null;
+  const needsService = !set.serviceState && canTrackService;
   const sides = [
-    { side: "HOME" as const, name: match.context.lineup?.home.join(" / ") || home, label: home, score: set.homeScore, tone: "border-brand-200 bg-brand-50 text-brand-950 hover:bg-brand-100", number: "text-brand-800", chip: "bg-brand-800 text-white" },
-    { side: "AWAY" as const, name: match.context.lineup?.away.join(" / ") || away, label: away, score: set.awayScore, tone: "border-slate-700 bg-slate-900 text-white hover:bg-slate-800", number: "text-white", chip: "bg-accent-300 text-slate-950" },
+    { side: "HOME" as const, playerNames: names.HOME, label: home, score: set.homeScore, tone: "border-brand-200 bg-brand-50 text-brand-950 hover:bg-brand-100", number: "text-brand-800", chip: "bg-brand-800 text-white" },
+    { side: "AWAY" as const, playerNames: names.AWAY, label: away, score: set.awayScore, tone: "border-slate-700 bg-slate-900 text-white hover:bg-slate-800", number: "text-white", chip: "bg-accent-300 text-slate-950" },
   ];
   return (
     <Card className="overflow-hidden rounded-3xl border-brand-900 shadow-xl shadow-brand-950/15">
-      <CardHeader className="bg-gradient-to-r from-brand-950 to-brand-800 p-5 text-white sm:p-7">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <CardTitle className="flex items-center gap-2 text-xl"><Activity aria-hidden="true" className="size-5 text-accent-300" />Gim {setNumber}</CardTitle>
-          <span className="text-xs text-brand-100">Gim dimenangkan {match.homeSetsWon}–{match.awaySetsWon}</span>
-        </div>
-        <CardDescription className="mt-1 text-brand-100/80">
-          {readyToConfirm ? "Periksa skor, lalu konfirmasi hasil gim." : "Tekan sisi pemenang reli untuk menambah satu poin."}
-        </CardDescription>
-      </CardHeader>
       <CardContent className="space-y-4 p-4 sm:p-7">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-slate-600">
+          <span>Gim {setNumber} · dimenangkan {match.homeSetsWon}–{match.awaySetsWon}</span>
+          {canTrackService ? <Button variant="ghost" size="sm" className="gap-1.5 text-brand-800" onClick={() => setServiceOpen(!serviceOpen)}>
+            <Shuttlecock className="size-4" />{set.serviceState ? "Koreksi servis" : "Tentukan servis"}
+          </Button> : null}
+        </div>
+        {serviceOpen && !readyToConfirm ? (
+          <div className="grid gap-2 rounded-2xl border border-brand-200 bg-brand-50/70 p-3 text-sm sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+            {needsService ? <p className="font-medium text-brand-900 sm:col-span-3">Pilih pemain servis dan penerima sebelum mencatat poin.</p> : null}
+            <label className="space-y-1 font-semibold text-slate-700">Pemain servis
+              <select className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3" value={`${serviceSide}:${serverIndex}`} onChange={(event) => { const [side, index] = event.target.value.split(":"); setServiceSide(side as "HOME" | "AWAY"); setServerIndex(Number(index) as 0 | 1); }}>
+                {(["HOME", "AWAY"] as const).flatMap((side) => names[side].map((name, index) => <option key={`${side}:${index}`} value={`${side}:${index}`}>{name}</option>))}
+              </select>
+            </label>
+            <label className="space-y-1 font-semibold text-slate-700">Penerima servis
+              <select className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3" value={receiverIndex} onChange={(event) => setReceiverIndex(Number(event.target.value) as 0 | 1)}>
+                {names[serviceSide === "HOME" ? "AWAY" : "HOME"].map((name, index) => <option key={index} value={index}>{name}</option>)}
+              </select>
+            </label>
+            <Button className="min-h-11" onClick={() => { onService(chooseService(serviceSide, serverIndex, receiverIndex, { home: set.homeScore, away: set.awayScore })); setServiceOpen(false); }}>Simpan servis</Button>
+          </div>
+        ) : null}
         <div className="grid grid-cols-2 gap-3 sm:gap-5">
           {sides.map((entry) => (
             <div key={entry.side} className="flex min-w-0 flex-col gap-2">
               <Button
                 aria-label={`Poin untuk ${entry.label}`}
                 className={`group h-auto min-h-56 min-w-0 flex-col justify-between gap-4 whitespace-normal rounded-2xl border px-3 py-5 shadow-sm focus-visible:ring-offset-2 active:scale-[0.98] sm:min-h-72 sm:px-6 sm:py-7 motion-reduce:transition-none ${entry.tone}`}
-                disabled={readyToConfirm}
+                disabled={readyToConfirm || needsService}
                 onClick={() => onPoint(entry.side)}
               >
-                <span className="w-full break-words text-sm font-bold leading-snug sm:text-lg">{entry.name}</span>
+                <span className="flex w-full flex-col gap-1 text-sm font-bold leading-snug sm:text-lg">
+                  {entry.playerNames.map((name, index) => <span key={index} className="flex items-center justify-center gap-1.5 break-words">
+                    {name}
+                    {set.serviceState?.side === entry.side && set.serviceState.playerIndex === index ? <span aria-label={`${name} sedang servis`} className="inline-flex shrink-0 text-amber-500"><Shuttlecock className="size-4 sm:size-5" /></span> : null}
+                  </span>)}
+                </span>
                 <span className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl lg:text-9xl ${entry.number}`}>{entry.score}</span>
                 <span className={`inline-flex items-center gap-1.5 rounded-full px-3 py-2 text-xs font-bold sm:px-5 ${entry.chip}`}><Plus aria-hidden="true" className="size-4" />Tambah poin</span>
-              </Button>
-              <Button
-                variant="outline"
-                aria-label={`Kurangi satu poin ${entry.label}`}
-                className="min-h-11 rounded-xl bg-white text-sm font-semibold"
-                disabled={entry.score === 0}
-                onClick={() => onMinus(entry.side)}
-              >
-                <Minus aria-hidden="true" className="size-4" />
-                Kurangi 1
               </Button>
             </div>
           ))}

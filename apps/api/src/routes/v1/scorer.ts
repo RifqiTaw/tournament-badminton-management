@@ -7,6 +7,7 @@ import {
   recordPointRequestSchema,
   reportRetirementRequestSchema,
   reportWalkoverRequestSchema,
+  setServiceRequestSchema,
   startMatchRequestSchema,
   startSetRequestSchema,
   syncSetScoreRequestSchema,
@@ -62,6 +63,9 @@ export function scorerRoutes(matches: MatchService) {
   // The court phone's live score: idempotent, and refused only when the server changed meanwhile.
   router.put('/matches/:id/sets/:setNumber/score', validate('params', matchSetParamsSchema), validate('body', syncSetScoreRequestSchema), async (request, response) => {
     success(response, await matches.syncScore(String(request.params.id), Number(request.params.setNumber), request.body, request.principal!, deviceOf(request)));
+  });
+  router.put('/matches/:id/sets/:setNumber/service', validate('params', matchSetParamsSchema), validate('body', setServiceRequestSchema), async (request, response) => {
+    success(response, await matches.setService(String(request.params.id), Number(request.params.setNumber), request.body.serviceState, { home: request.body.previousHomeScore, away: request.body.previousAwayScore }, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/sets/:setNumber/point', validate('params', matchSetParamsSchema), validate('body', recordPointRequestSchema), async (request, response) => {
     success(response, await matches.point(String(request.params.id), Number(request.params.setNumber), request.body.team, request.body.expectedRevision, request.principal!, deviceOf(request)));

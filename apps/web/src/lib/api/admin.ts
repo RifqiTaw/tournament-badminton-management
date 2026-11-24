@@ -6,6 +6,8 @@ import {
   adminTournamentDetailSchema,
   autoSchedulePlanSchema,
   bracketPreviewSchema,
+  callDeskSchema,
+  scheduleImportPlanSchema,
   bracketViewSchema,
   categoryStandingsSchema,
   clubSummarySchema,
@@ -46,6 +48,7 @@ import {
   type ListRegistrationsQuery,
   type RecordTieBreakRequest,
   type ReplaceTeamRosterRequest,
+  type ScheduleImportRequest,
   type ScheduleMatchRequest,
   type SetRubberLineupRequest,
   type SearchClubsInput,
@@ -701,6 +704,52 @@ export const adminApi = {
             auth: true,
           },
         )
+      ).data,
+  },
+  /** An order of play exported from Tournament Planner (PBSI): preview, then import. */
+  scheduleImport: {
+    preview: async (api: ApiClient, tournamentId: string, body: ScheduleImportRequest) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/schedule-import/preview`,
+          scheduleImportPlanSchema,
+          { method: "POST", body, auth: true },
+        )
+      ).data,
+    commit: async (api: ApiClient, tournamentId: string, body: ScheduleImportRequest) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/schedule-import`,
+          scheduleImportPlanSchema,
+          { method: "POST", body, headers: idempotentHeaders(), auth: true },
+        )
+      ).data,
+  },
+  /** The match desk: calls waiting matches to courts. */
+  callDesk: {
+    get: async (api: ApiClient, tournamentId: string) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/call-desk`,
+          callDeskSchema,
+          { auth: true },
+        )
+      ).data,
+    call: async (api: ApiClient, matchId: string, courtId: string) =>
+      (
+        await api.request(`/admin/matches/${matchId}/call`, matchSummarySchema, {
+          method: "POST",
+          body: { courtId },
+          auth: true,
+        })
+      ).data,
+    uncall: async (api: ApiClient, matchId: string) =>
+      (
+        await api.request(`/admin/matches/${matchId}/uncall`, matchSummarySchema, {
+          method: "POST",
+          body: {},
+          auth: true,
+        })
       ).data,
   },
   /** TMS registration app: its unsynced events plus this community's imports. */

@@ -1,0 +1,265 @@
+"use client";
+
+import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
+import { Copy, FileSpreadsheet, Megaphone, Volume2, X } from "lucide-react";
+import Link from "next/link";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+
+import { Feedback, errorMessage } from "@/components/admin/feedback";
+import { TournamentPicker } from "@/components/admin/tournament-picker";
+import { useAuth } from "@/components/auth/auth-provider";
+import { PageHeading } from "@/components/page-heading";
+import { useRealtime } from "@/components/realtime/realtime-provider";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
+import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { adminApi } from "@/lib/api/admin";
+import { timeOf, zoneLabel } from "@/lib/export/competition-export";
+import { cn } from "@/lib/utils";
+
+type DeskCourt = CallDesk["courts"][number];
+type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]>;
+
+/** Matches shown before "show all": a few time blocks are what the desk works from. */
+const SHOWN = 40;
+
+const teamsOf = (match: DeskMatch) =>
+  `${match.context.homeTeam?.displayName ?? "Belum ditentukan"} vs ${match.context.awayTeam?.displayName ?? "Belum ditentukan"}`;
+
+/** What the announcer reads out. */
+export function announcement(match: DeskMatch, court: { name: string }): string {
+  const number = match.matchNumber ? ` nomor ${match.matchNumber}` : "";
+  return `Panggilan pertandingan ${match.context.category.name}, ${match.roundLabel}${number}: ${match.context.homeTeam?.displayName ?? "-"} melawan ${match.context.awayTeam?.displayName ?? "-"}. Silakan menuju ${court.name}.`;
+}
+
+function speak(text: string) {
+  try {
+    const speech = window.speechSynthesis;
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = "id-ID";
+    speech.cancel();
+    speech.speak(utterance);
+  } catch {
+    // Reading aloud is a convenience; the text stays on screen.
+  }
+}
+
+export function CallDeskView() {
+  const tournamentId = useSearchParams().get("tournamentId");
+  return (
+    <>
+      <PageHeading
+        eyebrow="Operasional turnamen"
+        title="Meja panggil"
+        description="Panggil pertandingan ke lapangan. HP wasit di lapangan itu langsung menampilkannya."
+      />
+      {tournamentId ? (
+        <Desk tournamentId={tournamentId} />
+      ) : (
+        <TournamentPicker description="Pilih turnamen yang sedang berjalan." linkFor={(id) => `/admin/call-desk?tournamentId=${id}`} />
+      )}
+    </>
+  );
+}
+
+export function Desk({ tournamentId }: { tournamentId: string }) {
+  const { api } = useAuth();
+  const realtime = useRealtime();
+  const tournament = useAdminResource(() => adminApi.tournaments.get(api, tournamentId), [api, tournamentId]);
+  const desk = useAdminResource(() => adminApi.callDesk.get(api, tournamentId), [api, tournamentId]);
+  const mutation = useAdminMutation();
+  const [called, setCalled] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Every change in the tournament can move a court; reload once things settle.
+  const reload = useRef(desk.reload);
+  reload.current = desk.reload;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void reload.current(), 600);
+    };
+    const off = realtime.subscribe({ scope: "TOURNAMENT", id: tournamentId }, soon);
+    const offReconnect = realtime.onReconnect(soon);
+    const poll = setInterval(() => void reload.current(), 20_000);
+    const clock = setInterval(() => setNow(Date.now()), 30_000);
+    return () => {
+      off();
+      offReconnect();
+      clearTimeout(timer);
+      clearInterval(poll);
+      clearInterval(clock);
+    };
+  }, [realtime, tournamentId]);
+
+  if (!desk.data)
+    return desk.error ? <ErrorState description={errorMessage(desk.error)} /> : <LoadingState label="Memuat meja panggil…" />;
+
+  const timeZone = resolveTimeZone(tournament.data?.timezone);
+  const { courts, queue } = desk.data;
+  const open = courts.filter((court) => court.status !== "UNAVAILABLE");
+  // A court takes one call at a time: free, or playing with nothing called next yet.
+  const callable = open.filter((court) => court.waiting === null);
+  const suggestion = queue.find((match) => match.busy === null)?.id ?? null;
+
+  async function call(match: DeskMatch, court: DeskCourt) {
+    const result = await mutation.run(() => adminApi.callDesk.call(api, match.id, court.id), "");
+    if (result) {
+      setCalled(announcement(match, court));
+      await desk.reload();
+    }
+  }
+
+  async function uncall(match: DeskMatch) {
+    const result = await mutation.run(() => adminApi.callDesk.uncall(api, match.id), "Panggilan dibatalkan.");
+    if (result) await desk.reload();
+  }
+
+  const blocks: { key: string; matches: CallDesk["queue"] }[] = [];
+  for (const match of showAll ? queue : queue.slice(0, SHOWN)) {
+    const key = match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : "Tanpa jam";
+    const last = blocks.at(-1);
+    if (last?.key === key) last.matches.push(match);
+    else blocks.push({ key, matches: [match] });
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-slate-600">{tournament.data?.name} · jam dalam {zoneLabel(timeZone)}</p>
+        <Button asChild size="sm" variant="outline">
+          <Link href={`/admin/schedule-import?tournamentId=${tournamentId}`}>
+            <FileSpreadsheet aria-hidden="true" className="size-4" />
+            Impor jadwal PBSI
+          </Link>
+        </Button>
+      </div>
+
+      {called ? (
+        <div role="status" className="space-y-3 rounded-2xl border border-brand-300 bg-brand-50 p-4">
+          <p className="flex items-start gap-2 text-base font-semibold text-brand-950">
+            <Megaphone aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+            {called}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => speak(called)}>
+              <Volume2 aria-hidden="true" className="size-4" />
+              Bacakan
+            </Button>
+            <Button size="sm" variant="outline" className="bg-white" onClick={() => void navigator.clipboard?.writeText(called).catch(() => undefined)}>
+              <Copy aria-hidden="true" className="size-4" />
+              Salin
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setCalled(null)}>
+              <X aria-hidden="true" className="size-4" />
+              Tutup
+            </Button>
+          </div>
+        </div>
+      ) : null}
+      <Feedback error={mutation.error} />
+
+      <section aria-label="Lapangan" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {courts.map((court) => {
+          const active = court.playing?.sets?.find((set) => set.status === "IN_PROGRESS") ?? court.playing?.sets?.at(-1);
+          const waitingMinutes = court.waiting?.calledAt ? Math.max(0, Math.round((now - Date.parse(court.waiting.calledAt)) / 60_000)) : 0;
+          const state = court.status === "UNAVAILABLE" ? "closed" : court.playing ? "playing" : court.waiting ? "called" : "free";
+          return (
+            <Card key={court.id} className={cn("rounded-2xl shadow-sm", state === "free" && "border-brand-400 ring-1 ring-brand-300")}>
+              <CardContent className="space-y-2 p-4">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-semibold text-slate-900">{court.name}</p>
+                  <Badge variant="outline" className={cn("border-0", {
+                    closed: "bg-slate-100 text-slate-500",
+                    playing: "bg-sky-50 text-sky-800",
+                    called: "bg-amber-100 text-amber-900",
+                    free: "bg-brand-100 text-brand-900",
+                  }[state])}>
+                    {{ closed: "Ditutup", playing: "Sedang main", called: "Menunggu pemain", free: "Kosong" }[state]}
+                  </Badge>
+                </div>
+                {court.playing ? (
+                  <div className="text-sm">
+                    <p className="text-xs text-slate-500">{court.playing.context.category.name} · {court.playing.roundLabel}</p>
+                    <p className="break-words text-slate-900">{teamsOf(court.playing)}</p>
+                    {active ? (
+                      <p className="font-bold tabular-nums text-slate-900">
+                        Gim {active.setNumber}: {active.homeScore}–{active.awayScore}
+                        <span className="ml-2 text-xs font-normal text-slate-500">gim {court.playing.homeSetsWon}–{court.playing.awaySetsWon}</span>
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                {court.waiting ? (
+                  <div className="space-y-1 rounded-xl bg-amber-50 p-2 text-sm">
+                    <p className="text-xs text-amber-900">
+                      {court.playing ? "Berikutnya" : "Dipanggil"} · {waitingMinutes} menit lalu
+                    </p>
+                    <p className="break-words text-slate-900">{teamsOf(court.waiting)}</p>
+                    <Button size="sm" variant="ghost" className="h-8 px-2 text-xs" disabled={mutation.pending} onClick={() => void uncall(court.waiting!)}>
+                      Batal panggil
+                    </Button>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </section>
+
+      {courts.length === 0 ? (
+        <EmptyState title="Belum ada lapangan" description="Tambahkan lapangan di halaman Lapangan dulu." />
+      ) : queue.length === 0 ? (
+        <EmptyState title="Tidak ada pertandingan yang menunggu" description="Semua pertandingan sudah dipanggil atau selesai. Impor jadwal hari berikutnya bila perlu." />
+      ) : (
+        <section aria-label="Menunggu panggilan" className="space-y-4">
+          {blocks.map((block) => (
+            <div key={block.key} className="space-y-2">
+              <h3 className="text-sm font-bold text-slate-700">
+                {block.key} <span className="font-normal text-slate-400">· {block.matches.length} pertandingan</span>
+              </h3>
+              <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+                {block.matches.map((match) => (
+                  <li key={match.id} className={cn("grid gap-2 p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center", match.id === suggestion && "bg-brand-50/60")}>
+                    <div className="min-w-0">
+                      <p className="text-xs text-slate-500">
+                        {match.matchNumber ? `#${match.matchNumber} · ` : ""}{match.context.category.name} · {match.roundLabel}
+                        {match.id === suggestion ? <span className="ml-2 font-semibold text-brand-700">Saran berikutnya</span> : null}
+                      </p>
+                      <p className="break-words font-medium text-slate-900">{teamsOf(match)}</p>
+                      {match.busy ? <p className="text-xs text-amber-800">{match.busy}</p> : null}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5" role="group" aria-label={`Panggil ${teamsOf(match)} ke`}>
+                      {callable.map((court) => (
+                        <Button
+                          key={court.id}
+                          size="sm"
+                          variant={court.playing ? "outline" : "default"}
+                          disabled={mutation.pending || match.busy !== null}
+                          title={court.playing ? `${court.name} masih dipakai: dipanggil sebagai partai berikutnya` : `Panggil ke ${court.name}`}
+                          onClick={() => void call(match, court)}
+                        >
+                          {court.name}
+                          {court.playing ? <span className="text-xs font-normal">(berikutnya)</span> : null}
+                        </Button>
+                      ))}
+                      {callable.length === 0 ? <span className="text-xs text-slate-500">Semua lapangan sudah punya panggilan</span> : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+          {queue.length > SHOWN && !showAll ? (
+            <Button variant="outline" onClick={() => setShowAll(true)}>Tampilkan semua ({queue.length})</Button>
+          ) : null}
+        </section>
+      )}
+    </div>
+  );
+}

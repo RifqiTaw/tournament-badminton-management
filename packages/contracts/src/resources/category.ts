@@ -74,6 +74,11 @@ export const categoryDetailSchema = categorySummarySchema.extend({
   /** The rubbers of every NORMAL tie, in order of play; null until configured. */
   tieRubbers: z.array(tieRubberDefinitionSchema).nullable(),
   relayCheckpoints: relayConfigurationSchema.shape.checkpoints.nullable().optional(),
+  /**
+   * APP: this app draws and lays out the matches. IMPORT: they come from an imported
+   * order of play (Tournament Planner, the PBSI system), whose draw stays the source.
+   */
+  scheduleSource: z.enum(['APP', 'IMPORT']).optional(),
 });
 export type CategoryDetail = z.infer<typeof categoryDetailSchema>;
 

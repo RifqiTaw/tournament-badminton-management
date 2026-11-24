@@ -10,6 +10,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   smallint,
   text,
   timestamp,
@@ -273,10 +274,17 @@ export const tournamentCategories = pgTable(
      */
     tieRubbers: jsonb('tie_rubbers'),
     relayCheckpoints: integer('relay_checkpoints').array(),
+    /**
+     * Who lays out this category's matches: APP (its own draw, groups and bracket) or
+     * IMPORT (an order of play imported from Tournament Planner, the PBSI system, whose
+     * draw stays authoritative). Set to IMPORT by the first import (migration 0017).
+     */
+    scheduleSource: text('schedule_source').notNull().default('APP'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check('chk_categories_schedule_source', sql`${table.scheduleSource} in ('APP', 'IMPORT')`),
     check('chk_categories_team_match_format', sql`(${table.competitionMode} = 'TEAM') = (${table.teamMatchFormat} is not null)`),
     check('chk_categories_tie_rubbers', sql`${table.tieRubbers} is null or (${table.teamMatchFormat} = 'NORMAL' and jsonb_typeof(${table.tieRubbers}) = 'array' and jsonb_array_length(${table.tieRubbers}) % 2 = 1)`),
     check('chk_categories_relay_checkpoints', sql`${table.relayCheckpoints} is null or (${table.teamMatchFormat} is not null and ${table.teamMatchFormat} = 'RELAY' and relay_checkpoints_valid(${table.relayCheckpoints}))`),
@@ -838,6 +846,14 @@ export const matches = pgTable(
     // Rubbers won, kept apart from `homeSetsWon` (games) so nothing reads one as the other.
     homeRubbersWon: smallint('home_rubbers_won').notNull().default(0),
     awayRubbersWon: smallint('away_rubbers_won').notNull().default(0),
+    // Imported order of play (migration 0017). `externalRef` is the match's identity in
+    // the source file — its event and number, e.g. "KELAS B - Group 01#1" — so a
+    // re-import updates instead of duplicating; such a match has no group or bracket
+    // here, the source system keeps the draw. `playOrder` is its row in the file.
+    externalRef: text('external_ref'),
+    playOrder: integer('play_order'),
+    /** When the match desk called this match to its court; null while not called. */
+    calledAt: timestamp('called_at', { withTimezone: true, mode: 'string' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -878,7 +894,8 @@ export const matches = pgTable(
     check('chk_matches_completed_winner', sql`${table.status} <> 'COMPLETED' or ${table.resultType} = 'NO_RESULT' or ${table.winnerTeamId} is not null`),
     check('chk_matches_walkover_team', sql`${table.resultType} <> 'WALKOVER' or ${table.walkoverAgainstTeamId} is not null`),
     check('chk_matches_retired_team', sql`${table.resultType} not in ('RETIREMENT', 'DISQUALIFICATION') or ${table.retiredTeamId} is not null`),
-    check('chk_matches_structure', sql`(${table.kind} = 'RUBBER' and ${table.parentMatchId} is not null and ${table.rubberNumber} is not null and ${table.rubberDiscipline} is not null and ${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.kind} <> 'RUBBER' and ${table.parentMatchId} is null and ${table.rubberNumber} is null and ${table.rubberDiscipline} is null and ((${table.groupId} is not null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.groupId} is null and ${table.bracketId} is not null and ${table.bracketSlotId} is not null)))`),
+    check('chk_matches_structure', sql`(${table.kind} = 'RUBBER' and ${table.parentMatchId} is not null and ${table.rubberNumber} is not null and ${table.rubberDiscipline} is not null and ${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.kind} <> 'RUBBER' and ${table.parentMatchId} is null and ${table.rubberNumber} is null and ${table.rubberDiscipline} is null and ((${table.groupId} is not null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.groupId} is null and ${table.bracketId} is not null and ${table.bracketSlotId} is not null) or (${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null and ${table.externalRef} is not null)))`),
+    uniqueIndex('uniq_matches_external_ref').on(table.categoryId, table.externalRef).where(sql`${table.externalRef} is not null`),
     check('chk_matches_lineups', sql`(${table.homeLineup} is null or jsonb_typeof(${table.homeLineup}) = 'array') and (${table.awayLineup} is null or jsonb_typeof(${table.awayLineup}) = 'array') and (${table.kind} = 'RUBBER' or (${table.homeLineup} is null and ${table.awayLineup} is null))`),
     check('chk_matches_rubbers_won', sql`${table.homeRubbersWon} >= 0 and ${table.awayRubbersWon} >= 0 and (${table.kind} = 'TIE' or (${table.homeRubbersWon} = 0 and ${table.awayRubbersWon} = 0))`),
     uniqueIndex('uniq_matches_parent_rubber').on(table.parentMatchId, table.rubberNumber).where(sql`${table.parentMatchId} is not null`),
@@ -933,6 +950,8 @@ export const matchSets = pgTable(
     setNumber: smallint('set_number').notNull(),
     homeScore: smallint('home_score').notNull().default(0),
     awayScore: smallint('away_score').notNull().default(0),
+    /** Active server and doubles court positions; null until the referee selects the opening serve. */
+    serviceState: jsonb('service_state'),
     status: setStatusEnum('status').notNull().default('IN_PROGRESS'),
     winner: sideEnum('winner'),
     startedAt: timestamp('started_at', { withTimezone: true, mode: 'string' }),
@@ -999,6 +1018,48 @@ export const tieBreakDecisions = pgTable(
     foreignKey({ name: 'fk_tie_break_group_category', columns: [table.groupId, table.categoryId], foreignColumns: [groups.id, groups.categoryId] }).onDelete('cascade'),
     uniqueIndex('uniq_tie_break_active').on(table.groupId, table.tieGroupId).where(sql`${table.isActive}`),
     check('chk_tie_break_team_count', sql`cardinality(${table.orderedTeamIds}) >= 2`),
+  ],
+);
+
+/**
+ * What an imported order of play calls a category ("KELAS B", "TAPA"), mapped once by
+ * the organiser and reused by every later import of the tournament (migration 0017).
+ */
+export const importEventAliases = pgTable(
+  'import_event_aliases',
+  {
+    tournamentId: uuid('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
+    source: text('source').notNull(),
+    categoryId: uuid('category_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'pk_import_event_aliases', columns: [table.tournamentId, table.source] }),
+    foreignKey({
+      name: 'fk_import_event_aliases_category',
+      columns: [table.categoryId, table.tournamentId],
+      foreignColumns: [tournamentCategories.id, tournamentCategories.tournamentId],
+    }).onDelete('cascade'),
+  ],
+);
+
+/**
+ * How an imported file names a team ("Kevin Andrian+Yosia Aditya"), when the organiser
+ * had to pick the team by hand — a changed partner, a misspelling — so the next day's
+ * file finds it on its own.
+ */
+export const importTeamAliases = pgTable(
+  'import_team_aliases',
+  {
+    categoryId: uuid('category_id').notNull().references(() => tournamentCategories.id, { onDelete: 'cascade' }),
+    /** Normalised player names, sorted and joined by "|". */
+    source: text('source').notNull(),
+    teamId: uuid('team_id').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    primaryKey({ name: 'pk_import_team_aliases', columns: [table.categoryId, table.source] }),
+    foreignKey({ name: 'fk_import_team_aliases_team', columns: [table.teamId, table.categoryId], foreignColumns: [teams.id, teams.categoryId] }).onDelete('cascade'),
   ],
 );
 

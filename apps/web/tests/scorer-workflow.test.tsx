@@ -59,6 +59,26 @@ describe('scorer workflow', () => {
     expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 5, away: 3 }, { home: 4, away: 3 });
   });
 
+  it('lets the referee choose a doubles server and receiver, then rotates service with points', async () => {
+    const doubles = {
+      ...liveMatch,
+      context: { ...liveMatch.context, players: { home: ['Alice', 'Anya'], away: ['Bob', 'Bima'] } },
+      sets: [{ ...liveMatch.sets[0]!, homeScore: 0, awayScore: 0 }],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(doubles);
+    vi.spyOn(scorerApi, 'setService').mockImplementation(async (_api, _id, _set, state) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, serviceState: state }] }) as never);
+    const sync = vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, homeScore: score.home, awayScore: score.away, serviceState: score.serviceState }] }) as never);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('Alice');
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan servis' }));
+    await waitFor(() => expect(screen.getByLabelText('Poin untuk Alpha')).toHaveTextContent('Alice'));
+    const opening = { side: 'HOME', playerIndex: 0, homeRight: 0, awayRight: 0 };
+    expect(scorerApi.setService).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, opening, { home: 0, away: 0 });
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    await waitFor(() => expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 1, away: 0, serviceState: { ...opening, homeRight: 1 } }, { home: 0, away: 0 }));
+  });
+
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, scorerDeviceId: 'another-phone' });
     const claim = vi.spyOn(scorerApi, 'claim').mockResolvedValue({ ...liveMatch, scorerDeviceId: null });
@@ -146,6 +166,7 @@ describe('scorer workflow', () => {
     expect(bravo).toHaveTextContent('4');
     fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
     expect(bravo).toHaveTextContent('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Opsi pertandingan' }));
     fireEvent.click(screen.getByRole('button', { name: 'Kurangi satu poin Alpha' }));
     expect(alpha).toHaveTextContent('3');
     await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 3, away: 3 }, expect.anything()));

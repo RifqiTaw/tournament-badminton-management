@@ -121,6 +121,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       <LoadingState label="Memuat kategori…" />
     );
   const category = resource.data;
+  // Draw, standings and bracket of an imported (PBSI) schedule live in Tournament Planner.
+  const imported = category.scheduleSource === "IMPORT";
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -383,27 +385,63 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           <RegistrationsTeams api={api} category={category} />
         </TabsContent>
         <TabsContent value="stages">
-          <StagesWorkspace api={api} category={category} />
+          {imported ? (
+            <ImportedScheduleNotice tournamentId={category.tournamentId} part="Undian, grup, dan bagan" />
+          ) : (
+            <StagesWorkspace api={api} category={category} />
+          )}
         </TabsContent>
         <TabsContent value="standings">
-          <StandingsQualification
-            api={api}
-            categoryId={category.id}
-            hasKnockout={category.configuration.knockout.enabled}
-          />
+          {imported ? (
+            <ImportedScheduleNotice tournamentId={category.tournamentId} part="Klasemen grup dan tim yang lolos" />
+          ) : (
+            <StandingsQualification
+              api={api}
+              categoryId={category.id}
+              hasKnockout={category.configuration.knockout.enabled}
+            />
+          )}
         </TabsContent>
         <TabsContent value="bracket">
-          <BracketAdminView
-            api={api}
-            categoryId={category.id}
-            hasKnockout={category.configuration.knockout.enabled}
-          />
+          {imported ? (
+            <ImportedScheduleNotice tournamentId={category.tournamentId} part="Bagan gugur" />
+          ) : (
+            <BracketAdminView
+              api={api}
+              categoryId={category.id}
+              hasKnockout={category.configuration.knockout.enabled}
+            />
+          )}
         </TabsContent>
       </Tabs>
     </>
   );
 }
-// http://localhost:3005/admin/tournaments/01a0dd5d-e2d5-747b-9b08-66fa042d9b6f/courts
+/**
+ * A category whose order of play is imported from Tournament Planner (PBSI) keeps its
+ * draw, standings and bracket there; this app scores its matches live.
+ */
+function ImportedScheduleNotice({ tournamentId, part }: { tournamentId: string; part: string }) {
+  return (
+    <div className="space-y-3 rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sm text-sky-950">
+      <p className="font-semibold">{part} mengikuti Tournament Planner (PBSI)</p>
+      <p className="leading-relaxed">
+        Jadwal kategori ini diimpor dari Tournament Planner. Undian, klasemen, dan bagan resmi dikelola di sana; aplikasi
+        ini mencatat skor setiap pertandingan secara langsung. Setiap hari, ekspor order of play terbaru lalu impor ulang,
+        dan kirim hasil (Unduh hasil di halaman Pertandingan) untuk diinput ke Tournament Planner.
+      </p>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild size="sm">
+          <Link href={`/admin/schedule-import?tournamentId=${tournamentId}`}>Impor jadwal PBSI</Link>
+        </Button>
+        <Button asChild size="sm" variant="outline" className="bg-white">
+          <Link href={`/admin/call-desk?tournamentId=${tournamentId}`}>Meja panggil</Link>
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Summary({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-3">

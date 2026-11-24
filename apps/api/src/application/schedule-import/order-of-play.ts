@@ -1,0 +1,329 @@
+import { IMPORTED_KNOCKOUT_ROUND_BASE } from '@tournament/contracts';
+
+import type { XlsxCell, XlsxSheet } from './xlsx-reader.js';
+
+/**
+ * Turns the "Matches" export of Badminton Tournament Planner (tournamentsoftware.com,
+ * the system PBSI events run on) into match rows.
+ *
+ * The export has a title block, then a header row — Time | Event | Nr | Round | Team 1 |
+ * Team 2 — and one row per match, in order of play. Columns are found by their header,
+ * not their position. Nothing here depends on how rounds are named: known codes get an
+ * Indonesian label, anything else is kept as written.
+ */
+
+export interface OrderOfPlaySide {
+  /** As written, e.g. "Kevin Andrian+Yosia Aditya (PB NGEFOT)[1]". */
+  readonly raw: string;
+  readonly names: readonly string[];
+  readonly clubs: readonly string[];
+  readonly seed: number | null;
+}
+
+export interface OrderOfPlayRow {
+  readonly sheet: string;
+  readonly line: number;
+  /** Position in the file, across sheets: the order of play. */
+  readonly order: number;
+  /** As written, e.g. "KELAS B - Group 01". */
+  readonly event: string;
+  /** The event without its group: what maps to a category ("KELAS B"). */
+  readonly baseEvent: string;
+  /** "Grup 01", or null for a draw (knockout) match. */
+  readonly group: string | null;
+  readonly nr: number;
+  readonly round: string;
+  readonly roundLabel: string;
+  readonly roundNumber: number;
+  readonly scheduledAt: string | null;
+  readonly home: OrderOfPlaySide | null;
+  readonly away: OrderOfPlaySide | null;
+  /** Identity across imports: the event and its match number. */
+  readonly externalRef: string;
+}
+
+export interface OrderOfPlay {
+  readonly sheets: readonly string[];
+  readonly rows: readonly OrderOfPlayRow[];
+  readonly warnings: readonly string[];
+}
+
+export class OrderOfPlayError extends Error {}
+
+const HEADERS = {
+  time: /^(time|waktu|jam|date|tanggal)$/,
+  event: /^(event|events|kategori|category|nomor pertandingan)$/,
+  nr: /^(nr|no|no\.|#|match|match nr|partai)$/,
+  round: /^(round|babak|ronde)$/,
+  team1: /^(team ?1|tim ?1|player ?1|pemain ?1)$/,
+  team2: /^(team ?2|tim ?2|player ?2|pemain ?2)$/,
+} as const;
+type Column = keyof typeof HEADERS;
+
+const MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8,
+  sep: 9, oct: 10, okt: 10, nov: 11, dec: 12, des: 12,
+};
+
+interface CalendarDate { year: number; month: number; day: number }
+
+/** A date written as 28/02/2026 (day first, as PBSI exports do) or "Saturday 28 Feb 2026". */
+function findDate(text: string): { date: CalendarDate; rest: string } | null {
+  // ISO, as XML spreadsheets and some CSV exports write dates: 2026-02-28T09:00.
+  const iso = /(\d{4})-(\d{2})-(\d{2})(?:[T ]|$)/.exec(text);
+  if (iso) return { date: { year: Number(iso[1]), month: Number(iso[2]), day: Number(iso[3]) }, rest: text.replace(/^\s*\d{4}-\d{2}-\d{2}/, ' ').replace(iso[0], ' ') };
+  const numeric = /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/.exec(text);
+  if (numeric) {
+    let day = Number(numeric[1]);
+    let month = Number(numeric[2]);
+    // Only a US-style export could put a number above 12 second.
+    if (month > 12 && day <= 12) [day, month] = [month, day];
+    return { date: { year: Number(numeric[3]), month, day }, rest: text.replace(numeric[0], ' ') };
+  }
+  const named = /(\d{1,2})\s+([a-z]{3})[a-z]*\.?\s+(\d{4})/i.exec(text);
+  const month = named ? MONTHS[named[2]!.toLowerCase()] : undefined;
+  if (named && month !== undefined) {
+    return { date: { year: Number(named[3]), month, day: Number(named[1]) }, rest: text.replace(named[0], ' ') };
+  }
+  return null;
+}
+
+function findClock(text: string): { hour: number; minute: number } | null {
+  const clock = /(\d{1,2})[:.](\d{2})/.exec(text);
+  if (!clock) return null;
+  const hour = Number(clock[1]);
+  const minute = Number(clock[2]);
+  return hour < 24 && minute < 60 ? { hour, minute } : null;
+}
+
+/** Milliseconds the zone is ahead of UTC at that instant. */
+function zoneOffset(instant: number, timeZone: string): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      .formatToParts(new Date(instant))
+      .map((part) => [part.type, part.value]),
+  );
+  const asUtc = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute), Number(parts.second));
+  return asUtc - instant;
+}
+
+/** A wall-clock time in the tournament's zone, as an instant. */
+export function zonedTime(date: CalendarDate, hour: number, minute: number, timeZone: string): string {
+  const wall = Date.UTC(date.year, date.month - 1, date.day, hour, minute);
+  let instant = wall - zoneOffset(wall, timeZone);
+  instant = wall - zoneOffset(instant, timeZone);
+  return new Date(instant).toISOString();
+}
+
+/** Excel stores dates as days since 30 Dec 1899; the fraction is the time of day. */
+function fromSerial(serial: number, fallback: CalendarDate | null): { date: CalendarDate | null; hour: number; minute: number } {
+  const days = Math.floor(serial);
+  const minutes = Math.round((serial - days) * 1440);
+  let date = fallback;
+  if (days >= 1) {
+    const utc = new Date(Date.UTC(1899, 11, 30) + days * 86_400_000);
+    date = { year: utc.getUTCFullYear(), month: utc.getUTCMonth() + 1, day: utc.getUTCDate() };
+  }
+  return { date, hour: Math.floor(minutes / 60) % 24, minute: minutes % 60 };
+}
+
+function scheduledAt(cell: XlsxCell | undefined, dayOfSheet: CalendarDate | null, timeZone: string): string | null {
+  if (cell === undefined) return null;
+  if (cell.numeric) {
+    const value = Number(cell.text);
+    if (!Number.isFinite(value)) return null;
+    const { date, hour, minute } = fromSerial(value, dayOfSheet);
+    return date === null ? null : zonedTime(date, hour, minute, timeZone);
+  }
+  const found = findDate(cell.text);
+  const clock = findClock(found?.rest ?? cell.text);
+  const date = found?.date ?? dayOfSheet;
+  return date === null || clock === null ? null : zonedTime(date, clock.hour, clock.minute, timeZone);
+}
+
+const GROUP = /^(.*?)\s*(?:[-–—:]\s*)?\b(?:group|grup|pool|poule)\s+([a-z0-9]+)\s*$/i;
+
+export function splitEvent(event: string): { baseEvent: string; group: string | null } {
+  const match = GROUP.exec(event.trim());
+  if (match && match[1]!.trim() !== '') return { baseEvent: match[1]!.trim(), group: `Grup ${match[2]!.toUpperCase()}` };
+  return { baseEvent: event.trim(), group: null };
+}
+
+/** A label for a round code, and a number that keeps later rounds after earlier ones. */
+export function roundOf(code: string, group: string | null): { label: string; number: number } {
+  const compact = code.trim().toUpperCase().replace(/\s+/g, '');
+  // Fixed numbers above 100 (final = 107), so per-round rules never reach group rounds.
+  const knockout = (players: number, label: string) => ({ label, number: IMPORTED_KNOCKOUT_ROUND_BASE + Math.max(1, Math.round(Math.log2(256 / players))) });
+  let result: { label: string; number: number };
+  let match: RegExpExecArray | null;
+  if ((match = /^RR(\d+)$/.exec(compact))) result = { label: `Putaran ${match[1]}`, number: Number(match[1]) };
+  else if ((match = /^ROUND(\d+)$/.exec(compact)) || (match = /^BABAK(\d+)$/.exec(compact))) result = { label: `Babak ${match[1]}`, number: Number(match[1]) };
+  else if ((match = /^R(\d+)$/.exec(compact)) && Number(match[1]) >= 8) result = knockout(Number(match[1]), `${match[1]} besar`);
+  else if (/^(QF|QUARTERFINALS?|1\/4|PEREMPATFINAL)$/.test(compact)) result = knockout(8, 'Perempat final');
+  else if (/^(SF|SEMIFINALS?|1\/2|SEMIFINAL)$/.test(compact)) result = knockout(4, 'Semifinal');
+  else if (/^(F|FINAL|FINALS)$/.test(compact)) result = knockout(2, 'Final');
+  else if (/^(3\/4|3RD|P3|BRONZE|3RDPLACE|JUARA3)$/.test(compact)) result = knockout(2, 'Perebutan juara 3');
+  else if ((match = /^Q-?R?(\d+)$/.exec(compact))) result = { label: `Kualifikasi ${match[1]}`, number: Number(match[1]) };
+  else result = { label: code.trim() || 'Babak', number: 1 };
+  return group === null ? result : { label: `${group} · ${result.label}`, number: result.number };
+}
+
+export function parseSide(raw: string | undefined): OrderOfPlaySide | null {
+  let text = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (text === '' || /^(bye|-|–|tbd|n\/a|kosong)$/i.test(text)) return null;
+  let seed: number | null = null;
+  const clubs: string[] = [];
+  // Trailing markers: [1] is a seed; [WC], [Q] and the like are just dropped.
+  for (let marker = /\[([^\]]*)\]\s*$/.exec(text); marker; marker = /\[([^\]]*)\]\s*$/.exec(text)) {
+    if (/^\d+$/.test(marker[1]!.trim())) seed = Number(marker[1]);
+    text = text.slice(0, marker.index).trim();
+  }
+  // "(CLUB) Name" (how printed orders of play show the second team) and "Name (CLUB)".
+  const leading = /^\(([^)]*)\)\s*/.exec(text);
+  if (leading) {
+    clubs.push(...leading[1]!.split('/'));
+    text = text.slice(leading[0].length);
+  }
+  const trailing = /\s*\(([^)]*)\)$/.exec(text);
+  if (trailing) {
+    clubs.push(...trailing[1]!.split('/'));
+    text = text.slice(0, trailing.index);
+  }
+  const names = text.split('+').map((name) => name.trim()).filter(Boolean);
+  if (names.length === 0) return null;
+  return { raw: (raw ?? '').trim(), names, clubs: clubs.map((club) => club.trim()).filter(Boolean), seed };
+}
+
+const normaliseHeader = (text: string) => text.toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** How each expected column is named to the organiser, with the names it may carry. */
+const COLUMN_LABEL: Record<Column, string> = {
+  time: 'Time (Waktu/Jam)',
+  event: 'Event (Kategori)',
+  nr: 'Nr (No/Partai)',
+  round: 'Round (Babak)',
+  team1: 'Team 1 (Tim 1)',
+  team2: 'Team 2 (Tim 2)',
+};
+
+function headerMatch(cells: ReadonlyMap<number, XlsxCell>): Partial<Record<Column, number>> {
+  const found: Partial<Record<Column, number>> = {};
+  for (const [index, cell] of cells) {
+    const text = normaliseHeader(cell.text);
+    for (const [column, pattern] of Object.entries(HEADERS) as [Column, RegExp][]) {
+      if (found[column] === undefined && pattern.test(text)) found[column] = index;
+    }
+  }
+  return found;
+}
+
+function headerColumns(cells: ReadonlyMap<number, XlsxCell>): Record<Column, number> | null {
+  const found = headerMatch(cells);
+  return Object.keys(HEADERS).every((column) => found[column as Column] !== undefined) ? found as Record<Column, number> : null;
+}
+
+const listOf = (items: readonly string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} dan ${items.at(-1)}`);
+
+export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string): OrderOfPlay {
+  const rows: OrderOfPlayRow[] = [];
+  const warnings: string[] = [];
+  const seen = new Set<string>();
+  const usedSheets: string[] = [];
+  let order = 0;
+  // For explaining a file that cannot be used: the row that looked most like a header,
+  // what the first rows say, and match rows that had to be skipped.
+  let closest: { sheet: string; line: number; found: Column[] } | null = null;
+  const opening: string[] = [];
+  const skipped: string[] = [];
+  let headerAt: string | null = null;
+
+  for (const sheet of sheets) {
+    const lines = [...sheet.rows.keys()].sort((a, b) => a - b);
+    let columns: Record<Column, number> | null = null;
+    // The title block above the header usually names the day ("Saturday 28 Feb 2026").
+    let dayOfSheet = findDate(sheet.name)?.date ?? null;
+    for (const line of lines) {
+      const cells = sheet.rows.get(line)!;
+      if (columns === null) {
+        columns = headerColumns(cells);
+        const found = Object.keys(headerMatch(cells)) as Column[];
+        if (found.length > (closest?.found.length ?? 0)) closest = { sheet: sheet.name, line, found };
+        if (opening.length < 3) opening.push(`baris ${line}: "${[...cells.values()].map((value) => value.text).join(' | ').slice(0, 90)}"`);
+        if (columns !== null) headerAt ??= `${sheet.name} baris ${line}`;
+        if (columns === null && dayOfSheet === null) {
+          for (const cell of cells.values()) dayOfSheet ??= findDate(cell.text)?.date ?? null;
+        }
+        continue;
+      }
+      const cell = (column: Column) => cells.get(columns![column]);
+      const event = cell('event')?.text ?? '';
+      const nr = Number(/\d+/.exec(cell('nr')?.text ?? '')?.[0] ?? NaN);
+      if (event === '' || !Number.isInteger(nr) || nr < 1) {
+        // A repeated header (each printed page has one) or a footer line.
+        if (headerColumns(cells) === null && [...cells.values()].some((value) => value.text !== '')) {
+          const reason = event === '' ? 'kolom Event kosong' : `kolom Nr "${cell('nr')?.text ?? ''}" bukan nomor partai`;
+          skipped.push(`baris ${line} (${reason})`);
+          if (event !== '') warnings.push(`${sheet.name} baris ${line}: ${reason}, baris dilewati.`);
+        }
+        continue;
+      }
+      const home = parseSide(cell('team1')?.text);
+      const away = parseSide(cell('team2')?.text);
+      if ((cell('team1')?.text ?? '').trim().toLowerCase() === 'bye' || (cell('team2')?.text ?? '').trim().toLowerCase() === 'bye') continue;
+      const { baseEvent, group } = splitEvent(event);
+      const round = cell('round')?.text ?? '';
+      const { label, number } = roundOf(round, group);
+      const externalRef = `${event.replace(/\s+/g, ' ').trim()}#${nr}`;
+      if (seen.has(externalRef.toLowerCase())) {
+        warnings.push(`${event} #${nr} muncul lebih dari sekali; yang pertama dipakai.`);
+        continue;
+      }
+      seen.add(externalRef.toLowerCase());
+      const time = scheduledAt(cell('time'), dayOfSheet, timeZone);
+      if (time === null) {
+        warnings.push(cell('time') === undefined
+          ? `${event} #${nr}: kolom Time kosong, pertandingan diimpor tanpa jam.`
+          : `${event} #${nr}: jam "${cell('time')!.text}" tidak terbaca (contoh yang benar: "Sat 28/02/2026 09:00", atau "09:00" dengan tanggal di judul sheet), pertandingan diimpor tanpa jam.`);
+      }
+      rows.push({
+        sheet: sheet.name,
+        line,
+        order: order += 1,
+        event: event.replace(/\s+/g, ' ').trim(),
+        baseEvent,
+        group,
+        nr,
+        round,
+        roundLabel: label,
+        roundNumber: number,
+        scheduledAt: time,
+        home,
+        away,
+        externalRef,
+      });
+    }
+    if (columns !== null) usedSheets.push(sheet.name);
+  }
+
+  if (usedSheets.length === 0) {
+    const all = Object.keys(HEADERS) as Column[];
+    if (closest !== null && closest.found.length >= 2) {
+      const missing = all.filter((column) => !closest!.found.includes(column));
+      throw new OrderOfPlayError(
+        `Baris judul kolom belum lengkap. Baris yang paling mirip ada di ${closest.sheet} baris ${closest.line}, berisi ${listOf(closest.found.map((column) => COLUMN_LABEL[column]))}; ` +
+        `yang kurang: ${listOf(missing.map((column) => COLUMN_LABEL[column]))}. Tambahkan kolom itu atau perbaiki namanya, lalu unggah lagi.`,
+      );
+    }
+    throw new OrderOfPlayError(
+      `Baris judul kolom tidak ditemukan. File perlu punya kolom ${listOf(all.map((column) => COLUMN_LABEL[column]))}, seperti ekspor "Matches" dari Tournament Planner. ` +
+      (opening.length > 0 ? `Isi awal file: ${opening.join('; ')}.` : 'File tidak berisi teks yang bisa dibaca.'),
+    );
+  }
+  if (rows.length === 0) {
+    throw new OrderOfPlayError(
+      `Judul kolom ditemukan (${headerAt}), tetapi tidak ada baris pertandingan di bawahnya. Setiap pertandingan perlu kolom Event terisi dan Nr berupa nomor partai` +
+      (skipped.length > 0 ? `; baris yang dilewati: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? `, dan ${skipped.length - 5} lainnya` : ''}.` : '.'),
+    );
+  }
+  return { sheets: usedSheets, rows, warnings };
+}

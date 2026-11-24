@@ -1,5 +1,5 @@
 import { relayProjection } from './relay.js';
-import type { RelayCommandRequest } from '@tournament/contracts';
+import { serviceStateSchema, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
@@ -43,7 +43,7 @@ import {
   type Match,
   type MatchCommand,
 } from '@tournament/domain';
-import { and, asc, eq, inArray, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
@@ -91,9 +91,35 @@ export function matchSummary(row: typeof matches.$inferSelect) {
     parentMatchId: row.parentMatchId,
     rubberNumber: row.rubberNumber,
     rubberDiscipline: row.rubberDiscipline,
+    homeLineup: lineupOf(row.homeLineup),
+    awayLineup: lineupOf(row.awayLineup),
     homeRubbersWon: row.homeRubbersWon,
     awayRubbersWon: row.awayRubbersWon,
+    externalRef: row.externalRef,
+    playOrder: row.playOrder,
+    calledAt: toIsoStringOrNull(row.calledAt),
   };
+}
+
+const matchSetDto = (set: typeof matchSets.$inferSelect) =>
+  ({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner, serviceState: serviceStateSchema.nullable().parse(set.serviceState) });
+
+/**
+ * The people behind each team: its players (a pair's members, a squad's roster), so one
+ * player entered in two categories is still one person. A team without known players
+ * stands for itself.
+ */
+async function playersOfTeams(db: Database | Transaction, teamIds: readonly (string | null)[]): Promise<Map<string, string[]>> {
+  const ids = [...new Set(teamIds.filter((id): id is string => id !== null))];
+  const result = new Map<string, string[]>(ids.map((id) => [id, []]));
+  if (ids.length === 0) return result;
+  const [pairs, rosters] = await Promise.all([
+    db.select({ teamId: teamMembers.teamId, playerId: teamMembers.playerId }).from(teamMembers).where(inArray(teamMembers.teamId, ids)),
+    db.select({ teamId: teamRosterMembers.teamId, playerId: teamRosterMembers.playerId }).from(teamRosterMembers).where(inArray(teamRosterMembers.teamId, ids)),
+  ]);
+  for (const member of [...pairs, ...rosters]) result.get(member.teamId)?.push(member.playerId);
+  for (const [teamId, people] of result) if (people.length === 0) people.push(`team:${teamId}`);
+  return result;
 }
 
 /** Header, revision and relay endpoints must come from the same locked aggregate read. */
@@ -177,7 +203,7 @@ export function createMatchService(context: ApplicationContext) {
       relay: projection.relay,
       homeLineup: lineupOf(row.homeLineup),
       awayLineup: lineupOf(row.awayLineup),
-      sets: sets.map((set) => ({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner, startedAt: toIsoStringOrNull(set.startedAt), completedAt: toIsoStringOrNull(set.completedAt) })),
+      sets: sets.map((set) => ({ ...matchSetDto(set), startedAt: toIsoStringOrNull(set.startedAt), completedAt: toIsoStringOrNull(set.completedAt) })),
       walkoverAgainstTeamId: row.walkoverAgainstTeamId,
       retiredTeamId: row.retiredTeamId,
       startedAt: toIsoStringOrNull(row.startedAt),
@@ -198,13 +224,26 @@ export function createMatchService(context: ApplicationContext) {
     const tournament = tournamentRows[0];
     const category = categoryRows[0];
     if (tournament === undefined || category === undefined) fail('INTERNAL_ERROR', 'Data tampilan pertandingan tidak lengkap');
+    const rubber = await rubberContext(row);
+    const namesFor = async (teamId: string | null) => {
+      if (!teamId) return [];
+      const members = await context.db.select({ snapshot: teamMembers.snapshot, name: players.fullName, position: teamMembers.position })
+        .from(teamMembers).innerJoin(players, eq(players.id, teamMembers.playerId))
+        .where(eq(teamMembers.teamId, teamId)).orderBy(asc(teamMembers.position));
+      return members.map((member) => {
+        const snapshot = readSnapshot(member.snapshot);
+        return snapshot?.displayName ?? snapshot?.fullName ?? member.name;
+      });
+    };
+    const [homePlayers, awayPlayers] = rubber.lineup ? [rubber.lineup.home, rubber.lineup.away] : await Promise.all([namesFor(row.homeTeamId), namesFor(row.awayTeamId)]);
     return {
       tournament,
       category,
       court: courtRows[0] ?? null,
       homeTeam: homeRows[0] ?? null,
       awayTeam: awayRows[0] ?? null,
-      ...(await rubberContext(row)),
+      ...rubber,
+      players: { home: homePlayers, away: awayPlayers },
     };
   }
 
@@ -372,6 +411,7 @@ export function createMatchService(context: ApplicationContext) {
     scorerView = false,
     device?: string,
     guard?: (row: typeof matches.$inferSelect, sets: (typeof matchSets.$inferSelect)[]) => 'noop' | void,
+    serviceState?: ServiceState | null,
   ) {
     const current = await loadMatch(id);
     const isCommunityAdmin = await assertScorerAccess(principal, current);
@@ -430,6 +470,9 @@ export function createMatchService(context: ApplicationContext) {
       const next = unwrapDomain(applyMatchCommand(domain, matchCommand, { clock: fixedClock(now) }));
       if (matchCommand.type === 'reopenMatch' && row.status === 'COMPLETED') await clearKnockoutPropagation(transaction, row);
       await persistDomainMatch(transaction, row, next);
+      if (serviceState !== undefined && setNumber !== undefined) {
+        await transaction.update(matchSets).set({ serviceState }).where(and(eq(matchSets.matchId, id), eq(matchSets.setNumber, setNumber)));
+      }
       // A rubber has no bracket slot, so this never advances anything for a rubber;
       // only its tie, below, can.
       if (next.status === 'COMPLETED' && row.status !== 'COMPLETED') {
@@ -531,10 +574,10 @@ export function createMatchService(context: ApplicationContext) {
       // Point scores for every listed match in one read, so list cards can show live and final scores.
       const ids = summaries.map((summary) => summary.id);
       const setRows = ids.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, ids)).orderBy(asc(matchSets.setNumber));
-      const setsByMatch = new Map<string, { setNumber: number; homeScore: number; awayScore: number; status: typeof setRows[number]['status']; winner: typeof setRows[number]['winner'] }[]>();
+      const setsByMatch = new Map<string, ReturnType<typeof matchSetDto>[]>();
       for (const set of setRows) {
         const list = setsByMatch.get(set.matchId) ?? [];
-        list.push({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: set.winner });
+        list.push(matchSetDto(set));
         setsByMatch.set(set.matchId, list);
       }
       return summaries.map((summary) => ({ ...summary, sets: setsByMatch.get(summary.id) ?? [] }));
@@ -580,8 +623,147 @@ export function createMatchService(context: ApplicationContext) {
         eq(matches.courtId, courtId),
         ne(matches.kind, 'TIE'),
         inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS']),
-      )).orderBy(sql`case when ${matches.status} = 'IN_PROGRESS' then 0 else 1 end`, sql`${matches.scheduledAt} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber));
+        // What the match desk called here comes straight after the live match.
+      )).orderBy(
+        sql`case when ${matches.status} = 'IN_PROGRESS' then 0 when ${matches.calledAt} is not null then 1 else 2 end`,
+        sql`${matches.calledAt} asc nulls last`,
+        sql`${matches.scheduledAt} asc nulls last`,
+        sql`${matches.playOrder} asc nulls last`,
+        asc(matches.matchNumber),
+        asc(matches.rubberNumber),
+      );
       return Promise.all(rows.map(async (row) => ({ ...await matchSummaryWithRelay(context.db, row), context: await scorerContext(row), scorerDeviceId: row.scorerDeviceId })));
+    },
+
+    /**
+     * The match desk (meja pertandingan): per court, the match being played and the one
+     * called next; then every match still waiting for a court, in order of play, with
+     * the reason it cannot be called yet. Built from a handful of queries — the desk
+     * reloads whenever a match anywhere in the tournament changes.
+     */
+    async callDesk(tournamentId: string) {
+      const tournament = (await context.db.select({ id: tournaments.id, name: tournaments.name, slug: tournaments.slug }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
+      if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
+      const [courtRows, categoryRows, rows] = await Promise.all([
+        context.db.select({ id: courts.id, name: courts.name, status: courts.status }).from(courts).where(and(eq(courts.tournamentId, tournamentId), isNull(courts.deletedAt))).orderBy(asc(courts.displayOrder), asc(courts.name)),
+        context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, code: tournamentCategories.code }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId)),
+        context.db.select().from(matches).where(and(eq(matches.tournamentId, tournamentId), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])))
+          .orderBy(sql`${matches.scheduledAt} asc nulls last`, sql`${matches.playOrder} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber)),
+      ]);
+      const teamIds = [...new Set(rows.flatMap((row) => [row.homeTeamId, row.awayTeamId]).filter((id): id is string => id !== null))];
+      const teamRows = teamIds.length === 0 ? [] : await context.db.select({ id: teams.id, displayName: teams.displayName }).from(teams).where(inArray(teams.id, teamIds));
+      const people = await playersOfTeams(context.db, teamIds);
+      const teamName = new Map(teamRows.map((team) => [team.id, team.displayName]));
+      const categoryOf = new Map(categoryRows.map((category) => [category.id, category]));
+      const courtOf = new Map(courtRows.map((court) => [court.id, court]));
+
+      const playing = rows.filter((row) => row.status === 'IN_PROGRESS' && row.courtId !== null && row.kind !== 'TIE');
+      const waiting = rows.filter((row) => row.status !== 'IN_PROGRESS' && row.courtId !== null && row.calledAt !== null && row.kind !== 'RUBBER');
+      const queue = rows.filter((row) => row.status !== 'IN_PROGRESS' && row.courtId === null && row.kind !== 'RUBBER');
+      // The games of what is on court, for its score.
+      const setRows = playing.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, playing.map((row) => row.id))).orderBy(asc(matchSets.setNumber));
+
+      const view = (row: typeof matches.$inferSelect) => ({
+        ...matchSummary(row),
+        sets: setRows.filter((set) => set.matchId === row.id).map(matchSetDto),
+        scorerDeviceId: row.scorerDeviceId,
+        context: {
+          tournament,
+          category: categoryOf.get(row.categoryId) ?? { id: row.categoryId, name: 'Kategori', code: '-' },
+          court: row.courtId === null ? null : { id: row.courtId, name: courtOf.get(row.courtId)?.name ?? 'Lapangan' },
+          homeTeam: row.homeTeamId === null ? null : { id: row.homeTeamId, displayName: teamName.get(row.homeTeamId) ?? 'Tim' },
+          awayTeam: row.awayTeamId === null ? null : { id: row.awayTeamId, displayName: teamName.get(row.awayTeamId) ?? 'Tim' },
+          tie: null,
+          lineup: null,
+        },
+      });
+
+      // Who is already taken: on court, or called to one.
+      const taken = new Map<string, string>();
+      for (const row of [...playing, ...waiting]) {
+        const where = `${row.status === 'IN_PROGRESS' ? 'sedang bermain di' : 'sudah dipanggil ke'} ${courtOf.get(row.courtId!)?.name ?? 'lapangan lain'}`;
+        for (const person of [row.homeTeamId, row.awayTeamId].flatMap((teamId) => (teamId === null ? [] : people.get(teamId) ?? []))) taken.set(person, where);
+      }
+      const busyReason = (row: typeof matches.$inferSelect) => {
+        if (row.homeTeamId === null || row.awayTeamId === null) return 'Tim belum ditentukan';
+        for (const teamId of [row.homeTeamId, row.awayTeamId]) {
+          for (const person of people.get(teamId) ?? []) {
+            const where = taken.get(person);
+            if (where !== undefined) return `${teamName.get(teamId) ?? 'Salah satu tim'} ${where}`;
+          }
+        }
+        return null;
+      };
+
+      return {
+        courts: courtRows.map((court) => {
+          const live = playing.find((row) => row.courtId === court.id);
+          const next = waiting.filter((row) => row.courtId === court.id).sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''))[0];
+          return { id: court.id, name: court.name, status: court.status, playing: live ? view(live) : null, waiting: next ? view(next) : null };
+        }),
+        queue: queue.map((row) => ({ ...view(row), busy: busyReason(row) })),
+      };
+    },
+
+    /** Calls a match to a court from the match desk; the court's phone shows it at once. */
+    async call(id: string, courtId: string) {
+      const row = await loadMatch(id);
+      if (row.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Panggil pertandingan beregunya, bukan partainya');
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        // Two desks calling to one court at once: one of them waits, then sees the call.
+        await lockAdvisoryKey(transaction, `court-call:${courtId}`);
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (current.status !== 'SCHEDULED' && current.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dimulai atau selesai');
+        if (current.homeTeamId === null || current.awayTeamId === null) fail('INVALID_MATCH_TRANSITION', 'Kedua tim pertandingan ini belum ditentukan');
+        const court = (await transaction.select({ id: courts.id, name: courts.name }).from(courts).where(and(eq(courts.id, courtId), eq(courts.tournamentId, current.tournamentId), isNull(courts.deletedAt))).limit(1))[0];
+        if (court === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan di turnamen ini');
+        await assertCourtUsable(transaction, courtId);
+        const called = (await transaction.select({ matchNumber: matches.matchNumber }).from(matches).where(and(
+          eq(matches.courtId, courtId), isNotNull(matches.calledAt), inArray(matches.status, ['SCHEDULED', 'READY']), ne(matches.id, id), ne(matches.kind, 'RUBBER'),
+        )).limit(1))[0];
+        if (called !== undefined) fail('COURT_OCCUPIED', `${court.name} sudah punya partai yang dipanggil (#${called.matchNumber}). Mulai atau batalkan panggilan itu dulu.`);
+
+        // No player on two courts: not while playing, nor while called elsewhere.
+        const ownTeams = [current.homeTeamId, current.awayTeamId];
+        const others = await transaction.select({ id: matches.id, status: matches.status, homeTeamId: matches.homeTeamId, awayTeamId: matches.awayTeamId, court: courts.name }).from(matches)
+          .innerJoin(courts, eq(courts.id, matches.courtId))
+          .where(and(
+            eq(matches.tournamentId, current.tournamentId),
+            ne(matches.id, id),
+            or(eq(matches.status, 'IN_PROGRESS'), and(isNotNull(matches.calledAt), inArray(matches.status, ['SCHEDULED', 'READY']))),
+          ));
+        const otherTeams = [...new Set(others.flatMap((other) => [other.homeTeamId, other.awayTeamId]).filter((teamId): teamId is string => teamId !== null))];
+        const people = await playersOfTeams(transaction, [...ownTeams, ...otherTeams]);
+        const mine = new Set(ownTeams.flatMap((teamId) => people.get(teamId) ?? []));
+        for (const other of others) {
+          if (other.id === current.parentMatchId) continue;
+          const clash = [other.homeTeamId, other.awayTeamId].some((teamId) => teamId !== null && (people.get(teamId) ?? []).some((person) => mine.has(person)));
+          if (clash) fail('TEAM_ALREADY_PLAYING', `Ada pemain partai ini yang ${other.status === 'IN_PROGRESS' ? 'sedang bermain di' : 'sudah dipanggil ke'} ${other.court}.`);
+        }
+
+        const now = context.now().toISOString();
+        await transaction.update(matches).set({ courtId, calledAt: now, revision: sql`${matches.revision} + 1`, updatedAt: now }).where(eq(matches.id, id));
+        return current.kind === 'TIE' ? cascadeToRubbers(transaction, id, { courtId }) : [];
+      });
+      await Promise.all([id, ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      return matchSummary(await loadMatch(id));
+    },
+
+    /** Takes back a call that has not been started, returning the match to the desk's list. */
+    async uncall(id: string) {
+      const row = await loadMatch(id);
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (current.status !== 'SCHEDULED' && current.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan yang sudah dimulai tidak bisa dibatalkan panggilannya');
+        if (current.calledAt === null) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini tidak sedang dipanggil');
+        const now = context.now().toISOString();
+        await transaction.update(matches).set({ courtId: null, calledAt: null, revision: sql`${matches.revision} + 1`, updatedAt: now }).where(eq(matches.id, id));
+        return row.kind === 'TIE' ? cascadeToRubbers(transaction, id, { courtId: null }) : [];
+      });
+      await Promise.all([id, ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      return matchSummary(await loadMatch(id));
     },
 
     /** Moves a match to this device, e.g. when the phone that started it died. */
@@ -612,7 +794,7 @@ export function createMatchService(context: ApplicationContext) {
      * change, and it lands only while the server still holds the score this phone last
      * synced: anything else means an organiser corrected it, and the server wins.
      */
-    syncScore(id: string, setNumber: number, input: { homeScore: number; awayScore: number; previousHomeScore: number; previousAwayScore: number }, principal: Principal, device?: string) {
+    syncScore(id: string, setNumber: number, input: { homeScore: number; awayScore: number; previousHomeScore: number; previousAwayScore: number; serviceState?: ServiceState | null }, principal: Principal, device?: string) {
       return command(id, { type: 'updateSetScore', setNumber, homeScore: input.homeScore, awayScore: input.awayScore }, undefined, principal, setNumber, undefined, true, device, (row, sets) => {
         const set = sets.find((candidate) => candidate.setNumber === setNumber);
         if (set === undefined) return undefined;
@@ -621,7 +803,31 @@ export function createMatchService(context: ApplicationContext) {
           fail('SCORE_CONFLICT', `Skor gim ${setNumber} di server sudah diubah (${set.homeScore}-${set.awayScore}), kemungkinan dikoreksi panitia. Skor di HP disesuaikan dengan server.`, { setNumber, server: { homeScore: set.homeScore, awayScore: set.awayScore }, revision: row.revision });
         }
         return undefined;
+      }, input.serviceState);
+    },
+    async setService(id: string, setNumber: number, state: ServiceState, previous: { home: number; away: number }, principal: Principal, device?: string) {
+      const current = await loadMatch(id);
+      await assertScorerAccess(principal, current);
+      const updated = await context.db.transaction(async (transaction) => {
+        const row = await lockMatchById(transaction, id);
+        if (!row || row.status !== 'IN_PROGRESS' || row.kind === 'TIE') fail('INVALID_MATCH_TRANSITION', 'Servis hanya bisa diatur saat pertandingan berlangsung');
+        assertDeviceMayScore(row, device);
+        const set = (await transaction.select().from(matchSets).where(and(eq(matchSets.matchId, id), eq(matchSets.setNumber, setNumber))).for('update'))[0];
+        if (!set || set.status !== 'IN_PROGRESS') fail('INVALID_SCORE', 'Gim ini tidak sedang berjalan');
+        const servingTeamId = state.side === 'HOME' ? row.homeTeamId : row.awayTeamId;
+        const lineup = row.kind === 'RUBBER' ? lineupOf(state.side === 'HOME' ? row.homeLineup : row.awayLineup) : null;
+        const memberCount = lineup?.length ?? (servingTeamId ? (await transaction.select({ id: teamMembers.id }).from(teamMembers).where(eq(teamMembers.teamId, servingTeamId))).length : 0);
+        if (state.playerIndex >= Math.max(1, memberCount)) fail('VALIDATION_FAILED', 'Pemain servis tidak ada dalam pasangan ini');
+        const existing = serviceStateSchema.safeParse(set.serviceState);
+        if (existing.success && existing.data.side === state.side && existing.data.playerIndex === state.playerIndex && existing.data.homeRight === state.homeRight && existing.data.awayRight === state.awayRight) return row;
+        if (set.homeScore !== previous.home || set.awayScore !== previous.away) fail('SCORE_CONFLICT', 'Skor berubah sebelum servis disimpan. Muat ulang dan periksa server.', { setNumber });
+        await claimForDevice(transaction, row, device);
+        await transaction.update(matchSets).set({ serviceState: state }).where(eq(matchSets.id, set.id));
+        const [next] = await transaction.update(matches).set({ revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, id)).returning();
+        return next!;
       });
+      await context.realtime.matchChanged(id);
+      return scorerDetail(updated);
     },
     updateScore(id: string, setNumber: number, homeScore: number, awayScore: number, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'updateSetScore', setNumber, homeScore, awayScore }, expectedRevision, principal, setNumber, undefined, true, device);

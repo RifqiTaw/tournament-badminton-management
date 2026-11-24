@@ -6,6 +6,7 @@ import {
   drawMethodSchema,
   fixtureOrderingMethodSchema,
   groupSizePolicySchema,
+  IMPORTED_KNOCKOUT_ROUNDS,
   retirementPolicySchema,
   seedingStrategySchema,
   tieBreakerIdSchema,
@@ -273,7 +274,7 @@ export function ConfigurationEditor({
     if (!resource.data) return;
     setConfiguration(resource.data);
     setFormat(
-      category.formatChosen ? competitionFormatOf(resource.data) : null,
+      category.formatChosen || category.scheduleSource === "IMPORT" ? competitionFormatOf(resource.data) : null,
     );
     const stored = readDraft(draftKey);
     const differs =
@@ -302,8 +303,10 @@ export function ConfigurationEditor({
   const disabled = (section: Section) => locked.has(section) && !overrideMode;
   // The format decides which stages exist, so it is fixed once any stage has started.
   const formatLocked = locked.size > 0;
-  const hasGroups = format === "GROUP_KNOCKOUT" || format === "GROUP_ONLY";
-  const hasKnockout = format === "GROUP_KNOCKOUT" || format === "KNOCKOUT_ONLY";
+  // An imported (PBSI) schedule brings its own groups and bracket: only scoring applies.
+  const imported = category.scheduleSource === "IMPORT";
+  const hasGroups = !imported && (format === "GROUP_KNOCKOUT" || format === "GROUP_ONLY");
+  const hasKnockout = !imported && (format === "GROUP_KNOCKOUT" || format === "KNOCKOUT_ONLY");
 
   function update<K extends keyof TournamentConfiguration>(
     section: K,
@@ -494,7 +497,7 @@ export function ConfigurationEditor({
           </ol>
         </CardHeader>
         <CardContent className="space-y-6 p-4 sm:p-6">
-          {!formatSaved && (
+          {!formatSaved && !imported && (
             <div
               role="alert"
               className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900"
@@ -510,7 +513,17 @@ export function ConfigurationEditor({
               </div>
             </div>
           )}
-          {locked.size > 0 && (
+          {imported ? (
+            <div role="note" className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm leading-relaxed text-sky-950">
+              <p className="font-semibold">Kategori ini memakai jadwal impor PBSI</p>
+              <p className="mt-1">
+                Grup, undian, klasemen, dan bagan mengikuti Tournament Planner. Di sini hanya penilaian dan aturan skor per
+                babak yang dipakai. Perubahan langsung berlaku untuk pertandingan yang belum dimulai; yang sedang atau
+                sudah dimainkan tetap memakai aturannya.
+              </p>
+            </div>
+          ) : null}
+          {locked.size > 0 && !imported && (
             <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
               <p className="text-sm font-semibold text-amber-900">
                 Bagian yang terkunci
@@ -546,6 +559,7 @@ export function ConfigurationEditor({
               )}
             </div>
           )}
+          {imported ? null : (
           <fieldset
             disabled={formatLocked}
             className="min-w-0 space-y-4 rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5"
@@ -605,6 +619,7 @@ export function ConfigurationEditor({
                 : "Format bisa diganti selama undian belum dimulai."}
             </p>
           </fieldset>
+          )}
           {format !== null && hasGroups && (
             <ConfigSection
               title="Fase grup"
@@ -774,6 +789,22 @@ export function ConfigurationEditor({
               )}
             </ConfigSection>
           )}
+          {imported && category.teamMatchFormat !== "RELAY" ? (
+            <ConfigSection
+              title="Aturan skor per babak"
+              description="Babak gugur di file PBSI yang aturannya berbeda dari penilaian di atas, misalnya Semifinal dan Final best of 3. Putaran grup selalu memakai penilaian di atas."
+              locked={false}
+            >
+              <RoundOverridesEditor
+                overrides={knockout.roundOverrides}
+                defaults={scoring}
+                // First round to final, as the editor expects; a new rule starts at the final.
+                rounds={[...IMPORTED_KNOCKOUT_ROUNDS].reverse().map((round) => ({ roundNumber: round.roundNumber, label: round.label }))}
+                description="Pilih babak yang aturannya berbeda. Babak yang tidak ditambahkan, dan kolom yang tidak dicentang, memakai penilaian di atas. Babak dikenali dari kolom Round di file (R32, QF, SF, F, …)."
+                onChange={(roundOverrides) => update("knockout", { ...knockout, roundOverrides })}
+              />
+            </ConfigSection>
+          ) : null}
           {format !== null && hasGroups && (
             <ConfigSection
               title="Klasemen dan penentu peringkat"
@@ -833,7 +864,7 @@ export function ConfigurationEditor({
               />
             </ConfigSection>
           )}
-          {format === "GROUP_KNOCKOUT" && (
+          {format === "GROUP_KNOCKOUT" && !imported && (
             <ConfigSection
               title="Kualifikasi"
               description="Siapa yang lolos dari grup ke babak gugur."
@@ -1013,6 +1044,7 @@ export function ConfigurationEditor({
             success={mutation.success ?? validation.success}
           />
           <div className="space-y-5 rounded-2xl border border-brand-200 bg-brand-50/50 p-4 sm:p-5">
+            {imported ? null : (<>
             <div>
               <p className="flex items-center gap-2 text-base font-semibold text-slate-900">
                 <ClipboardCheck
@@ -1056,6 +1088,7 @@ export function ConfigurationEditor({
               </Button>
             </div>
             {validationResult && <ValidationPlan result={validationResult} />}
+            </>)}
             <div className="flex flex-col gap-4 border-t border-brand-200 pt-5 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-semibold text-slate-900">
@@ -1339,6 +1372,7 @@ function RoundOverridesEditor({
   overrides,
   defaults,
   rounds,
+  description,
   onChange,
 }: {
   overrides: readonly RoundScoringOverride[];
@@ -1346,6 +1380,8 @@ function RoundOverridesEditor({
   defaults: { bestOf: number; pointsToWin: number; winBy: number };
   /** The bracket's rounds by name, from the current settings and team count. */
   rounds: readonly KnockoutRoundOption[];
+  /** Replaces the default explanation, which describes this app's own bracket. */
+  description?: string;
   onChange: (overrides: RoundScoringOverride[]) => void;
 }) {
   function updateRow(index: number, patch: Partial<RoundScoringOverride>) {
@@ -1389,6 +1425,7 @@ function RoundOverridesEditor({
         </Button>
       </div>
       <p className="text-xs text-slate-500">
+        {description ?? (<>
         Pilih babak yang aturannya berbeda, misalnya Semifinal dan Final
         dimainkan best of 3 sementara babak awal 1 gim. Babak yang tidak
         ditambahkan di sini memakai aturan penilaian di atas, begitu juga kolom
@@ -1396,6 +1433,7 @@ function RoundOverridesEditor({
         {rounds.length > 0
           ? ` Dengan pengaturan sekarang, bagan gugur punya ${rounds.length} babak: ${rounds.map((round) => round.label.replace(/ \(babak \d+\)$/, "")).join(" → ")}.`
           : " Daftar babak muncul setelah jumlah grup dan tim lolos (atau jumlah tim pada pratinjau) terisi."}
+        </>)}
       </p>
       {overrides.length === 0 && (
         <p className="text-xs text-slate-400">

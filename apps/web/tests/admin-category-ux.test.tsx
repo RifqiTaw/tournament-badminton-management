@@ -203,3 +203,31 @@ describe('standings and courts empty states', () => {
     expect(await screen.findByText('Lapangan 1')).toBeInTheDocument();
   });
 });
+
+describe('imported (PBSI) categories', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('only offers scoring and rules per PBSI round, and saves them without a format choice', async () => {
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
+    const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockImplementation(async (_api, _id, body) => body);
+    renderWithToasts(<ConfigurationEditor api={api} category={{ ...category, formatChosen: false, scheduleSource: 'IMPORT', configurationLockedSections: ['groupStage', 'qualification', 'knockout', 'draw'] }} />);
+
+    expect(await screen.findByText('Kategori ini memakai jadwal impor PBSI')).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'Format pertandingan' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Fase grup')).not.toBeInTheDocument();
+    expect(screen.queryByText('Klasemen dan penentu peringkat')).not.toBeInTheDocument();
+    expect(screen.queryByText('Format belum dipilih')).not.toBeInTheDocument();
+    expect(screen.getByText('Penilaian')).toBeInTheDocument();
+
+    // A new round starts from the final; the semifinal can be chosen too.
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah babak' }));
+    const round = screen.getByLabelText('Babak') as HTMLSelectElement;
+    expect(round.value).toBe('107');
+    expect(within(round).getByRole('option', { name: 'Semifinal' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Timpa best of' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({
+      knockout: expect.objectContaining({ roundOverrides: [{ roundNumber: 107, bestOf: configuration.scoring.bestOf }] }),
+    })));
+  });
+});

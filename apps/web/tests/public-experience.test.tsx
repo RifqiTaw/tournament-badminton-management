@@ -38,6 +38,30 @@ describe('public tournament experience', () => {
     expect(screen.queryByText('Poin diperbarui otomatis')).not.toBeInTheDocument();
   });
 
+  it('shows the serving player on a live public match and follows service changes in doubles', () => {
+    const doublesTeams: Team[] = [
+      { ...teams[0], displayName: 'Alice / Ada', members: [...teams[0].members, { position: 2, player: player('player-c', 'Ada') }] },
+      { ...teams[1], displayName: 'Bob / Ben', members: [...teams[1].members, { position: 2, player: player('player-d', 'Ben') }] },
+    ];
+    const live: MatchDetail = {
+      ...matchDetail,
+      status: 'IN_PROGRESS',
+      winnerTeamId: null,
+      homeSetsWon: 0,
+      awaySetsWon: 0,
+      sets: [{ setNumber: 1, homeScore: 8, awayScore: 6, status: 'IN_PROGRESS', winner: null, serviceState: { side: 'HOME', playerIndex: 1, homeRight: 1, awayRight: 0 } }],
+    };
+    const { rerender } = render(<MatchDetailView match={live} category={category} tournament={tournament} teams={doublesTeams} />);
+    expect(screen.getByLabelText('Ada sedang servis')).toBeInTheDocument();
+    expect(screen.getByText('Servis: Ada')).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Poin gim 1' })).toHaveTextContent('Alice / Ada: 8');
+
+    rerender(<MatchDetailView match={{ ...live, sets: [{ ...live.sets[0], homeScore: 8, awayScore: 7, serviceState: { side: 'AWAY', playerIndex: 0, homeRight: 1, awayRight: 0 } }] }} category={category} tournament={tournament} teams={doublesTeams} />);
+    expect(screen.queryByLabelText('Ada sedang servis')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Bob sedang servis')).toBeInTheDocument();
+    expect(screen.getByText('Servis: Bob')).toBeInTheDocument();
+  });
+
   const scrollIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
   beforeAll(() => {
     // jsdom does not implement the browser scrolling used by Radix Select.

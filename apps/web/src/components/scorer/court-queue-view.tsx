@@ -10,6 +10,7 @@ import {
   ArrowRight,
   CalendarClock,
   MapPin,
+  MonitorPlay,
   Play,
   RefreshCw,
   Repeat,
@@ -239,6 +240,13 @@ function CourtQueue({
             <Repeat aria-hidden="true" className="size-4" />
             Ganti lapangan
           </Button>
+          {/* Opens this court's scoreboard; on this same device it updates instantly. */}
+          <Button asChild variant="outline" className="rounded-xl bg-white">
+            <a href={`/monitor?tournamentId=${tournament.id}&courtId=${court.id}`} target="_blank" rel="noopener">
+              <MonitorPlay aria-hidden="true" className="size-4" />
+              <span className="sr-only sm:not-sr-only">Monitor</span>
+            </a>
+          </Button>
         </div>
       </div>
 
@@ -255,8 +263,8 @@ function CourtQueue({
       ) : null}
       {queue.data?.length === 0 ? (
         <EmptyState
-          title="Antrean kosong"
-          description="Tidak ada pertandingan lagi di lapangan ini. Pertandingan baru akan muncul otomatis begitu panitia menjadwalkannya."
+          title="Menunggu panggilan"
+          description="Belum ada pertandingan untuk lapangan ini. Begitu meja pertandingan memanggil partai ke sini (atau panitia menjadwalkannya), partai itu langsung muncul."
         />
       ) : null}
 
@@ -280,6 +288,8 @@ function CourtQueue({
                     />
                     Sedang berlangsung
                   </>
+                ) : current.calledAt ? (
+                  "Dipanggil ke lapangan ini"
                 ) : (
                   "Pertandingan berikutnya"
                 )}
