@@ -3,7 +3,7 @@
 import type { LoginRequest, MyCommunity, RegisterRequest, ScorerAssignment, User } from '@tournament/contracts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { ApiClient, ApiClientError } from '@/lib/api/client';
+import { ApiClient, ApiClientError, ApiNetworkError } from '@/lib/api/client';
 import { getApiBaseUrl } from '@/lib/api/config';
 import { getCurrentUser, login as loginRequest, logout as logoutRequest, refresh, register as registerRequest } from '@/lib/api/auth';
 
@@ -83,6 +83,36 @@ function writeStoredCommunityId(userId: string, communityId: string | null): voi
   }
 }
 
+/**
+ * The last signed-in user, kept so the court-phone screens open while the network is
+ * down (an offline reload cannot reach the refresh endpoint). It only shows who was
+ * signed in: every request still needs a real token, which is restored once online.
+ */
+const OFFLINE_USER_KEY = 'courtcontrol.offlineUser.v1';
+/** Pages that may open on a remembered session while offline. */
+const OFFLINE_PATHS = ['/scorer'];
+/** How often a remembered session retries the server while offline. */
+const OFFLINE_RETRY_MS = 15_000;
+
+function rememberUser(user: User | null): void {
+  try {
+    if (user === null) window.localStorage.removeItem(OFFLINE_USER_KEY);
+    else window.localStorage.setItem(OFFLINE_USER_KEY, JSON.stringify(user));
+  } catch {
+    // Best-effort only.
+  }
+}
+
+function rememberedUser(): User | null {
+  try {
+    const onOfflinePath = OFFLINE_PATHS.some((prefix) => window.location.pathname === prefix || window.location.pathname.startsWith(`${prefix}/`));
+    const raw = onOfflinePath ? window.localStorage.getItem(OFFLINE_USER_KEY) : null;
+    return raw === null ? null : JSON.parse(raw) as User;
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children, initialSession }: { children: ReactNode; initialSession?: InitialSession | null }) {
   const [status, setStatus] = useState<SessionStatus>(initialSession?.user ? 'authenticated' : initialSession === null ? 'anonymous' : 'loading');
   const [user, setUser] = useState<User | null>(initialSession?.user ?? null);
@@ -102,19 +132,48 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
    * Swaps in a fresh access token from the refresh cookie without disturbing the page:
    * a form being filled keeps its input. Returns null when the session is really over.
    */
+  // True while signed in only on a remembered user (offline): no token yet.
+  const offlineRef = useRef(false);
+  const [offline, setOffline] = useState(false);
   renewRef.current = async () => {
-    if (accessTokenRef.current === null) return null;
+    if (accessTokenRef.current === null && !offlineRef.current) return null;
     try {
       const session = await restoreSession(api);
       accessTokenRef.current = session.accessToken;
       setAccessToken(session.accessToken);
       setUser(session.user);
       setExpiresAt(Date.now() + session.expiresIn * 1000);
+      rememberUser(session.user);
+      if (offlineRef.current) {
+        offlineRef.current = false;
+        setOffline(false);
+        setCommunitiesStatus('idle');
+      }
       return session.accessToken;
-    } catch {
+    } catch (error) {
+      // The session really ended while offline: stop pretending it is there.
+      if (offlineRef.current && error instanceof ApiClientError && error.status === 401) {
+        offlineRef.current = false;
+        setOffline(false);
+        rememberUser(null);
+        setUser(null);
+        setStatus('anonymous');
+      }
       return null;
     }
   };
+
+  // While on a remembered session, keep trying to get a real one back.
+  useEffect(() => {
+    if (!offline) return;
+    const retry = () => void renewRef.current();
+    const timer = setInterval(retry, OFFLINE_RETRY_MS);
+    window.addEventListener('online', retry);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [offline]);
 
   // Renew a minute before expiry, so live connections and the next save never meet an
   // expired token; also on return to a tab that slept past it.
@@ -149,6 +208,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     setUser(session.user);
     setStatus('authenticated');
     setCommunitiesStatus('idle');
+    rememberUser(session.user);
   }, []);
 
   useEffect(() => {
@@ -160,9 +220,20 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
         if (!active) return;
         accessTokenRef.current = null;
         setAccessToken(null);
+        // No answer from the server (offline): a court phone carries on as the user it
+        // last knew, and the real session follows once the network is back.
+        const remembered = error instanceof ApiNetworkError ? rememberedUser() : null;
+        if (remembered !== null) {
+          offlineRef.current = true;
+          setOffline(true);
+          setUser(remembered);
+          setCommunitiesStatus('ready');
+          setStatus('authenticated');
+          return;
+        }
         setUser(null);
         setStatus('anonymous');
-        if (error instanceof ApiClientError && error.status === 401) return;
+        if (error instanceof ApiClientError && error.status === 401) rememberUser(null);
       });
     return () => { active = false; };
   }, [acceptSession, api, initialSession]);
@@ -214,6 +285,9 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
 
   const logout = useCallback(async () => {
     await logoutRequest(api).catch(() => undefined);
+    rememberUser(null);
+    offlineRef.current = false;
+    setOffline(false);
     accessTokenRef.current = null;
     setAccessToken(null);
     setUser(null);

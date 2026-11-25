@@ -9,6 +9,7 @@ import { useState } from "react";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { selectClassName } from "@/components/admin/form-field";
+import { SearchableSelect } from "@/components/admin/searchable-select";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
@@ -342,16 +343,15 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                           ))}
                         </div>
                       ) : null}
-                      <select
-                        aria-label={`Tim untuk ${team.source}`}
-                        className={selectClassName}
-                        value={team.teamId ?? ""}
+                      <SearchableSelect
+                        label={`Tim untuk ${team.source}`}
+                        placeholder="— Pilih tim dari pendaftaran —"
+                        searchPlaceholder="Ketik nama tim atau pemain"
+                        value={team.teamId}
                         disabled={mutation.pending}
-                        onChange={(change) => mapTeam(team.key, change.target.value)}
-                      >
-                        <option value="" disabled>— Pilih tim dari pendaftaran —</option>
-                        {(plan.categoryTeams[team.categoryId] ?? []).map((option) => <option key={option.id} value={option.id}>{option.displayName}</option>)}
-                      </select>
+                        options={(plan.categoryTeams[team.categoryId] ?? []).map((option) => ({ value: option.id, label: option.displayName }))}
+                        onChange={(teamId) => mapTeam(team.key, teamId)}
+                      />
                     </li>
                   ))}
                 </ul>

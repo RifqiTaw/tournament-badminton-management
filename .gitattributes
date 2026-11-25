@@ -1,0 +1,5 @@
+
+# Skrip server dijalankan di Linux: akhir baris harus LF.
+ops/**/*.sh text eol=lf
+ops/**/*.conf text eol=lf
+ops/**/*.cjs text eol=lf

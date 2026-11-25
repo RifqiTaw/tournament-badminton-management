@@ -15,12 +15,20 @@ import { parseEnv } from 'node:util';
 import { build } from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const out = path.join(root, 'deploy');
-const envFile = path.join(root, '.env.production');
+// `npm run deploy:build` packages for the cPanel host with .env.production into deploy/.
+// `npm run deploy:build -- --env .env.vps --out deploy-vps` packages the same code for a VPS
+// with its own environment file (NEXT_PUBLIC_* values differ, and they are fixed at build time).
+const option = (name, fallback) => {
+  const index = process.argv.indexOf(name);
+  return index === -1 ? fallback : (process.argv[index + 1] ?? fail(`${name} needs a value.`));
+};
+const envName = option('--env', '.env.production');
+const out = path.join(root, option('--out', 'deploy'));
+const envFile = path.join(root, envName);
 
-if (!existsSync(envFile)) fail('Missing .env.production at the repo root (copy .env.example and fill in production values).');
+if (!existsSync(envFile)) fail(`Missing ${envName} at the repo root (copy .env.example and fill in production values).`);
 const envText = readFileSync(envFile, 'utf8');
-if (envText.includes('GANTI_')) fail('.env.production still contains a GANTI_ placeholder — fill in the real value first.');
+if (envText.includes('GANTI_')) fail(`${envName} still contains a GANTI_ placeholder — fill in the real value first.`);
 
 // NEXT_PUBLIC_* are inlined into the client bundle at build time, so build with production values.
 execSync('npm run build', { cwd: root, stdio: 'inherit', env: { ...process.env, ...parseEnv(envText) } });
@@ -51,6 +59,8 @@ cpSync(path.join(root, 'apps/web/.next'), path.join(webApp, '.next'), {
   filter: (source) => !/[\\/]\.next[\\/](cache|dev)([\\/]|$)/.test(source),
 });
 cpSync(path.join(root, 'apps/web/server.js'), path.join(webApp, 'server.js'));
+// Static files served as-is (the scorer service worker, its manifest and icons).
+if (existsSync(path.join(root, 'apps/web/public'))) cpSync(path.join(root, 'apps/web/public'), path.join(webApp, 'public'), { recursive: true });
 // Ship the config as plain JS so the server never has to transpile TypeScript at startup.
 await build({
   entryPoints: [path.join(root, 'apps/web/next.config.ts')],
@@ -94,7 +104,7 @@ function zip(name) {
   try {
     execFileSync(tar, ['-a', '-c', '-f', archive, '-C', path.join(out, name), '.env', 'package.json', 'apps']);
   } catch {
-    console.warn(`Could not create ${archive} automatically — zip the contents of deploy/${name} yourself.`);
+    console.warn(`Could not create ${archive} automatically — zip the contents of ${path.join(out, name)} yourself.`);
   }
 }
 

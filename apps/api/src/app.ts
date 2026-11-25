@@ -21,6 +21,7 @@ import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { rateLimit } from './middleware/rate-limit.js';
+import type { PublicCache } from './middleware/public-cache.js';
 import { adminRoutes } from './routes/v1/admin.js';
 import { authRoutes } from './routes/v1/auth.js';
 import { communityRoutes } from './routes/v1/communities.js';
@@ -31,6 +32,8 @@ import { scorerRoutes } from './routes/v1/scorer.js';
 export interface AppOptions {
   /** Overrides the TMS client built from TMS_API_BASE_URL / TMS_API_PASSKEY (tests pass a fake; null disables). */
   readonly tmsClient?: TmsClient | null;
+  /** Short memory for the public GET endpoints; off when omitted (tests). */
+  readonly publicCache?: PublicCache;
 }
 
 export function createApp(context: ApplicationContext, options: AppOptions = {}) {
@@ -65,7 +68,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
     success(response, { status: 'ok' });
   });
   app.use('/api/v1/auth', authRoutes(context, auth));
-  app.use('/api/v1/public', rateLimit({ limit: 120 }), publicRoutes(tournaments, registrations, stages, standings, matches));
+  app.use('/api/v1/public', rateLimit({ limit: context.config.PUBLIC_RATE_LIMIT_PER_MINUTE }), ...(options.publicCache ? [options.publicCache.middleware] : []), publicRoutes(tournaments, registrations, stages, standings, matches));
   // Every admin tab stays mounted (Radix Tabs hides inactive panels, it doesn't unmount
   // them), and each one subscribes to realtime category/tournament invalidation
   // independently (see the Stages/Standings/Bracket/Registrations admin components) so

@@ -23,6 +23,7 @@ export const apiEndpoints = {
     tournament: (slug: string) => `/public/tournaments/${encodeURIComponent(slug)}`,
     categories: (slug: string) => `/public/tournaments/${encodeURIComponent(slug)}/categories`,
     schedule: (slug: string) => `/public/tournaments/${encodeURIComponent(slug)}/schedule`,
+    live: (slug: string) => `/public/tournaments/${encodeURIComponent(slug)}/live`,
     category: (id: string) => `/public/categories/${encodeURIComponent(id)}`,
     categoryTeams: (id: string) => `/public/categories/${encodeURIComponent(id)}/teams`,
     categoryStages: (id: string) => `/public/categories/${encodeURIComponent(id)}/stages`,

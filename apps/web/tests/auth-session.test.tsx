@@ -1,9 +1,10 @@
 import type { User } from '@tournament/contracts';
 import { render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider, useAuth } from '@/components/auth/auth-provider';
+import { ApiClientError, ApiNetworkError } from '@/lib/api/client';
 
 const user: User = { id: 'user-1', email: 'owner@example.com', fullName: 'Owner', isActive: true, lastLoginAt: null, createdAt: '2026-09-24T10:00:00.000Z', updatedAt: '2026-09-24T10:00:00.000Z' };
 
@@ -32,5 +33,48 @@ describe('session restore on page load', () => {
     render(<StrictMode><AuthProvider><SessionStatus /></AuthProvider></StrictMode>);
     await waitFor(() => expect(screen.getByText('status: authenticated')).toBeInTheDocument());
     expect(auth.refresh).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('court phone opened without a connection', () => {
+  function Session() {
+    const { status, user, accessToken } = useAuth();
+    return <p>status: {status} · user: {user?.fullName ?? '-'} · token: {accessToken ?? '-'}</p>;
+  }
+  const remember = () => window.localStorage.setItem('courtcontrol.offlineUser.v1', JSON.stringify(user));
+
+  afterEach(() => {
+    window.localStorage.clear();
+    window.history.pushState({}, '', '/');
+    auth.refresh.mockReset();
+  });
+
+  it('opens the scorer screens on the last user, then restores the real session once online', async () => {
+    remember();
+    window.history.pushState({}, '', '/scorer/matches/match-1');
+    auth.refresh.mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi.'));
+    render(<AuthProvider><Session /></AuthProvider>);
+    expect(await screen.findByText('status: authenticated · user: Owner · token: -')).toBeInTheDocument();
+
+    auth.refresh.mockResolvedValueOnce({ accessToken: 'access', expiresIn: 900, user });
+    window.dispatchEvent(new Event('online'));
+    expect(await screen.findByText('status: authenticated · user: Owner · token: access')).toBeInTheDocument();
+  });
+
+  it('keeps every other page signed out while offline', async () => {
+    remember();
+    window.history.pushState({}, '', '/admin');
+    auth.refresh.mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi.'));
+    render(<AuthProvider><Session /></AuthProvider>);
+    expect(await screen.findByText('status: anonymous · user: - · token: -')).toBeInTheDocument();
+  });
+
+  it('forgets the remembered user when the server says the session is over', async () => {
+    remember();
+    window.history.pushState({}, '', '/scorer');
+    auth.refresh.mockRejectedValueOnce(new ApiClientError(401, { code: 'UNAUTHORIZED', message: 'Sesi berakhir' }, 'request-1'));
+    render(<AuthProvider><Session /></AuthProvider>);
+    expect(await screen.findByText('status: anonymous · user: - · token: -')).toBeInTheDocument();
+    expect(window.localStorage.getItem('courtcontrol.offlineUser.v1')).toBeNull();
   });
 });
