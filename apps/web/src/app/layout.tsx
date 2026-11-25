@@ -14,6 +14,9 @@ export const metadata: Metadata = {
   },
   description:
     "Pengelolaan turnamen, pencatatan skor, jadwal, klasemen, dan hasil pertandingan.",
+  icons: {
+    icon: "/icon.svg",
+  },
 };
 
 export default function RootLayout({
