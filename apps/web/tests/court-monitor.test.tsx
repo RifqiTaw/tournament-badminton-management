@@ -1,14 +1,14 @@
 import type { RealtimeChangeEvent, ScorerMatchSummary } from '@tournament/contracts';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider } from '@/components/auth/auth-provider';
-import { Scoreboard } from '@/components/monitor/court-monitor';
+import { Scoreboard, TournamentMonitor } from '@/components/monitor/court-monitor';
 import { scorerApi } from '@/lib/api/scorer';
 import { publishLocalScore } from '@/lib/scorer/local-channel';
 
-import { collection, liveMatch, scheduledMatch, scorerUser } from './scorer-support';
+import { collection, liveMatch, scheduledMatch, scorerCourts, scorerUser } from './scorer-support';
 
 const realtime = vi.hoisted(() => ({
   listeners: [] as Array<(event: RealtimeChangeEvent) => void>,
@@ -57,6 +57,38 @@ describe('court monitor', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     realtime.listeners.length = 0;
+  });
+
+  it.each([1, 2, 4])('displays %i simultaneous matches and excludes idle courts', async (count) => {
+    const courts = Array.from({ length: count + 1 }, (_, index) => ({ id: `court-${index + 1}`, name: `Lapangan ${index + 1}`, status: 'AVAILABLE' as const }));
+    const matches = courts.slice(0, count).map((court, index) => ({
+      ...liveMatch, id: `match-${index + 1}`, courtId: court.id,
+      context: { ...liveMatch.context, court },
+      sets: [{ ...liveMatch.sets[0]!, homeScore: index + 10 }],
+    }));
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection([{ ...scorerCourts[0], courts }]));
+    vi.spyOn(scorerApi, 'queue').mockImplementation(async (_api, _tournament, courtId) => collection(matches.filter((match) => match.courtId === courtId)));
+    vi.spyOn(scorerApi, 'get').mockImplementation(async (_api, id) => matches.find((match) => match.id === id)!);
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: scorerUser }}><TournamentMonitor tournamentId="tournament-1" /></AuthProvider>);
+    await waitFor(() => expect(screen.getAllByRole('region', { name: 'Skor' })).toHaveLength(count));
+    for (let index = 0; index < count; index++) {
+      const board = screen.getByRole('region', { name: `Lapangan ${index + 1}` });
+      expect(within(board).getByLabelText('Poin Alpha')).toHaveTextContent(String(index + 10));
+    }
+    expect(screen.queryByRole('region', { name: `Lapangan ${count + 1}` })).not.toBeInTheDocument();
+    expect(await screen.findByText(`${count} layar pertandingan`)).toBeInTheDocument();
+  });
+
+  it('adds a newly started court to an initially idle tournament monitor', async () => {
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    const queue = vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    render(<AuthProvider initialSession={{ accessToken: 'token', user: scorerUser }}><TournamentMonitor tournamentId="tournament-1" /></AuthProvider>);
+    expect(await screen.findByText('Menunggu pertandingan')).toBeInTheDocument();
+    queue.mockResolvedValue(collection([playing]));
+    act(() => realtime.listeners.forEach((listener) => listener(scored(5, 5, 3))));
+    expect(await screen.findByRole('region', { name: 'Lapangan 1' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText('Menunggu pertandingan')).not.toBeInTheDocument());
   });
 
   it('shows the match on court with its score, and what plays next', async () => {

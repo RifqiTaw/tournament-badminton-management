@@ -122,6 +122,12 @@ function CourtPicker({
           Cukup sekali. Pertandingan di lapangan ini akan muncul berurutan
           sesuai jadwal.
         </p>
+        <Button asChild variant="outline" className="mt-4 rounded-xl bg-white">
+          <a href="/monitor" target="_blank" rel="noopener">
+            <MonitorPlay aria-hidden="true" className="size-4" />
+            Buka monitor skor
+          </a>
+        </Button>
       </div>
       {tournaments.map((tournament) => (
         <section
@@ -219,7 +225,7 @@ function CourtQueue({
             {court.name}
           </h1>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Button
             variant="outline"
             className="rounded-xl bg-white"
@@ -240,11 +246,11 @@ function CourtQueue({
             <Repeat aria-hidden="true" className="size-4" />
             Ganti lapangan
           </Button>
-          {/* Opens this court's scoreboard; on this same device it updates instantly. */}
+          {/* Choose one court or all courts without selecting the tournament again. */}
           <Button asChild variant="outline" className="rounded-xl bg-white">
-            <a href={`/monitor?tournamentId=${tournament.id}&courtId=${court.id}`} target="_blank" rel="noopener">
+            <a href={`/monitor?tournamentId=${tournament.id}&view=choose`} target="_blank" rel="noopener">
               <MonitorPlay aria-hidden="true" className="size-4" />
-              <span className="sr-only sm:not-sr-only">Monitor</span>
+              Buka monitor skor
             </a>
           </Button>
         </div>
