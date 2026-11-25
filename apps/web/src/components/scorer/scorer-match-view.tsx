@@ -37,7 +37,7 @@ import { Input } from "@/components/ui/input";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
-import { ApiClientError } from "@/lib/api/client";
+import { ApiClientError, ApiNetworkError } from "@/lib/api/client";
 import { scorerApi, scorerDeviceId } from "@/lib/api/scorer";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
 
@@ -66,8 +66,9 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   const { api } = useAuth();
   const resource = useAdminResource(
     // On a bad connection a reload carries on from the scores this phone still holds.
+    // Offline, it opens on the last score this phone saw.
     () => scorerApi.get(api, matchId).catch((cause: unknown) => {
-      const stored = storedScorerView(matchId);
+      const stored = storedScorerView(matchId, { includeSynced: cause instanceof ApiNetworkError });
       if (stored !== null) return stored;
       throw cause;
     }),

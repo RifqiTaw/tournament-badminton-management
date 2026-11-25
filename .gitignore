@@ -7,6 +7,7 @@ build/
 .next/
 out/
 deploy/
+deploy-vps/
 *.tsbuildinfo
 
 # Test artifacts

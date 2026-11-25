@@ -254,6 +254,43 @@
   303, API 115 (new: 5 integration tests on Postgres), web 162. Known unrelated failure:
   `database/tests/integration/relay-migration.test.ts` inserts `scorer_device_id` (migration 0016)
   into a database migrated only through 0015.
+- Court-phone PWA. The scorer screens install as their own app ("Wasit", `public/scorer.webmanifest`,
+  scope `/scorer`) and keep opening without a connection. `public/scorer-sw.js` (registered by the
+  scorer layout, production builds only) serves `/scorer` pages network-first with a 4 s timeout and
+  falls back to the copy saved on the last visit, or a short offline notice for a page never opened
+  on that phone; hashed `/_next/static` files are cache-first; API, Socket.IO and RSC requests are
+  never cached. Offline, the session refresh cannot run, so `AuthProvider` opens `/scorer` pages on
+  the last signed-in user (`courtcontrol.offlineUser.v1`, cleared on logout or a 401) with no token,
+  and retries every 15 s and on `online` until a real session is back. A match page opens on this
+  phone's last copy of the match when the server is unreachable. `scripts/build-deploy.mjs` now
+  ships `apps/web/public`. Verified in Chromium against a production build (offline reload,
+  offline notice, `/admin` untouched); web 199 tests.
+- Public load handling and a VPS deployment kit. Found on production: `TRUST_PROXY` is unset and every
+  browser request reaches the API through the web host's `/api/v1` rewrite, so the public endpoints'
+  limit of 120 requests/min is keyed on the proxy and shared by ALL spectators (a forged
+  `X-Forwarded-For` did not move the counter). The limit is now `PUBLIC_RATE_LIMIT_PER_MINUTE`
+  (default 120, `.env.production` sets 6000), and `apps/api/src/middleware/public-cache.ts` answers
+  public GETs from a 3-second memory that every realtime publication empties first (wired in
+  `server.ts` only, so tests run uncached; `x-cache: HIT|MISS`). Production Socket.IO runs on HTTP
+  long-polling because the shared host rejects WebSocket upgrades (400). `ops/vps/` holds a pm2
+  config (one API process: Socket.IO state is in memory), the nginx config (one domain; `/socket.io`
+  with WebSocket upgrade, `/api` to the API, the rest to the web, `X-Forwarded-For` overwritten,
+  `TRUST_PROXY=1`), and server setup, update and backup scripts; `npm run deploy:build -- --env
+  .env.vps --out deploy-vps` builds the VPS packages (NEXT_PUBLIC_* are fixed at build time).
+  `ops/loadtest/spectators.mjs` simulates spectators (sockets plus polling). Walkthrough in
+  `docs/panduan/deploy-vps.md`. API 143 tests; a local run of 150 simulated spectators connected
+  100% over WebSocket with 266 of 270 requests served from cache. The shell scripts have been
+  syntax-checked only: they have not run on a real VPS.
+- Shared-hosting mode for public live scores. `NEXT_PUBLIC_PUBLIC_LIVE=polling` (set in
+  `.env.production`, not in `.env.vps`): signed-out visitors open no Socket.IO connection, since on a
+  host without WebSocket each one would hold a long-poll request open; their live screens poll every
+  5 s (15 s while nothing on screen is live) and show no "disconnected" banner. Signed-in screens
+  (scorer, monitor, admin) keep their socket. `useLiveMatches` takes the tournament `slug` and then
+  reads `/public/tournaments/:slug/live` once per tick instead of one request per match, which also
+  picks up matches that started after the page loaded; a finished match is read once for its final
+  score and no longer polled. `NEXT_PUBLIC_PUBLIC_API_BASE_URL` (production: the API host) sends
+  those reads straight to the API instead of through the web app's `/api/v1` rewrite (CORS already
+  allows the web origin). Web 204 tests (new: polling hook, provider mode).
 
 ## Current architecture
 

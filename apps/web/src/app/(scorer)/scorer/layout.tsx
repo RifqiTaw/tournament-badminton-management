@@ -1,12 +1,28 @@
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { ScorerServiceWorker } from "@/components/scorer/scorer-service-worker";
 import { ScorerShell } from "@/components/shells/scorer-shell";
+
+// Installable as its own app ("Tambahkan ke layar utama") that opens on /scorer.
+export const metadata: Metadata = {
+  manifest: "/scorer.webmanifest",
+  appleWebApp: { capable: true, title: "Wasit", statusBarStyle: "default" },
+  icons: { apple: "/scorer-icon-192.png" },
+};
+
+export const viewport: Viewport = {
+  themeColor: "#047857",
+};
 
 export default function ScorerLayout({ children }: { children: ReactNode }) {
   return (
-    <ProtectedRoute>
-      <ScorerShell>{children}</ScorerShell>
-    </ProtectedRoute>
+    <>
+      <ScorerServiceWorker />
+      <ProtectedRoute>
+        <ScorerShell>{children}</ScorerShell>
+      </ProtectedRoute>
+    </>
   );
 }

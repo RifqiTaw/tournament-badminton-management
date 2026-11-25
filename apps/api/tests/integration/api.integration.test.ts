@@ -48,6 +48,7 @@ const config: ApiConfig = {
   NODE_ENV: 'test',
   HOST: '127.0.0.1',
   PORT: 3001,
+  PUBLIC_RATE_LIMIT_PER_MINUTE: 120,
   DATABASE_URL: testDatabaseUrl(),
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters',
   ACCESS_TOKEN_TTL_SECONDS: 900,

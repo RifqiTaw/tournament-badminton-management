@@ -124,6 +124,7 @@ export function PublicMatchFilters({
       (categoryId) => ({ scope: "CATEGORY" as const, id: categoryId }),
     ),
     revisions: Object.fromEntries(serverEntries.flatMap((entry) => (entry.revision === undefined ? [] : [[entry.id, entry.revision]]))),
+    slug: slug || undefined,
   });
   // A fetched match only wins while it is newer than what the server rendered.
   const entries = serverEntries.map((entry) => {

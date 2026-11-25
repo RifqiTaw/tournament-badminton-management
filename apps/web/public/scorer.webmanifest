@@ -1,0 +1,18 @@
+{
+  "name": "Wasit · Turnamen Bulu Tangkis",
+  "short_name": "Wasit",
+  "description": "Input skor dari lapangan. Tetap bisa dibuka saat internet putus.",
+  "id": "/scorer",
+  "start_url": "/scorer",
+  "scope": "/scorer",
+  "display": "standalone",
+  "orientation": "portrait",
+  "lang": "id",
+  "background_color": "#f5f5f4",
+  "theme_color": "#047857",
+  "icons": [
+    { "src": "/scorer-icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/scorer-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/scorer-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

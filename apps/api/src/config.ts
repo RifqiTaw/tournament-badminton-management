@@ -41,6 +41,8 @@ const environmentSchema = z
     CORS_ORIGIN: z.string().default('http://localhost:3001'),
     SOCKET_PATH: z.string().startsWith('/').default('/socket.io'),
     TRUST_PROXY: trustProxy,
+    /** Requests per minute one address may make to the public (signed-out) endpoints. */
+    PUBLIC_RATE_LIMIT_PER_MINUTE: emptyAsUnset(z.coerce.number().int().min(10).max(100_000).default(120)),
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

@@ -405,8 +405,10 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
 /**
  * What this phone last showed for a match, while it still has scores to send — so a
  * reload on a bad connection carries on from the phone's own score instead of an error.
+ * `includeSynced` also returns a match whose scores all reached the server (still being
+ * played): for when the server cannot be reached at all.
  */
-export function storedScorerView(matchId: string): ScorerMatch | null {
+export function storedScorerView(matchId: string, { includeSynced = false } = {}): ScorerMatch | null {
   const stored = readRecord(matchId);
-  return stored !== null && stored.ops.length > 0 ? stored.view : null;
+  return stored !== null && (stored.ops.length > 0 || includeSynced) ? stored.view : null;
 }

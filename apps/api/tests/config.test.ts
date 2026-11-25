@@ -50,3 +50,18 @@ describe('trusted proxy configuration', () => {
     expect(() => trust('1.2.3.4; drop')).toThrow(/TRUST_PROXY/);
   });
 });
+
+describe('public rate limit configuration', () => {
+  const limit = (value: string | undefined) => loadConfig({ ...requiredEnvironment, ...(value === undefined ? {} : { PUBLIC_RATE_LIMIT_PER_MINUTE: value }) }).PUBLIC_RATE_LIMIT_PER_MINUTE;
+
+  it('keeps 120 requests per minute unless told otherwise', () => {
+    expect(limit(undefined)).toBe(120);
+    expect(limit('')).toBe(120);
+  });
+
+  it('accepts a higher limit for a busy venue and refuses nonsense', () => {
+    expect(limit('1500')).toBe(1500);
+    expect(() => limit('3')).toThrow();
+    expect(() => limit('many')).toThrow();
+  });
+});
