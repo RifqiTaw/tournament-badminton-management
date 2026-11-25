@@ -8,6 +8,7 @@ import {
   reportRetirementRequestSchema,
   reportWalkoverRequestSchema,
   setServiceRequestSchema,
+  setShuttlesRequestSchema,
   startMatchRequestSchema,
   startSetRequestSchema,
   syncSetScoreRequestSchema,
@@ -18,6 +19,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 
 import type { MatchService } from '../../application/match-service.js';
+import type { ShuttleService } from '../../application/shuttle-service.js';
 import { fail } from '../../application/errors.js';
 import { collection, success } from '../../http/responses.js';
 import { validate } from '../../middleware/validation.js';
@@ -35,7 +37,7 @@ const deviceOf = (request: Request): string | undefined => {
   return parsed.data;
 };
 
-export function scorerRoutes(matches: MatchService) {
+export function scorerRoutes(matches: MatchService, shuttles: ShuttleService) {
   const router = Router();
   router.get('/courts', async (request, response) => {
     collection(response, await matches.scorerCourts(request.principal!));
@@ -84,6 +86,13 @@ export function scorerRoutes(matches: MatchService) {
   });
   router.post('/matches/:id/retire', validate('params', idParams), validate('body', reportRetirementRequestSchema), async (request, response) => {
     success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
+  });
+  // Shuttles used, sent as a total so a resend after a lost connection is harmless.
+  router.get('/matches/:id/shuttles', validate('params', idParams), async (request, response) => {
+    success(response, await shuttles.getForScorer(String(request.params.id), request.principal!));
+  });
+  router.put('/matches/:id/shuttles', validate('params', idParams), validate('body', setShuttlesRequestSchema), async (request, response) => {
+    success(response, await shuttles.setFromScorer(String(request.params.id), request.body.count, request.principal!, deviceOf(request)));
   });
   router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), async (request, response) => {
     success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, false, request.requestId, deviceOf(request)));

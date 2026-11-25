@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   ListChecks,
   Megaphone,
+  Receipt,
   MapPin,
   Menu,
   Trophy,
@@ -38,6 +39,7 @@ const navigationGroups: { title: string; items: NavItem[] }[] = [
       { href: "/admin/tournaments", label: "Turnamen", icon: Trophy },
       { href: "/admin/matches", label: "Pertandingan", icon: ListChecks },
       { href: "/admin/call-desk", label: "Meja panggil", icon: Megaphone },
+      { href: "/admin/shuttles", label: "Rekap kok", icon: Receipt },
     ],
   },
   {

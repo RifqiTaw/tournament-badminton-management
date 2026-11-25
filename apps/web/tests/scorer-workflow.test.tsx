@@ -417,6 +417,38 @@ describe('scorer workflow', () => {
       expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('3');
     });
 
+    it('counts shuttles, flags the paid ones, and keeps a count made offline until it goes out', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+      vi.spyOn(scorerApi, 'shuttles').mockResolvedValue({ enabled: true, used: 2, freePerMatch: 2, verified: false });
+      const send = vi.spyOn(scorerApi, 'setShuttles')
+        .mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'Koneksi terputus.'))
+        .mockResolvedValue({ enabled: true, used: 3, freePerMatch: 2, verified: false });
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const counter = await screen.findByRole('region', { name: 'Kok' });
+      expect(counter).toHaveTextContent('Gratis 2 per partai');
+
+      fireEvent.click(within(counter).getByRole('button', { name: 'Tambah kok' }));
+      expect(counter).toHaveTextContent('Kok 3');
+      expect(counter).toHaveTextContent('1 berbayar');
+      await waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), 'match-1', 3));
+      expect(await within(counter).findByText('Belum terkirim')).toBeInTheDocument();
+      // Kept on the phone, and sent again once the connection is back.
+      expect(window.localStorage.getItem('scorer-shuttles.v1.match-1')).toBe('3');
+      window.dispatchEvent(new Event('online'));
+      await waitFor(() => expect(within(counter).queryByText('Belum terkirim')).not.toBeInTheDocument());
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(window.localStorage.getItem('scorer-shuttles.v1.match-1')).toBeNull();
+    });
+
+    it('stops the referee changing a shuttle count the desk has validated', async () => {
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+      vi.spyOn(scorerApi, 'shuttles').mockResolvedValue({ enabled: true, used: 4, freePerMatch: 2, verified: true });
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const counter = await screen.findByRole('region', { name: 'Kok' });
+      expect(counter).toHaveTextContent('Sudah divalidasi meja');
+      expect(within(counter).queryByRole('button', { name: 'Tambah kok' })).not.toBeInTheDocument();
+    });
+
     it('ignores a second tap on the same card that comes right after the first', async () => {
       vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
       const syncScore = sync();

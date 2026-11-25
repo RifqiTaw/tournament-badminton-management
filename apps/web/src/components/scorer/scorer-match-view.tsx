@@ -15,6 +15,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
 import { LiveSet } from "@/components/scorer/live-set";
+import { ShuttleCounter } from "@/components/scorer/shuttle-counter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -257,6 +258,9 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
             )
           }
         />}
+        {(match.status === "IN_PROGRESS" && !lockedElsewhere) || (match.status === "COMPLETED" && match.resultType !== "WALKOVER") ? (
+          <ShuttleCounter matchId={match.id} live={match.status === "IN_PROGRESS"} />
+        ) : null}
         {match.status === "COMPLETED" || match.status === "CANCELLED" ? <NextMatchButton /> : null}
       </div>
     );
@@ -501,6 +505,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           onConfirm={sync.completeSet}
           onService={sync.setService}
         />
+      ) : null}
+
+      {/* Counted while playing, and still correctable once the match is over (until the desk validates it). */}
+      {(match.status === "IN_PROGRESS" && !lockedElsewhere) || (match.status === "COMPLETED" && match.resultType !== "WALKOVER") ? (
+        <ShuttleCounter matchId={match.id} live={match.status === "IN_PROGRESS"} />
       ) : null}
 
       {canSubmit ? (

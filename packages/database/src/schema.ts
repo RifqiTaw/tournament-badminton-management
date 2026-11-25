@@ -225,6 +225,11 @@ export const tournaments = pgTable(
     hasBeenReopened: boolean('has_been_reopened').notNull().default(false),
     /** Estimated length of one match: how long a scheduled match occupies its court. */
     matchDurationMinutes: integer('match_duration_minutes').notNull().default(30),
+    /**
+     * Shuttle billing (migration 0019): `{ freePerMatch, pricePerShuttle, billing }`.
+     * Null means the tournament does not count shuttles.
+     */
+    shuttleRules: jsonb('shuttle_rules'),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
@@ -280,6 +285,8 @@ export const tournamentCategories = pgTable(
      * draw stays authoritative). Set to IMPORT by the first import (migration 0017).
      */
     scheduleSource: text('schedule_source').notNull().default('APP'),
+    /** `{ freePerMatch, pricePerShuttle }` replacing the tournament's for this category; null inherits. */
+    shuttleOverride: jsonb('shuttle_override'),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
@@ -854,10 +861,18 @@ export const matches = pgTable(
     playOrder: integer('play_order'),
     /** When the match desk called this match to its court; null while not called. */
     calledAt: timestamp('called_at', { withTimezone: true, mode: 'string' }),
+    /**
+     * Shuttles used (migration 0019): counted by the referee's phone, starting at one
+     * when the match starts, and validated by the match desk, which may correct it.
+     */
+    shuttlesUsed: smallint('shuttles_used').notNull().default(0),
+    shuttlesVerifiedAt: timestamp('shuttles_verified_at', { withTimezone: true, mode: 'string' }),
+    shuttlesVerifiedBy: uuid('shuttles_verified_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },
   (table) => [
+    check('chk_matches_shuttles_used', sql`${table.shuttlesUsed} between 0 and 99`),
     foreignKey({
       name: 'fk_matches_category_tournament',
       columns: [table.categoryId, table.tournamentId],
@@ -1060,6 +1075,26 @@ export const importTeamAliases = pgTable(
   (table) => [
     primaryKey({ name: 'pk_import_team_aliases', columns: [table.categoryId, table.source] }),
     foreignKey({ name: 'fk_import_team_aliases_team', columns: [table.teamId, table.categoryId], foreignColumns: [teams.id, teams.categoryId] }).onDelete('cascade'),
+  ],
+);
+
+/** Money a team paid for shuttles beyond the free ones (migration 0019); its balance is computed. */
+export const shuttlePayments = pgTable(
+  'shuttle_payments',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id').notNull().references(() => teams.id, { onDelete: 'cascade' }),
+    /** Rupiah. */
+    amount: integer('amount').notNull(),
+    note: text('note'),
+    recordedBy: uuid('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [
+    check('chk_shuttle_payments_amount', sql`${table.amount} > 0`),
+    index('idx_shuttle_payments_tournament').on(table.tournamentId),
+    index('idx_shuttle_payments_team').on(table.teamId),
   ],
 );
 
