@@ -284,6 +284,22 @@ Hasilnya menampilkan jumlah koneksi, waktu jawab, dan kesimpulan. Yang diharapka
 Sambil uji, di VPS pantau beban: `htop` (keluar dengan `q`) atau `pm2 monit`.
 Kalau CPU terus di atas 80% atau memori hampir penuh, naikkan paket VPS.
 
+### Uji "hari H" di shared hosting (dengan rem otomatis)
+
+`ops/loadtest/gameday.mjs` meniru campuran hari H: penonton polling yang dinaikkan bertahap, sambungan realtime
+staf (HP wasit + monitor), dan sebagian permintaan yang memaksa baca database (meniru perubahan skor). Entry
+Processes dibaca dari cPanel tiap 5 detik, dan uji **berhenti sendiri** bila Entry Processes mencapai batas
+`--stop-ep` (bawaan 16 dari 20) atau lebih dari 5% permintaan gagal.
+
+```powershell
+$env:CPANEL_HOST="pisa.id.rapidplex.com"; $env:CPANEL_USER="NAMA-USER-CPANEL"; $env:CPANEL_PASS="KATA-SANDI"
+node opsloadtestgameday.mjs --api https://api.tournament.badminhub.my.id --slug NAMA-TURNAMEN --viewers 50,100,200,300 --stage 60 --sockets 5 --miss 0.1
+```
+
+Hasil per tahap: permintaan per detik, waktu jawab (p50/p95), cache (HIT / STALE / MISS), persentase gagal
+(429, 5xx, timeout), dan Entry Processes tertinggi. **Paling bermakna bila turnamennya sedang punya pertandingan
+berstatus "sedang main"**; tanpa itu daftar live kosong dan sangat murah. Jalankan di luar jam pertandingan.
+
 ---
 
 ## Update aplikasi di kemudian hari
@@ -458,6 +474,15 @@ API sudah mengirim header `Cache-Control: public, max-age=0, s-maxage=3` pada ja
 dipakai ulang selama 3 detik untuk semua penonton **tanpa menyentuh hosting**, jadi tidak memakai slot.
 Hasilnya paling besar kalau penonton ratusan. Jawaban data bisa tertinggal sampai 3 detik lebih lama dari tanpa
 Cloudflare. Pembaruan karena event realtime tidak terpengaruh (alamatnya diberi nomor revisi).
+
+> **Temuan di produksi (26 Nov 2026):** proxy Domainesia di depan `api.tournament.badminhub.my.id` **menimpa**
+> header itu menjadi `Cache-Control: no-store, no-cache, must-revalidate, max-age=0` (`X-Cache-Status: BYPASS`).
+> Selama itu terjadi, aturan Cloudflare "Use cache-control header if present" **tidak akan menyimpan apa pun**.
+> Sebelum memasang Cloudflare, tanyakan ke CS Domainesia: *"Kenapa header Cache-Control dari aplikasi Node.js di
+> subdomain api.tournament.badminhub.my.id diganti menjadi no-store, dan bisakah NGINX caching diaktifkan untuk
+> subdomain itu dengan menghormati header s-maxage dari aplikasi?"* Kalau Domainesia mengaktifkannya, cache
+> nginx mereka sendiri sudah menolong tanpa Cloudflare (halaman web di `tournament.badminhub.my.id` sudah
+> berstatus cache `MISS/HIT`, artinya fitur itu ada di akun ini).
 
 Langkah (lakukan **minimal 2–3 hari sebelum acara**, jangan di hari H):
 
