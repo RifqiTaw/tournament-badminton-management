@@ -51,6 +51,8 @@ const NOT_SAVED: Record<LiveProblem, string> = {
   unreachable: "Belum tersimpan: server tidak bisa dihubungi (koneksi lambat atau terputus).",
   server: "Belum tersimpan: server sedang bermasalah.",
   "rate-limited": "Belum tersimpan: server sedang sibuk. Tunggu beberapa detik lalu coba lagi.",
+  // Only public viewers are ever paused; the scorer's own routes never are.
+  paused: "Belum tersimpan: server sedang bermasalah.",
   disconnected: "Belum tersimpan.",
 };
 

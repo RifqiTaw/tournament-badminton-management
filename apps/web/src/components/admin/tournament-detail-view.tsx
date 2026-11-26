@@ -17,6 +17,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
+import { PublicLiveSwitch } from "@/components/admin/public-live-switch";
 import { TimeZoneSelect } from "@/components/admin/time-zone-select";
 import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
 import { PageHeading } from "@/components/page-heading";
@@ -495,6 +496,7 @@ export function TournamentDetailView({
               </p>
             </CardContent>
           </Card>
+          <PublicLiveSwitch tournamentId={tournamentId} />
         </div>
       </div>
     </>

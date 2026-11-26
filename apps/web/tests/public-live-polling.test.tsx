@@ -5,6 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider } from '@/components/auth/auth-provider';
 import { PublicMatches } from '@/components/public/public-views';
+import { backoffDelayMs } from '@/hooks/use-live-matches';
+import { ApiClientError } from '@/lib/api/client';
 import { publicApi } from '@/lib/api/public';
 
 // A signed-out visitor in polling mode: no realtime connection at all, on purpose.
@@ -38,17 +40,18 @@ function renderSchedule(matches: MatchSummary[]) {
     </AuthProvider>,
   );
 }
+const followed = (matches: MatchDetail[], pollSeconds: number | null = null) => ({ matches, pollSeconds });
 const comeBack = () => act(() => { window.dispatchEvent(new Event('focus')); });
 
 describe('public live scores without a realtime connection (polling mode)', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('reads every live match of the tournament in one request, with no "disconnected" banner', async () => {
-    const fetchLive = vi.spyOn(publicApi, 'live').mockResolvedValue([
+    const fetchLive = vi.spyOn(publicApi, 'followLive').mockResolvedValue(followed([
       match('match-1', 'court-1', 9, 11) as MatchDetail,
       match('match-2', 'court-2', 12, 21) as MatchDetail,
-    ]);
-    const fetchMatch = vi.spyOn(publicApi, 'match');
+    ]));
+    const fetchMatch = vi.spyOn(publicApi, 'followMatch');
     renderSchedule([match('match-1', 'court-1', 5, 10), match('match-2', 'court-2', 4, 20)]);
     comeBack();
     await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 12 poin', { exact: false }).length).toBeGreaterThan(0));
@@ -60,13 +63,91 @@ describe('public live scores without a realtime connection (polling mode)', () =
   });
 
   it('reads a match that left the live list once for its final score, then stops polling it', async () => {
-    vi.spyOn(publicApi, 'live').mockResolvedValue([match('match-2', 'court-2', 12, 21) as MatchDetail]);
-    const fetchMatch = vi.spyOn(publicApi, 'match').mockResolvedValue({ ...match('match-1', 'court-1', 21, 30, 'COMPLETED') } as MatchDetail);
+    vi.spyOn(publicApi, 'followLive').mockResolvedValue(followed([match('match-2', 'court-2', 12, 21) as MatchDetail]));
+    const fetchMatch = vi.spyOn(publicApi, 'followMatch').mockResolvedValue({ match: match('match-1', 'court-1', 21, 30, 'COMPLETED') as MatchDetail, pollSeconds: null });
     renderSchedule([match('match-1', 'court-1', 5, 10), match('match-2', 'court-2', 4, 20)]);
     comeBack();
     await waitFor(() => expect(fetchMatch).toHaveBeenCalledTimes(1));
     comeBack();
-    await waitFor(() => expect(publicApi.live).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(publicApi.followLive).toHaveBeenCalledTimes(2));
     expect(fetchMatch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('leaving a struggling server alone', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const busy = (retryAfter?: number) =>
+    new ApiClientError(429, { code: 'RATE_LIMITED', message: 'Terlalu banyak permintaan.', ...(retryAfter === undefined ? {} : { details: { retryAfter } }) }, 'request-1');
+
+  it('waits longer after each failure in a row, up to a minute, never sooner than the server asks', () => {
+    const none = () => 0;
+    expect([1, 2, 3, 4, 5, 9].map((failures) => backoffDelayMs(failures, new Error('500'), none))).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+    expect(backoffDelayMs(1, busy(30), none)).toBe(30_000);
+    expect(backoffDelayMs(1, busy(600), none)).toBe(60_000);
+    // Spread out: up to a quarter more, never less.
+    expect(backoffDelayMs(1, new Error('500'), () => 0.999)).toBeLessThanOrEqual(6_250);
+    expect(backoffDelayMs(1, new Error('500'), () => 0.999)).toBeGreaterThan(5_000);
+  });
+
+  it('asks nothing while paused after a "too many requests", then resumes and keeps the normal pace', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const fetchLive = vi.spyOn(publicApi, 'followLive')
+      .mockRejectedValueOnce(busy(30))
+      .mockResolvedValue(followed([match('match-1', 'court-1', 9, 11) as MatchDetail]));
+    renderSchedule([match('match-1', 'court-1', 5, 10)]);
+    comeBack();
+    await waitFor(() => expect(screen.getByText('Server sedang sibuk')).toBeInTheDocument());
+    expect(fetchLive).toHaveBeenCalledTimes(1);
+
+    now += 20_000; // still inside the 30s the server asked for
+    comeBack();
+    expect(fetchLive).toHaveBeenCalledTimes(1);
+
+    now += 20_000; // past it (even with the random extra)
+    comeBack();
+    await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 9 poin', { exact: false }).length).toBeGreaterThan(0));
+    expect(screen.queryByText('Server sedang sibuk')).not.toBeInTheDocument();
+
+    comeBack(); // success cleared the pause
+    await waitFor(() => expect(fetchLive).toHaveBeenCalledTimes(3));
+  });
+});
+
+describe("the organisers' emergency switch, as viewers see it", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const paused = () =>
+    new ApiClientError(503, { code: 'LIVE_PAUSED', message: 'Skor live dihentikan sementara oleh panitia.', details: { retryAfter: 60 } }, 'request-1');
+
+  it('says the organisers paused live scores (not a fault), asks nothing for a minute, then picks up again', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const fetchLive = vi
+      .spyOn(publicApi, 'followLive')
+      .mockRejectedValueOnce(paused())
+      .mockResolvedValue(followed([match('match-1', 'court-1', 9, 11) as MatchDetail]));
+    renderSchedule([match('match-1', 'court-1', 5, 10)]);
+    comeBack();
+    expect(await screen.findByText('Skor live dihentikan sementara oleh panitia')).toBeInTheDocument();
+    expect(screen.queryByText(/Server sedang/)).not.toBeInTheDocument();
+
+    now += 50_000;
+    comeBack();
+    expect(fetchLive).toHaveBeenCalledTimes(1);
+
+    now += 30_000;
+    comeBack();
+    await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 9 poin', { exact: false }).length).toBeGreaterThan(0));
+    expect(screen.queryByText('Skor live dihentikan sementara oleh panitia')).not.toBeInTheDocument();
+  });
+
+  it('polls at the slower pace the organisers asked for', async () => {
+    const every = vi.spyOn(window, 'setInterval');
+    vi.spyOn(publicApi, 'followLive').mockResolvedValue(followed([match('match-1', 'court-1', 9, 11) as MatchDetail], 30));
+    renderSchedule([match('match-1', 'court-1', 5, 10)]);
+    comeBack();
+    await waitFor(() => expect(every.mock.calls.some(([, delay]) => delay === 30_000)).toBe(true));
   });
 });

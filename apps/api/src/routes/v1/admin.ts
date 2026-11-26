@@ -54,12 +54,14 @@ import {
   upsertCommunityPlayerProfileRequestSchema,
   validateCategoryRequestSchema,
   withdrawTeamRequestSchema,
+  updatePublicLiveRequestSchema,
 } from '@tournament/contracts';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
+import type { PublicLiveService } from '../../application/public-live-service.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import { createScheduleImportService } from '../../application/schedule-import/schedule-import-service.js';
@@ -97,6 +99,7 @@ export function adminRoutes(
   users: UserService,
   directory: PlayerDirectoryService,
   tms: TmsSyncService,
+  publicLive: PublicLiveService,
 ) {
   const router = Router();
   const idem = idempotent(context);
@@ -228,6 +231,8 @@ export function adminRoutes(
   router.post('/tournaments/:id/schedule/auto/preview', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, false)));
   router.post('/tournaments/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, true)));
   // Match desk: call a waiting match to a court; that court's phone shows it at once.
+  router.get('/tournaments/:id/public-live', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await publicLive.get(String(request.params.id))));
+  router.put('/tournaments/:id/public-live', validate('params', idParams), validate('body', updatePublicLiveRequestSchema), tenant('tournament'), async (request, response) => success(response, await publicLive.update(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.get('/tournaments/:id/call-desk', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await matches.callDesk(String(request.params.id))));
   router.post('/matches/:id/call', validate('params', idParams), validate('body', callMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.call(String(request.params.id), request.body.courtId)));
   router.post('/matches/:id/uncall', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.uncall(String(request.params.id))));

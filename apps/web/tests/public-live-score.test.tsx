@@ -55,7 +55,7 @@ describe('public live score cards', () => {
   it('shows the current server beside the player in both list and grid and updates it live', async () => {
     const opening = { side: 'HOME' as const, playerIndex: 0, homeRight: 0, awayRight: 0 };
     const switched = { side: 'AWAY' as const, playerIndex: 0, homeRight: 0, awayRight: 0 };
-    vi.spyOn(publicApi, 'match').mockResolvedValue({ ...live, revision: 11, sets: [{ ...live.sets![0]!, serviceState: switched }] } as MatchDetail);
+    vi.spyOn(publicApi, 'followMatch').mockResolvedValue({ match: { ...live, revision: 11, sets: [{ ...live.sets![0]!, serviceState: switched }] } as MatchDetail, pollSeconds: null });
     renderSchedule([{ ...live, sets: [{ ...live.sets![0]!, serviceState: opening }] }]);
     expect(screen.getByLabelText('Alice sedang servis')).toBeInTheDocument();
     act(() => realtime.listeners.find((entry) => entry.id === 'category-1')!.listener(event(11)));
@@ -66,7 +66,7 @@ describe('public live score cards', () => {
 
   it('patches the changed card from the browser without waiting for a page refresh', async () => {
     const latest: MatchDetail = { ...live, revision: 11, sets: [{ setNumber: 1, homeScore: 17, awayScore: 17, status: 'IN_PROGRESS', winner: null }] } as MatchDetail;
-    const fetchMatch = vi.spyOn(publicApi, 'match').mockResolvedValue(latest);
+    const fetchMatch = vi.spyOn(publicApi, 'followMatch').mockResolvedValue({ match: latest, pollSeconds: null });
     renderSchedule([live]);
     expect(awayPoints()).toBeInTheDocument();
 
@@ -77,19 +77,22 @@ describe('public live score cards', () => {
   });
 
   it('refetches live matches when the screen comes back, and says when the server cannot be reached', async () => {
-    const fetchMatch = vi.spyOn(publicApi, 'match').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const fetchMatch = vi.spyOn(publicApi, 'followMatch').mockRejectedValue(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
     renderSchedule([live]);
     act(() => document.dispatchEvent(new Event('visibilitychange')));
     await waitFor(() => expect(fetchMatch).toHaveBeenCalledWith(expect.anything(), 'match-1'));
     expect(await screen.findByText('Server tidak bisa dihubungi')).toBeInTheDocument();
 
     fetchMatch.mockRejectedValue(new ApiClientError(503, { code: 'INTERNAL_ERROR', message: 'Gagal' } as never, 'request-1'));
+    now += 10_000; // after a failure the server is left alone for a few seconds
     act(() => window.dispatchEvent(new Event('focus')));
     expect(await screen.findByText('Server sedang bermasalah')).toBeInTheDocument();
   });
 
   it('ignores events the page already shows, and never lets an older answer overwrite a newer one', async () => {
-    const fetchMatch = vi.spyOn(publicApi, 'match').mockResolvedValue({ ...live, revision: 9 } as MatchDetail);
+    const fetchMatch = vi.spyOn(publicApi, 'followMatch').mockResolvedValue({ match: { ...live, revision: 9 } as MatchDetail, pollSeconds: null });
     renderSchedule([live]);
     act(() => realtime.listeners[0]!.listener(event(10)));
     expect(fetchMatch).not.toHaveBeenCalled();

@@ -384,6 +384,7 @@ the match is over — that is the engine's decision.
 | 422 | domain rule violation (e.g. `SET_NOT_WON`, `UNRESOLVED_TIE_BLOCKS_QUALIFICATION`) |
 | 429 | rate limited |
 | 500 | unexpected |
+| 503 | public live scores paused by the organisers (`LIVE_PAUSED`, with `Retry-After`) |
 
 The 409 / 422 split: **409 means "not now"** (the state forbids it), **422 means "not like that"**
 (the payload violates a rule).

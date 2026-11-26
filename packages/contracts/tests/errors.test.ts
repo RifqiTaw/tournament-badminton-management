@@ -92,7 +92,7 @@ describe('catalogue completeness and shape', () => {
   });
 
   it('uses only the statuses documented in api-design.md §7', () => {
-    const documented = new Set([400, 401, 403, 404, 409, 422, 429, 500]);
+    const documented = new Set([400, 401, 403, 404, 409, 422, 429, 500, 503]);
     for (const [code, mapping] of Object.entries(API_ERROR_CATALOGUE)) {
       expect(documented.has(mapping.status), `${code} -> ${mapping.status}`).toBe(true);
     }

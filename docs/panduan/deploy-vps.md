@@ -350,3 +350,81 @@ Untuk memakainya: `npm run deploy:build`, unggah ulang **kedua** file (`tourname
 seperti biasa, lalu restart kedua aplikasi di cPanel.
 
 Saat pindah ke VPS nanti, `.env.vps` sengaja tidak memakai mode polling: di VPS semua orang memakai WebSocket.
+
+---
+
+## Kalau hari H server kena 429 atau 500
+
+### Yang sudah otomatis
+
+Kalau server menjawab **429** (terlalu banyak permintaan), **5xx** (server error), atau tidak bisa
+dihubungi, halaman penonton **berhenti bertanya sebentar**. Jedanya 5 → 10 → 20 → 40 → 60 detik,
+naik setiap kali gagal berturut-turut. Jedanya juga tidak lebih pendek dari waktu tunggu yang diminta
+server (`Retry-After`), dan setiap penonton mendapat tambahan jeda acak supaya tidak kembali bersamaan.
+Begitu satu permintaan berhasil, jedanya kembali normal (tiap 5 detik). Selama jeda, penonton tetap
+melihat skor terakhir beserta keterangan "Server sedang sibuk / bermasalah" dan jam pembaruan terakhir.
+
+Wasit, meja, monitor, dan admin memakai jalur dan batas sendiri. Skor wasit tersimpan di HP dulu, jadi
+**skor resmi tidak hilang** walaupun server sempat error. Skor itu dikirim ulang otomatis.
+
+### Pastikan server bisa membedakan penonton (`TRUST_PROXY`)
+
+Batas permintaan dihitung **per alamat IP**. Kalau API berada di belakang proxy dan `TRUST_PROXY` tidak
+diisi, server melihat **semua penonton sebagai satu IP** (alamat proxy), sehingga semua penonton berbagi
+satu jatah. Satu penonton yang sedang menonton pertandingan live mengirim sekitar 12 permintaan per menit.
+Dengan `PUBLIC_RATE_LIMIT_PER_MINUTE=6000`, jatah bersama itu habis di sekitar **500 penonton**.
+
+| Tempat | `TRUST_PROXY` |
+|---|---|
+| VPS dengan nginx dari panduan ini | `1` (sudah diisi di `.env.vps`) |
+| Cloudflare (proxy oranye) → nginx → API | tetap `1`, **dan** nginx harus diajari membaca IP asli dari Cloudflare (`set_real_ip_from` untuk daftar IP Cloudflare + `real_ip_header CF-Connecting-IP;`). Tanpa itu semua penonton terlihat sebagai IP Cloudflare. |
+| Shared hosting (cPanel) | **kosongkan**. Proxy hosting tidak bisa dipercaya, jadi semua penonton memang berbagi satu jatah; naikkan `PUBLIC_RATE_LIMIT_PER_MINUTE` sesuai perkiraan penonton (penonton × 12, lalu dikali 2 untuk cadangan). |
+
+Jangan mengisi angka yang lebih besar dari jumlah proxy sebenarnya: pengunjung bisa memalsukan IP-nya
+untuk menghindari batas.
+
+**Cara cek** apakah penonton sudah dibedakan: jalankan perintah ini dari WiFi rumah, lalu dari HP yang
+memakai data seluler (atau minta teman), hampir bersamaan:
+
+```powershell
+curl.exe -s -D - -o NUL https://api.tournament.badminhub.my.id/api/v1/public/tournaments | findstr /i ratelimit-remaining
+```
+
+Kalau angkanya **turun bersambung** antar jaringan (misalnya 5998 lalu 5997), semua penonton masih
+berbagi satu jatah. Kalau masing-masing mulai dari angka tinggi sendiri, penonton sudah dibedakan.
+
+Catatan: penonton yang memakai **WiFi venue yang sama** biasanya keluar lewat satu IP publik. Mereka
+berbagi jatah satu IP; itu sebabnya batas publik sengaja dibuat besar.
+
+### Saklar darurat skor live penonton
+
+Di **Meja panggil** (dan di halaman detail turnamen) ada kartu **Saklar darurat skor live penonton**:
+
+| Pilihan | Penonton | Beban ke server |
+|---|---|---|
+| **Normal** | Skor diperbarui tiap 5 detik | Biasa |
+| **Hemat** | Skor diperbarui tiap 30 detik | Sekitar 6× lebih ringan |
+| **Hentikan** | Tampil "Skor live dihentikan sementara oleh panitia"; jadwal dan bagan tetap bisa dibuka | Hampir nol: dijawab dari memori tanpa membuka database, penonton hanya mengecek sekali per menit |
+
+- Pilih **Selama** (15, 30, atau 60 menit) sebelum menekan **Hemat**/**Hentikan** supaya kembali normal sendiri.
+  Bawaannya "sampai dibuka lagi".
+- Berlaku untuk penonton yang sedang membuka halaman, tanpa perlu memuat ulang (paling lama sekitar satu menit).
+- Wasit, meja, monitor lapangan, dan admin **tidak terpengaruh**.
+- Setiap perubahan tercatat di audit log.
+
+**Pemilik server** juga bisa menghentikan atau memperlambat skor live **semua turnamen** sekaligus lewat
+`.env` API: `PUBLIC_LIVE_MODE=PAUSED` (atau `SLOW`), lalu restart API. Penonton mendapat yang paling ketat dari
+saklar server dan saklar turnamen. Kosongkan lagi lalu restart untuk kembali normal.
+
+### Langkah saat terjadi
+
+1. **Pastikan wasit dan meja tetap bisa input skor.** Itu yang penting; penonton boleh tertinggal sebentar.
+   Kalau server mulai lambat, tekan **Hemat**; kalau wasit sudah ikut gagal menyimpan, tekan **Hentikan**.
+2. **Lihat jenis errornya** di log API (`pm2 logs tournament-api --lines 100` di VPS, atau log aplikasi di cPanel).
+   - **Banyak 429 (`RATE_LIMITED`)**: naikkan `PUBLIC_RATE_LIMIT_PER_MINUTE` di `.env` API (misalnya ke `20000`), lalu
+     restart API saja (`pm2 restart tournament-api`). Tidak perlu build ulang. Data tidak hilang.
+   - **Banyak 500/502/503**: server kehabisan tenaga (CPU, memori, atau koneksi database). Cek `pm2 monit` / `htop`.
+     Kalau penuh terus, naikkan paket VPS. Di shared hosting, jalan cepatnya adalah saklar darurat (**Hentikan**)
+     dan menampilkan skor di layar monitor venue.
+3. **Setelah turnamen**, jalankan uji beban (Langkah 11) dengan jumlah penonton yang terlihat di hari H,
+   supaya turnamen berikutnya sudah tahu batasnya.
