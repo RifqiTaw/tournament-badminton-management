@@ -81,3 +81,21 @@ export const REALTIME_UNSUBSCRIBE_EVENT = 'room:unsubscribe' as const;
 export function realtimeRoomName(subscription: RealtimeSubscription): string {
   return `${subscription.scope.toLowerCase()}:${subscription.id}`;
 }
+
+/**
+ * The answer to a signed-in screen that follows changes by asking, instead of holding a
+ * realtime connection: the change events it has not seen yet, the same ones the socket
+ * would have delivered.
+ *
+ * `reset` means the screen may have missed some (the server restarted, or the screen was
+ * away longer than the server remembers): reload what is shown, as after a reconnect.
+ */
+export const realtimePulseSchema = z.object({
+  /** Changes with every server start; a cursor from another boot is not comparable. */
+  boot: z.string().min(1),
+  /** The newest event so far: send it back as `after` next time. */
+  seq: z.number().int().min(0),
+  reset: z.boolean(),
+  events: z.array(realtimeChangeEventSchema),
+});
+export type RealtimePulse = z.infer<typeof realtimePulseSchema>;

@@ -39,6 +39,7 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { createApp } from '../../src/app.js';
 import { createApplicationContext } from '../../src/application/context.js';
+import { createRealtimeFeed } from '../../src/realtime/feed.js';
 import type { ApiConfig } from '../../src/config.js';
 import { tmsEventSchema, type TmsClient } from '../../src/integrations/tms-client.js';
 import { buildXlsx, ORDER_OF_PLAY_HEADER } from '../support/xlsx-fixture.js';
@@ -3047,6 +3048,27 @@ describe('public live emergency switch', () => {
     expect(audit.length).toBe(3);
   });
 
+  it('lets a CDN keep successful public answers for a few seconds, and nothing else', async () => {
+    const { headers, slug, tournamentId, matchId, setMode } = await fixture();
+    const live = await request(app).get(`/api/v1/public/tournaments/${slug}/live`);
+    expect(live.status).toBe(200);
+    expect(live.headers['cache-control']).toBe('public, max-age=0, s-maxage=3');
+    // Named even for a caller that sent no Origin, so a CDN copy fetched by a monitor still works for browsers.
+    expect(live.headers['access-control-allow-origin']).toBe('http://localhost:3000');
+    expect(live.headers['access-control-allow-credentials']).toBe('true');
+    expect(live.headers.vary).toMatch(/Origin/);
+    expect((await request(app).get(`/api/v1/public/matches/${matchId}?live=1&rev=7`)).headers['cache-control']).toBe('public, max-age=0, s-maxage=3');
+
+    expect((await request(app).get('/api/v1/public/tournaments/no-such-slug/live')).headers['cache-control']).toBe('no-store');
+    await setMode({ mode: 'PAUSED' });
+    const paused = await request(app).get(`/api/v1/public/tournaments/${slug}/live`);
+    expect(paused.status).toBe(503);
+    expect(paused.headers['cache-control']).toBe('no-store');
+    // Signed-in routes are never cacheable by shared caches.
+    const admin = await request(app).get(`/api/v1/admin/tournaments/${tournamentId}`).set(headers);
+    expect(admin.headers['cache-control'] ?? '').not.toMatch(/public|s-maxage/);
+  });
+
   it('goes back to normal by itself once the chosen time has passed', async () => {
     const { tournamentId, slug, setMode, headers } = await fixture();
     await setMode({ mode: 'PAUSED', minutes: 15 });
@@ -3070,5 +3092,45 @@ describe('public live emergency switch', () => {
     const headers = bearer((await login(stranger.email, stranger.password)).token);
     expect((await request(app).put(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers).send({ mode: 'PAUSED' })).status).toBe(403);
     expect((await request(app).put(`/api/v1/admin/tournaments/${tournamentId}/public-live`).send({ mode: 'PAUSED' })).status).toBe(401);
+  });
+});
+
+describe('realtime pulse (screens that ask instead of holding a connection)', () => {
+  async function owner(label: string) {
+    const admin = await seedMember('ADMIN', `${label}-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const created = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: label, slug: `${label}-${randomUUID().slice(0, 8)}`, communityId: admin.communityId });
+    return { headers, tournamentId: created.body.data.id as string };
+  }
+  const changed = (tournamentId: string) => ({ version: 1 as const, type: 'tournament.changed' as const, tournamentId, occurredAt: new Date().toISOString() });
+
+  it('hands each signed-in person only the changes of tournaments they may follow', async () => {
+    const feed = createRealtimeFeed();
+    const pulseApp = createApp(createApplicationContext(config, connection.db, connection), { realtimeFeed: feed });
+    const mine = await owner('mine');
+    const theirs = await owner('theirs');
+
+    expect((await request(pulseApp).get('/api/v1/realtime/pulse')).status).toBe(401);
+
+    const first = await request(pulseApp).get('/api/v1/realtime/pulse').set(mine.headers);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data).toMatchObject({ seq: 0, reset: false, events: [] });
+    const boot = first.body.data.boot as string;
+
+    feed.push(changed(mine.tournamentId));
+    feed.push(changed(theirs.tournamentId));
+    feed.push(changed(mine.tournamentId));
+
+    const seen = await request(pulseApp).get(`/api/v1/realtime/pulse?after=0&boot=${boot}`).set(mine.headers);
+    expect(seen.body.data).toMatchObject({ seq: 3, reset: false });
+    expect(seen.body.data.events.map((event: { tournamentId: string }) => event.tournamentId)).toEqual([mine.tournamentId, mine.tournamentId]);
+
+    const other = await request(pulseApp).get(`/api/v1/realtime/pulse?after=0&boot=${boot}`).set(theirs.headers);
+    expect(other.body.data.events.map((event: { tournamentId: string }) => event.tournamentId)).toEqual([theirs.tournamentId]);
+
+    // Nothing new, then a screen from before a server restart is told to reload.
+    expect((await request(pulseApp).get(`/api/v1/realtime/pulse?after=3&boot=${boot}`).set(mine.headers)).body.data).toMatchObject({ reset: false, events: [] });
+    expect((await request(pulseApp).get('/api/v1/realtime/pulse?after=3&boot=old-run').set(mine.headers)).body.data).toMatchObject({ reset: true, events: [] });
+    expect((await request(pulseApp).get('/api/v1/realtime/pulse?after=abc').set(mine.headers)).status).toBe(400);
   });
 });

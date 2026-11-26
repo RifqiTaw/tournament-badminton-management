@@ -416,6 +416,62 @@ Di **Meja panggil** (dan di halaman detail turnamen) ada kartu **Saklar darurat 
 `.env` API: `PUBLIC_LIVE_MODE=PAUSED` (atau `SLOW`), lalu restart API. Penonton mendapat yang paling ketat dari
 saklar server dan saklar turnamen. Kosongkan lagi lalu restart untuk kembali normal.
 
+### Batas "Entry Processes" di shared hosting (20 slot)
+
+Di cPanel → **Resource Usage**, baris **Entry Processes** menunjukkan berapa permintaan yang diproses
+**bersamaan** oleh akun hosting. Batasnya **20**, dibagi untuk semua situs di akun itu. Kalau penuh, permintaan
+berikutnya ditolak dengan 503/508.
+
+**Hasil pengukuran** (sambungan realtime ke API produksi, dibuka lalu ditutup):
+
+| Sambungan realtime terbuka | Entry Processes |
+|---|---|
+| 0 | 2–3 |
+| 4 | 6 |
+| 8 | 9–10 |
+| ditutup semua | 1 |
+
+Jadi **setiap sambungan realtime yang terbuka menahan 1 slot terus-menerus**.
+
+**Pembagian yang dipakai** (`NEXT_PUBLIC_ADMIN_LIVE=polling`, sudah diisi di `.env.production`):
+- **HP wasit dan monitor lapangan tetap realtime penuh**, tanpa tunda. Hanya halaman `/scorer` dan `/monitor` yang menahan sambungan.
+- **Layar admin (meja panggil, jadwal, bagan, dst.) tidak menahan slot.** Tiap tab bertanya ke server tiap 2 detik
+  "ada perubahan apa sejak nomor sekian?" (satu permintaan kecil yang dijawab dari memori, selesai dalam beberapa
+  milidetik), lalu memuat ulang data hanya kalau memang ada perubahan. Jadi tampilan di laptop meja tertunda
+  paling lama sekitar 2 detik; panggilan ke HP wasit dan skor di monitor tidak ikut tertunda, karena memakai
+  sambungan masing-masing.
+- Berapa pun tab admin yang dibuka, tidak ada slot tambahan.
+
+Contoh hari H: 4 HP wasit + 1 monitor = **5 slot**, ditambah 2–3 slot dasar, jadi terpakai **±8 dari 20** dan
+sisa **±12 slot** untuk penonton, halaman yang dibuka, dan simpan skor.
+
+- **Satu monitor yang menampilkan 4 lapangan = 1 tab = 1 slot.** Empat monitor di empat perangkat = 4 slot.
+- Tutup tab wasit dan monitor yang tidak dipakai.
+- Setelah menaikkan versi, ukur ulang: buka halaman admin dan wasit seperti hari H lalu lihat **Entry Processes** di Resource Usage.
+- Penonton biasa **tidak** menahan slot (mereka polling, tiap permintaan selesai dalam beberapa milidetik),
+  tetapi permintaan mereka tetap berebut sisa slot saat sangat ramai. Di situlah **Hemat/Hentikan** dan Cloudflare membantu.
+
+### Cloudflare di depan domain (opsional, belum diuji di domain ini)
+
+API sudah mengirim header `Cache-Control: public, max-age=0, s-maxage=3` pada jawaban publik yang berhasil
+(dan `no-store` untuk semua jawaban gagal, termasuk "live dihentikan"). Dengan Cloudflare, jawaban yang sama
+dipakai ulang selama 3 detik untuk semua penonton **tanpa menyentuh hosting**, jadi tidak memakai slot.
+Hasilnya paling besar kalau penonton ratusan. Jawaban data bisa tertinggal sampai 3 detik lebih lama dari tanpa
+Cloudflare. Pembaruan karena event realtime tidak terpengaruh (alamatnya diberi nomor revisi).
+
+Langkah (lakukan **minimal 2–3 hari sebelum acara**, jangan di hari H):
+
+1. Daftar Cloudflare (paket gratis) dan tambahkan domain `badminhub.my.id`. Cloudflare menyalin record DNS yang ada.
+   **Periksa semuanya**, terutama record email (`MX`, `mail`, SPF/DKIM): biarkan berstatus **DNS only** (awan abu-abu).
+2. Di Domainesia, ganti **nameserver** domain ke dua nameserver yang diberikan Cloudflare.
+3. Di Cloudflare → **SSL/TLS**, pilih mode **Full (strict)**.
+4. Di **Caching → Cache Rules**, buat aturan: *Hostname* sama dengan `api.tournament.badminhub.my.id` **dan** *URI Path*
+   diawali `/api/v1/public/` → **Eligible for cache**, *Edge TTL*: **Use cache-control header if present, bypass cache if not**.
+5. Cek: `curl.exe -sI "https://api.tournament.badminhub.my.id/api/v1/public/tournaments"`. Panggil dua kali; yang kedua
+   harus memuat `cf-cache-status: HIT`.
+
+Kalau ada yang aneh, matikan awan oranye (jadi DNS only) di Cloudflare untuk kembali seperti semula.
+
 ### Langkah saat terjadi
 
 1. **Pastikan wasit dan meja tetap bisa input skor.** Itu yang penting; penonton boleh tertinggal sebentar.

@@ -15,6 +15,7 @@ import { createAuthService } from './application/auth-service.js';
 import { createApplicationContext } from './application/context.js';
 import { loadConfig } from './config.js';
 import { createPublicCache, invalidatingPublisher } from './middleware/public-cache.js';
+import { createRealtimeFeed } from './realtime/feed.js';
 import { createRealtimeServer, createSocketRealtimePublisher } from './realtime/server.js';
 
 // Socket.IO's long-polling transport has known request/response races (e.g. a poll
@@ -37,9 +38,11 @@ const baseContext = createApplicationContext(config, connection.db, connection);
 const io = createRealtimeServer(baseContext, createAuthService(baseContext));
 // Public GETs are answered from a 3-second memory; every realtime publication empties it first.
 const publicCache = createPublicCache();
-const realtime = invalidatingPublisher(createSocketRealtimePublisher(io, baseContext), publicCache.invalidate);
+// Signed-in screens that follow changes by asking (not by holding a connection) read this.
+const realtimeFeed = createRealtimeFeed();
+const realtime = invalidatingPublisher(createSocketRealtimePublisher(io, baseContext, realtimeFeed), publicCache.invalidate);
 const context = createApplicationContext(config, connection.db, connection, realtime);
-const app = createApp(context, { publicCache });
+const app = createApp(context, { publicCache, realtimeFeed });
 // Express must be attached before Socket.IO attaches, so engine.io captures it as the
 // fallback handler for every path that isn't its own (see realtime/server.ts).
 httpServer.on('request', app);

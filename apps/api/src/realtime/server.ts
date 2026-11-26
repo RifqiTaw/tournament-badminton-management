@@ -16,6 +16,7 @@ import { Server } from 'socket.io';
 import type { AuthService } from '../application/auth-service.js';
 import type { ApplicationContext, Principal } from '../application/context.js';
 import type { RealtimePublisher } from '../application/realtime-publisher.js';
+import type { RealtimeFeed } from './feed.js';
 import { getMembershipRole, resolveCommunityId } from '../application/tenant-access.js';
 
 interface ClientToServerEvents {
@@ -84,6 +85,11 @@ async function canSubscribe(
     where: (table, operators) => operators.eq(table.id, scope.tournamentId),
   });
   return tournament?.publishedAt !== null && tournament?.publishedAt !== undefined ? 'ALLOWED' : 'FORBIDDEN';
+}
+
+/** Whether this person may follow a tournament's changes (a member of its community, or it is published). */
+export async function mayFollowTournament(context: ApplicationContext, principal: Principal | null, tournamentId: string): Promise<boolean> {
+  return (await canSubscribe(context, principal, { scope: 'TOURNAMENT', id: tournamentId })) === 'ALLOWED';
 }
 
 function rejected(code: 'FORBIDDEN' | 'NOT_FOUND' | 'INVALID_SUBSCRIPTION', message: string): RealtimeSubscriptionAck {
@@ -159,6 +165,8 @@ export function createRealtimeServer(
 export function createSocketRealtimePublisher(
   io: RealtimeServer,
   context: Pick<ApplicationContext, 'db' | 'now'>,
+  /** Also records every event, for screens that ask for changes instead of holding a connection. */
+  feed?: RealtimeFeed,
 ): RealtimePublisher {
   const safely = async (publish: () => Promise<void>): Promise<void> => {
     try {
@@ -177,6 +185,7 @@ export function createSocketRealtimePublisher(
         occurredAt: context.now().toISOString(),
       };
       io.to(realtimeRoomName({ scope: 'TOURNAMENT', id: tournamentId })).emit(REALTIME_CHANGE_EVENT, event);
+      feed?.push(event);
     }),
     categoryChanged: (categoryId) => safely(async () => {
       const category = await context.db.query.tournamentCategories.findFirst({
@@ -193,6 +202,7 @@ export function createSocketRealtimePublisher(
       io.to(realtimeRoomName({ scope: 'TOURNAMENT', id: category.tournamentId }))
         .to(realtimeRoomName({ scope: 'CATEGORY', id: categoryId }))
         .emit(REALTIME_CHANGE_EVENT, event);
+      feed?.push(event);
     }),
     matchChanged: (matchId) => safely(async () => {
       const match = await context.db.query.matches.findFirst({
@@ -232,6 +242,7 @@ export function createSocketRealtimePublisher(
         .to(realtimeRoomName({ scope: 'CATEGORY', id: match.categoryId }))
         .to(realtimeRoomName({ scope: 'MATCH', id: matchId }))
         .emit(REALTIME_CHANGE_EVENT, event);
+      feed?.push(event);
     }),
   };
 }

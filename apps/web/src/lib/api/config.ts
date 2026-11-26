@@ -30,6 +30,16 @@ export function getPublicLiveMode(): 'socket' | 'polling' {
 }
 
 /**
+ * How signed-in staff on the admin screens (match desk, schedule, brackets, ...) follow
+ * changes. `socket` (default): a realtime connection per open tab. `polling`: one tiny
+ * request every couple of seconds instead, so they do not hold a slot of a host that limits
+ * concurrent requests. Referee and court-monitor screens keep their connection either way.
+ */
+export function getAdminLiveMode(): 'socket' | 'polling' {
+  return process.env.NEXT_PUBLIC_ADMIN_LIVE === 'polling' ? 'polling' : 'socket';
+}
+
+/**
  * Where visitors' browsers read live scores from. Defaults to the same address as the
  * rest of the API; pointing it straight at the API host skips the web server's proxy.
  */

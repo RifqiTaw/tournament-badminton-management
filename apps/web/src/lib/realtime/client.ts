@@ -5,6 +5,7 @@ import {
   realtimeChangeEventSchema,
   realtimeRoomName,
   type RealtimeChangeEvent,
+  type RealtimePulse,
   type RealtimeSubscription,
   type RealtimeSubscriptionAck,
 } from '@tournament/contracts';
@@ -25,6 +26,14 @@ interface ClientEvents {
 type RealtimeSocket = Socket<ServerEvents, ClientEvents>;
 type Listener = (event: RealtimeChangeEvent) => void;
 type Status = 'connected' | 'disconnected';
+
+/** Asks the server what changed after `cursor` (null: just report where things stand). */
+export type PulseFetcher = (cursor: { boot: string; seq: number } | null) => Promise<RealtimePulse>;
+
+/** How often a screen without a connection asks; each ask is one tiny request. */
+export const PULSE_INTERVAL_MS = 2_000;
+/** The longest wait between asks while the server cannot be reached. */
+const PULSE_MAX_BACKOFF_MS = 15_000;
 
 interface SubscriptionEntry {
   subscription: RealtimeSubscription;
@@ -49,12 +58,7 @@ export class RealtimeClient {
     this.socket = socketFactory(origin, { path, autoConnect: false, auth: {} });
     this.socket.on(REALTIME_CHANGE_EVENT, (candidate) => {
       const parsed = realtimeChangeEventSchema.safeParse(candidate);
-      if (!parsed.success) return;
-      for (const entry of this.subscriptions.values()) {
-        if (eventMatches(entry.subscription, parsed.data)) {
-          for (const listener of entry.listeners) listener(parsed.data);
-        }
-      }
+      if (parsed.success) this.dispatch(parsed.data);
     });
     this.socket.on('connect', () => {
       for (const entry of this.subscriptions.values()) this.join(entry.subscription);
@@ -64,6 +68,76 @@ export class RealtimeClient {
     });
     this.socket.on('disconnect', () => this.emitStatus('disconnected'));
     this.socket.on('connect_error', () => this.emitStatus('disconnected'));
+  }
+
+  private dispatch(event: RealtimeChangeEvent): void {
+    for (const entry of this.subscriptions.values()) {
+      if (eventMatches(entry.subscription, event)) {
+        for (const listener of entry.listeners) listener(event);
+      }
+    }
+  }
+
+  private pulseStop: (() => void) | null = null;
+
+  /**
+   * Follows changes by asking every couple of seconds instead of holding a connection (a
+   * host that limits concurrent requests counts every open connection against it). The
+   * events reach the same listeners as socket events do. Paused while the tab is hidden;
+   * on return it catches up on everything since, or asks the screens to reload if that is
+   * more than the server remembers.
+   */
+  startPulse(fetchPulse: PulseFetcher, intervalMs = PULSE_INTERVAL_MS): void {
+    this.stopPulse();
+    let cursor: { boot: string; seq: number } | null = null;
+    let running = true;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const tick = async (): Promise<void> => {
+      let wait = intervalMs;
+      const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      if (!hidden) {
+        try {
+          const pulse = await fetchPulse(cursor);
+          if (!running) return;
+          cursor = { boot: pulse.boot, seq: pulse.seq };
+          failures = 0;
+          for (const event of pulse.events) this.dispatch(event);
+          if (pulse.reset) for (const listener of this.reconnectListeners) listener();
+          this.emitStatus('connected');
+        } catch {
+          if (!running) return;
+          failures += 1;
+          wait = Math.min(PULSE_MAX_BACKOFF_MS, intervalMs * 2 ** failures);
+          this.emitStatus('disconnected');
+        }
+      }
+      if (running) timer = setTimeout(() => void tick(), wait);
+    };
+    const returned = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'hidden') return;
+      clearTimeout(timer);
+      void tick();
+    };
+
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', returned);
+    this.pulseStop = () => {
+      running = false;
+      clearTimeout(timer);
+      if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', returned);
+    };
+    void tick();
+  }
+
+  /** Lets go of the connection only (a screen that asks instead keeps asking). */
+  releaseSocket(): void {
+    this.socket.disconnect();
+  }
+
+  stopPulse(): void {
+    this.pulseStop?.();
+    this.pulseStop = null;
   }
 
   connect(accessToken: string | null): void {
@@ -109,6 +183,7 @@ export class RealtimeClient {
   }
 
   disconnect(): void {
+    this.stopPulse();
     this.socket.disconnect();
   }
 

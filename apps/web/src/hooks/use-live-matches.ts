@@ -159,7 +159,7 @@ export function useLiveMatches({
     if (revision > (newest.current.get(id) ?? -1)) newest.current.set(id, revision);
   }
 
-  const load = useRef<(id: string) => void>(() => undefined);
+  const load = useRef<(id: string, revision?: number) => void>(() => undefined);
   const refresh = useRef<() => void>(() => undefined);
   useEffect(() => {
     let active = true;
@@ -191,15 +191,14 @@ export function useLiveMatches({
       setOrganiserPollMs(pollSeconds === null ? 0 : pollSeconds * 1000);
     };
 
-    load.current = (id: string) => {
+    load.current = (id: string, revision?: number) => {
       // One request per match at a time; anything arriving meanwhile triggers one more.
       if (inFlight.current.has(id)) {
         inFlight.current.set(id, true);
         return;
       }
       inFlight.current.set(id, false);
-      void publicApi
-        .followMatch(client, id)
+      void (revision === undefined ? publicApi.followMatch(client, id) : publicApi.followMatch(client, id, revision))
         .then(({ match, pollSeconds }) => {
           if (!active) return;
           fresh(pollSeconds);
@@ -264,7 +263,7 @@ export function useLiveMatches({
         if (event.revision <= (newest.current.get(event.matchId) ?? -1)) return;
         newest.current.set(event.matchId, event.revision);
         finished.current.delete(event.matchId);
-        load.current(event.matchId);
+        load.current(event.matchId, event.revision);
       }),
     );
     return () => {
