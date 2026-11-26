@@ -1375,7 +1375,10 @@ export function PublicMatches({
             .join(" "),
         }))}
       >
-        {visible.map((match, index) => (
+        {/* Only the compact view shows these server-rendered cards; the full view draws its
+            list and grid from `entries`. Rendering them anyway sent every card a second
+            time in the page payload (about 8 KB per match) for nothing. */}
+        {compact && visible.map((match, index) => (
           <div
             key={match.id}
             style={{ animationDelay: `${Math.min(index, 5) * 60}ms` }}
