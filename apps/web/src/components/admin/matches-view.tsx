@@ -1,9 +1,11 @@
 "use client";
 
-import type { MatchSummary } from "@tournament/contracts";
+import { resolveTimeZone, type MatchSummary } from "@tournament/contracts";
 import {
   ArrowUpRight,
   CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   FileSpreadsheet,
   MapPin,
@@ -12,11 +14,11 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { AutoSchedulePanel } from "@/components/admin/auto-schedule-panel";
 import { DownloadLink } from "@/components/admin/download-link";
-import { ResultsExport } from "@/components/admin/results-export";
+import { defaultDay, matchDays, ResultsExport } from "@/components/admin/results-export";
 import { errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
@@ -38,8 +40,15 @@ import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import type { ApiClient } from "@/lib/api/client";
+import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
 import { isTie, scoreOf } from "@/lib/team-tie";
+
+/** Rows per page of the match table. */
+const PAGE_SIZE = 25;
+/** Day filter values besides a day key (YYYY-MM-DD). */
+const ALL_DAYS = "all";
+const UNSCHEDULED = "none";
 
 export interface MatchLookups {
   readonly tournamentId: string;
@@ -87,6 +96,8 @@ export function MatchesView() {
   const categoryId = searchParams.get("categoryId") ?? undefined;
   const [status, setStatus] = useState("");
   const [shownCategory, setShownCategory] = useState("");
+  // `?day=` (e.g. from a finished import) opens that day; null until someone picks one.
+  const [chosenDay, setChosenDay] = useState<string | null>(searchParams.get("day"));
   const hasFilter = tournamentId !== undefined || categoryId !== undefined;
   const resource = useAdminResource(async () => {
     if (!hasFilter) return null;
@@ -100,8 +111,21 @@ export function MatchesView() {
         .then((result) => result.data),
       loadMatchLookups(api, { tournamentId, categoryId }),
     ]);
-    return { matches, lookups };
+    const tournament = lookups ? await adminApi.tournaments.get(api, lookups.tournamentId) : null;
+    return { matches, lookups, tournament };
   }, [api, tournamentId, categoryId, status, hasFilter]);
+  const timeZone = resolveTimeZone(resource.data?.tournament?.timezone);
+  const days = resource.data ? matchDays(resource.data.matches, timeZone) : [];
+  const autoDay = defaultDay(days, dayKeyOf(new Date().toISOString(), timeZone));
+  // ALL_DAYS shows everything; a day with no match left (another status filter) falls back.
+  const day = chosenDay === ALL_DAYS ? ALL_DAYS : chosenDay !== null && (days.includes(chosenDay) || chosenDay === UNSCHEDULED) ? chosenDay : autoDay ?? ALL_DAYS;
+  const shown = (resource.data?.matches ?? []).filter(
+    (match) =>
+      (!shownCategory || match.categoryId === shownCategory) &&
+      (day === ALL_DAYS ||
+        (day === UNSCHEDULED ? match.scheduledAt === null : match.scheduledAt !== null && dayKeyOf(match.scheduledAt, timeZone) === day)),
+  );
+  const unscheduled = (resource.data?.matches ?? []).some((match) => match.scheduledAt === null);
   const subscription =
     categoryId === undefined
       ? tournamentId === undefined
@@ -155,12 +179,14 @@ export function MatchesView() {
           </div>
         </div>
       ) : null}
-      {resource.data?.lookups ? (
+      {resource.data?.lookups && days.length > 0 ? (
         <div className="mb-4">
           <ResultsExport
             matches={resource.data.matches}
             lookups={resource.data.lookups}
-            tournamentId={resource.data.lookups.tournamentId}
+            day={day === ALL_DAYS || day === UNSCHEDULED ? null : day}
+            timeZone={timeZone}
+            tournamentName={resource.data.tournament?.name ?? "turnamen"}
           />
         </div>
       ) : null}
@@ -170,7 +196,22 @@ export function MatchesView() {
           onSaved={() => void resource.reload()}
         />
       ) : null}
-      <div className="mb-5 grid max-w-xl gap-4 sm:grid-cols-2">
+      <div className="mb-5 grid max-w-3xl gap-4 sm:grid-cols-3">
+        <Field label="Hari">
+          <select
+            className={selectClassName}
+            value={day}
+            onChange={(event) => setChosenDay(event.target.value)}
+          >
+            <option value={ALL_DAYS}>Semua hari</option>
+            {days.map((key) => (
+              <option key={key} value={key}>
+                {longDay(key)}
+              </option>
+            ))}
+            {unscheduled ? <option value={UNSCHEDULED}>Belum dijadwalkan</option> : null}
+          </select>
+        </Field>
         {categoryId === undefined ? (
           <Field label="Filter kategori">
             <select
@@ -210,18 +251,19 @@ export function MatchesView() {
         ) : (
           <LoadingState label="Memuat pertandingan…" />
         )
-      ) : resource.data.matches.length === 0 ? (
-        <EmptyState title="Tidak ada pertandingan" />
+      ) : shown.length === 0 ? (
+        <EmptyState
+          title="Tidak ada pertandingan"
+          description={resource.data.matches.length > 0 ? "Tidak ada yang cocok dengan filter ini. Coba hari, kategori, atau status lain." : undefined}
+        />
       ) : (
+        // A new filter starts again from the first page.
         <MatchTable
-          matches={
-            shownCategory
-              ? resource.data.matches.filter(
-                  (match) => match.categoryId === shownCategory,
-                )
-              : resource.data.matches
-          }
+          key={`${day}|${shownCategory}|${status}`}
+          matches={shown}
           lookups={resource.data.lookups}
+          timeZone={timeZone}
+          showDate={day === ALL_DAYS}
         />
       )}
     </>
@@ -231,10 +273,17 @@ export function MatchesView() {
 function MatchTable({
   matches,
   lookups,
+  timeZone,
+  showDate,
 }: {
   matches: MatchSummary[];
   lookups: MatchLookups | null;
+  timeZone: string;
+  /** Every day is listed: say which day each match is on. */
+  showDate: boolean;
 }) {
+  const [page, setPage] = useState(0);
+  const top = useRef<HTMLDivElement>(null);
   const team = (id: string | null) =>
     id === null
       ? "Belum ditentukan"
@@ -251,7 +300,15 @@ function MatchTable({
         (categoryOrder.get(b.categoryId) ?? 999) ||
       (a.matchNumber ?? 0) - (b.matchNumber ?? 0),
   );
+  const pageCount = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const current = Math.min(page, pageCount - 1);
+  const rows = sorted.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
+  const goTo = (next: number) => {
+    setPage(next);
+    top.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
+  };
   return (
+    <div ref={top} className="scroll-mt-4">
     <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 bg-gradient-to-br from-brand-50 via-white to-slate-50 p-5 sm:p-6">
         <div className="flex items-start gap-3">
@@ -284,7 +341,7 @@ function MatchTable({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {sorted.map((match) => (
+            {rows.map((match) => (
               <TableRow
                 key={match.id}
                 className={
@@ -359,25 +416,21 @@ function MatchTable({
                 <TableCell className="min-w-44">
                   {match.scheduledAt ? (
                     <div className="space-y-1.5">
-                      <p className="flex items-center gap-2 text-xs text-slate-500">
-                        <CalendarDays
-                          aria-hidden="true"
-                          className="size-3.5 shrink-0"
-                        />
-                        {new Date(match.scheduledAt).toLocaleDateString(
-                          "id-ID",
-                          { day: "numeric", month: "short", year: "numeric" },
-                        )}
-                      </p>
+                      {showDate ? (
+                        <p className="flex items-center gap-2 text-xs text-slate-500">
+                          <CalendarDays
+                            aria-hidden="true"
+                            className="size-3.5 shrink-0"
+                          />
+                          {longDay(dayKeyOf(match.scheduledAt, timeZone))}
+                        </p>
+                      ) : null}
                       <p className="flex items-center gap-2 font-semibold tabular-nums text-slate-900">
                         <Clock3
                           aria-hidden="true"
                           className="size-3.5 shrink-0 text-slate-400"
                         />
-                        {new Date(match.scheduledAt).toLocaleTimeString(
-                          "id-ID",
-                          { hour: "2-digit", minute: "2-digit" },
-                        )}
+                        {timeOf(match.scheduledAt, timeZone)} {zoneLabel(timeZone)}
                       </p>
                     </div>
                   ) : (
@@ -412,8 +465,42 @@ function MatchTable({
         <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:hidden">
           Geser tabel untuk melihat jadwal dan tombol kelola.
         </p>
+        {pageCount > 1 ? (
+          <nav
+            aria-label="Halaman daftar pertandingan"
+            className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 px-5 py-3 text-sm"
+          >
+            <p className="text-xs text-slate-500">
+              Menampilkan {current * PAGE_SIZE + 1}–{current * PAGE_SIZE + rows.length} dari {sorted.length} pertandingan
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={current === 0}
+                onClick={() => goTo(current - 1)}
+              >
+                <ChevronLeft aria-hidden="true" className="size-4" />
+                Sebelumnya
+              </Button>
+              <span className="text-xs tabular-nums text-slate-600">
+                Halaman {current + 1} dari {pageCount}
+              </span>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={current >= pageCount - 1}
+                onClick={() => goTo(current + 1)}
+              >
+                Berikutnya
+                <ChevronRight aria-hidden="true" className="size-4" />
+              </Button>
+            </div>
+          </nav>
+        ) : null}
       </CardContent>
     </Card>
+    </div>
   );
 }
 

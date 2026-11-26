@@ -55,7 +55,9 @@ describe('order of play import', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Simpan jadwal' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
     await waitFor(() => expect(commit).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ teamMappings: { 'category-b::erman sulanto|roni kusuma': 'team-demak' } })));
-    expect(await screen.findByRole('link', { name: /Buka meja panggil/ })).toHaveAttribute('href', `/admin/call-desk?tournamentId=${tournament.id}`);
+    // Both open the imported day (22:15 UTC on 12 Nov is 13 Nov in Asia/Makassar).
+    expect(await screen.findByRole('link', { name: /Buka meja panggil/ })).toHaveAttribute('href', `/admin/call-desk?tournamentId=${tournament.id}&day=2026-11-13`);
+    expect(screen.getByRole('link', { name: 'Lihat pertandingan hari itu' })).toHaveAttribute('href', `/admin/matches?tournamentId=${tournament.id}&day=2026-11-13`);
   });
 });
 
@@ -99,6 +101,37 @@ const deskMatch = (id: string, overrides: Partial<CallDesk['queue'][number]> = {
 
 describe('match desk', () => {
   afterEach(() => vi.restoreAllMocks());
+
+  it('works one day at a time, warns about earlier days still waiting, and can show every day', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    // Asia/Makassar is UTC+8: these are 1 and 2 March 2020 there, long past.
+    const earlier = deskMatch('early', { matchNumber: 7, scheduledAt: '2020-02-29T23:00:00.000Z' });
+    const last = [1, 2].map((n) => deskMatch(`late-${n}`, { matchNumber: n, scheduledAt: `2020-03-02T01:0${n}:00.000Z` }));
+    const noTime = deskMatch('loose', { matchNumber: 9, scheduledAt: null });
+    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+      courts: [{ id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null }],
+      queue: [earlier, ...last, noTime],
+    });
+    renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+    const day = (await screen.findByLabelText('Hari')) as HTMLSelectElement;
+    // Every day is past: the latest one still to play, with only its matches listed.
+    await waitFor(() => expect(day.value).toBe('2020-03-02'));
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(2);
+    expect(screen.getByText(/1 pertandingan dari hari sebelumnya belum dipanggil/)).toBeInTheDocument();
+    expect(within(day).getByRole('option', { name: 'Senin, 2 Maret 2020 (2 menunggu)' })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Lihat' }));
+    expect(day.value).toBe('2020-03-01');
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(1);
+    expect(screen.queryByText(/dari hari sebelumnya/)).not.toBeInTheDocument();
+
+    fireEvent.change(day, { target: { value: 'none' } });
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(1);
+    fireEvent.change(day, { target: { value: 'all' } });
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(4);
+    expect(screen.getAllByText('Saran berikutnya')).toHaveLength(1);
+  });
 
   it('calls a match to a free court, shows the announcement on that court, and reads it out as often as asked', async () => {
     const speak = vi.fn();
