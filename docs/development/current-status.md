@@ -291,6 +291,21 @@
   score and no longer polled. `NEXT_PUBLIC_PUBLIC_API_BASE_URL` (production: the API host) sends
   those reads straight to the API instead of through the web app's `/api/v1` rewrite (CORS already
   allows the web origin). Web 204 tests (new: polling hook, provider mode).
+- Phase 12.9 (schedule): hold back the last knockout rounds per auto-schedule session — no
+  migration, nothing stored. Each session of `POST /admin/tournaments/:id/schedule/auto[/preview]`
+  accepts an optional `holdBackFinalRounds` (1–3): 1 keeps the final out of that session, 2 also the
+  semifinal, 3 also the quarterfinal; held-back matches wait for a later session (and are reported as
+  not fitting if no later session exists). Rounds are counted from the final (`roundsFromFinal`,
+  derived in `match-service` from the highest knockout `roundNumber` of each category's stage), never
+  from a display label. Group-stage matches and matches without a knockout stage (everything imported
+  from a PBSI order of play) are never held back, and omitting the field behaves exactly as before.
+  The PBSI import does not use the planner, so it is untouched. Admin: each day in the auto-schedule
+  panel has a "Babak gugur hari ini" select (Semua babak / Tanpa final / Tanpa semifinal & final /
+  Tanpa perempat final, semifinal & final). Example (WBH Smash Battle Championship): Saturday
+  "Tanpa semifinal & final", Sunday "Semua babak" puts the semifinals and finals on Sunday.
+  **Not yet verified against a real bracket** (only planner unit tests; the DB integration tests
+  were not run) — try one preview on test data before relying on it. Note: build
+  `@tournament/contracts` before typechecking the API, which reads its `dist`.
 
 ## Current architecture
 

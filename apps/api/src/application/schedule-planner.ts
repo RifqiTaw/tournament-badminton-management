@@ -23,6 +23,12 @@ export interface PlannableMatch {
   /** Ordered: lower phases must be played before higher ones within a category. */
   readonly phase: number;
   readonly playerIds: readonly string[];
+  /**
+   * For a knockout match: how many rounds from the end its round is (1 = the final,
+   * 2 = the semifinal, …). Null for anything else (group stage), which no session
+   * ever holds back.
+   */
+  readonly roundsFromFinal?: number | null;
 }
 
 export interface ExternalBooking {
@@ -48,6 +54,12 @@ export interface PlanInput {
     readonly endMs: number | null;
     /** The categories that play in this session; omitted means all of them. */
     readonly categoryIds?: readonly string[];
+    /**
+     * Keeps the last N knockout rounds of every category out of this session
+     * (1 = no final, 2 = no semifinal or final, …); they wait for a later session.
+     * Omitted or 0 holds nothing back.
+     */
+    readonly holdBackFinalRounds?: number;
   }[];
   readonly durationMs: number;
   readonly bufferMs: number;
@@ -130,18 +142,19 @@ export function planSchedule(input: PlanInput): PlanResult {
   };
 
   // Every slot start, session by session, until the sessions or the safety stop run out.
-  function* slotStarts(): Generator<{ startMs: number; allowed: ReadonlySet<string> | null }> {
+  function* slotStarts(): Generator<{ startMs: number; allowed: ReadonlySet<string> | null; holdBack: number }> {
     let count = 0;
     for (const session of input.sessions) {
       const allowed = session.categoryIds === undefined ? null : new Set(session.categoryIds);
+      const holdBack = session.holdBackFinalRounds ?? 0;
       for (let startMs = session.startMs; session.endMs === null || startMs + input.durationMs <= session.endMs; startMs += slotMs) {
         if (count++ >= (input.maxSlots ?? 10_000)) return;
-        yield { startMs, allowed };
+        yield { startMs, allowed, holdBack };
       }
     }
   }
 
-  for (const { startMs, allowed } of slotStarts()) {
+  for (const { startMs, allowed, holdBack } of slotStarts()) {
     if (pending.length === 0) break;
     // Players placed in this slot: a pending match is checked against them via playerFree.
     for (const courtId of input.courtIds) {
@@ -149,6 +162,7 @@ export function planSchedule(input: PlanInput): PlanResult {
       const index = pending.findIndex(
         (match) =>
           (allowed === null || allowed.has(match.categoryId)) &&
+          (holdBack === 0 || match.roundsFromFinal == null || match.roundsFromFinal > holdBack) &&
           match.playerIds.every((playerId) => playerFree(playerId, startMs)) &&
           phaseReady(match, startMs),
       );

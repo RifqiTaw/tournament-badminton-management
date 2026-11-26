@@ -426,6 +426,12 @@ export const autoScheduleTournamentRequestSchema = z.object({
       endAt: isoDateTimeSchema,
       /** The categories playing in this session (e.g. E on day 1, D on day 2); omitted means all. */
       categoryIds: z.array(entityIdSchema).min(1, 'Pilih minimal satu kategori untuk sesi ini').optional(),
+      /**
+       * Keeps the last N knockout rounds out of this session (1 = no final, 2 = no
+       * semifinal or final, 3 = also no quarterfinal); they move to a later session.
+       * Omitted means every round may play here.
+       */
+      holdBackFinalRounds: z.number().int().min(1).max(3).optional(),
     }))
     .min(1, 'Isi minimal satu sesi main')
     .max(60)

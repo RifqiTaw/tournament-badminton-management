@@ -1105,9 +1105,23 @@ export function createMatchService(context: ApplicationContext) {
       const phaseOf = (sequence: number | null, type: string | null, roundNumber: number | null) =>
         (sequence ?? 0) * 1000 + (type === 'KNOCKOUT' ? (roundNumber ?? 0) : 0);
 
+      // How far each knockout round is from the final, per category and stage, so a
+      // session can hold back its last rounds. Group and imported matches stay null.
+      const lastRound = new Map<string, number>();
+      for (const { match, stageType } of openRows) {
+        if (stageType !== 'KNOCKOUT' || match.roundNumber === null) continue;
+        const key = `${match.categoryId}:${match.stageId}`;
+        lastRound.set(key, Math.max(lastRound.get(key) ?? 0, match.roundNumber));
+      }
+      const roundsFromFinal = (match: typeof matches.$inferSelect, stageType: string | null) =>
+        stageType === 'KNOCKOUT' && match.roundNumber !== null
+          ? (lastRound.get(`${match.categoryId}:${match.stageId}`) ?? match.roundNumber) - match.roundNumber + 1
+          : null;
+
       const durationMs = input.matchDurationMinutes * 60_000;
       const plan = planSchedule({
         matches: toPlace.map(({ match, stageSequence, stageType }) => ({
+          roundsFromFinal: roundsFromFinal(match, stageType),
           id: match.id,
           categoryId: match.categoryId,
           matchNumber: match.matchNumber,
@@ -1120,6 +1134,7 @@ export function createMatchService(context: ApplicationContext) {
           startMs: Date.parse(session.startAt),
           endMs: Date.parse(session.endAt),
           ...(session.categoryIds === undefined ? {} : { categoryIds: session.categoryIds }),
+          ...(session.holdBackFinalRounds === undefined ? {} : { holdBackFinalRounds: session.holdBackFinalRounds }),
         })),
         durationMs,
         bufferMs: input.bufferMinutes * 60_000,

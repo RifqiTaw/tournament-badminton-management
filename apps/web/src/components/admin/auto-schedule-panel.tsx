@@ -27,6 +27,8 @@ interface Session {
   end: string;
   /** Categories playing in this session; null means every chosen category. */
   categories: string[] | null;
+  /** Knockout rounds kept out of this session, counted from the final (0 = none). */
+  holdBack: number;
 }
 
 const isoDate = (date: Date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
@@ -42,7 +44,7 @@ function defaultSessions(startDate: string | null, endDate: string | null): Sess
   const sessions: Session[] = [];
   let date = startDate ?? isoDate(new Date(Date.now() + 86_400_000));
   while (sessions.length < 14) {
-    sessions.push({ key: sessionKey++, date, start: "08:00", end: "22:00", categories: null });
+    sessions.push({ key: sessionKey++, date, start: "08:00", end: "22:00", categories: null, holdBack: 0 });
     if (!endDate || date >= endDate) break;
     date = nextDate(date);
   }
@@ -244,6 +246,7 @@ function ScheduleForm({
       ...(session.categories === null
         ? {}
         : { categoryIds: chosenCategories.filter((id) => session.categories!.includes(id)) }),
+      ...(session.holdBack > 0 ? { holdBackFinalRounds: session.holdBack } : {}),
     })),
     matchDurationMinutes: Number(duration),
     bufferMinutes: Number(buffer || 0),
@@ -394,6 +397,20 @@ function ScheduleForm({
                   })}
                 </div>
               ) : null}
+              <label className="col-span-full flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <span>Babak gugur hari ini:</span>
+                <select
+                  className={cn(selectClassName, "w-auto min-w-56")}
+                  aria-label={`Babak gugur hari ${index + 1}`}
+                  value={session.holdBack}
+                  onChange={(event) => updateSession(session.key, { holdBack: Number(event.target.value) })}
+                >
+                  <option value={0}>Semua babak</option>
+                  <option value={1}>Tanpa final</option>
+                  <option value={2}>Tanpa semifinal &amp; final</option>
+                  <option value={3}>Tanpa perempat final, semifinal &amp; final</option>
+                </select>
+              </label>
             </li>
           ))}
         </ul>
