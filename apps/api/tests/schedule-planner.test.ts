@@ -155,4 +155,51 @@ describe('planSchedule', () => {
     }));
     expect(result.unplaced).toEqual(['x']);
   });
+  describe('holding back the last knockout rounds', () => {
+    const knockout = (categoryId: string): PlannableMatch[] => [
+      { id: 'qf1', categoryId, matchNumber: 1, phase: 2001, playerIds: ['a', 'b'], roundsFromFinal: 3 },
+      { id: 'qf2', categoryId, matchNumber: 2, phase: 2001, playerIds: ['c', 'd'], roundsFromFinal: 3 },
+      { id: 'sf1', categoryId, matchNumber: 3, phase: 2002, playerIds: ['e', 'f'], roundsFromFinal: 2 },
+      { id: 'fin', categoryId, matchNumber: 4, phase: 2003, playerIds: ['g', 'h'], roundsFromFinal: 1 },
+    ];
+    const sessions = (holdBack?: number) => [
+      { startMs: START, endMs: START + 600 * MIN, ...(holdBack === undefined ? {} : { holdBackFinalRounds: holdBack }) },
+      { startMs: START + 24 * 60 * MIN, endMs: START + 34 * 60 * MIN },
+    ];
+    const dayTwo = START + 24 * 60 * MIN;
+
+    it('moves the semifinal and final to the next session when the first holds two rounds back', () => {
+      const result = planSchedule(base({ matches: knockout('C'), sessions: sessions(2) }));
+      expect(result.unplaced).toEqual([]);
+      const startOf = (id: string) => result.assignments.find((slot) => slot.matchId === id)!.startMs;
+      expect(startOf('qf1')).toBeLessThan(dayTwo);
+      expect(startOf('qf2')).toBeLessThan(dayTwo);
+      expect(startOf('sf1')).toBeGreaterThanOrEqual(dayTwo);
+      expect(startOf('fin')).toBeGreaterThanOrEqual(dayTwo);
+    });
+
+    it('holds back only the final when asked for one round', () => {
+      const result = planSchedule(base({ matches: knockout('C'), sessions: sessions(1) }));
+      const startOf = (id: string) => result.assignments.find((slot) => slot.matchId === id)!.startMs;
+      expect(startOf('sf1')).toBeLessThan(dayTwo);
+      expect(startOf('fin')).toBeGreaterThanOrEqual(dayTwo);
+    });
+
+    it('behaves exactly as before when nothing is held back', () => {
+      const result = planSchedule(base({ matches: knockout('C'), sessions: sessions() }));
+      expect(result.assignments.every((slot) => slot.startMs < dayTwo)).toBe(true);
+    });
+
+    it('never holds back group matches or matches without a known round', () => {
+      const groupMatches = group('C', 'g');
+      const result = planSchedule(base({ matches: groupMatches, sessions: sessions(3) }));
+      expect(result.unplaced).toEqual([]);
+      expect(result.assignments.every((slot) => slot.startMs < dayTwo)).toBe(true);
+    });
+
+    it('leaves a held-back round unplaced when no later session exists', () => {
+      const result = planSchedule(base({ matches: knockout('C'), sessions: [sessions(2)[0]!] }));
+      expect([...result.unplaced].sort()).toEqual(['fin', 'sf1']);
+    });
+  });
 });
