@@ -50,8 +50,7 @@ export function publicRoutes(
   });
   router.get('/tournaments/:slug/live', validate('params', slugParams), publicLive.gateTournamentLive, async (request, response) => {
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
-    const live = await matchService.list({ tournamentId: tournament.id, status: 'IN_PROGRESS' });
-    collection(response, await Promise.all(live.map((match) => matchService.get(match.id))));
+    collection(response, await matchService.liveDetails(tournament.id));
   });
   router.get('/categories/:categoryId', validate('params', categoryParams), async (request, response) => {
     success(response, await tournaments.getCategory(String(request.params.categoryId)));
