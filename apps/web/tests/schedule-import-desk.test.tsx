@@ -100,7 +100,10 @@ const deskMatch = (id: string, overrides: Partial<CallDesk['queue'][number]> = {
 describe('match desk', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('calls a match to a free court, shows the announcement, and keeps busy matches back', async () => {
+  it('calls a match to a free court, shows the announcement on that court, and reads it out as often as asked', async () => {
+    const speak = vi.fn();
+    vi.stubGlobal('speechSynthesis', { cancel: vi.fn(), speak });
+    vi.stubGlobal('SpeechSynthesisUtterance', class { lang = ''; constructor(public text: string) {} });
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
     const desk: CallDesk = {
       courts: [
@@ -117,8 +120,12 @@ describe('match desk', () => {
         }),
       ],
     };
-    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue(desk);
-    const call = vi.spyOn(adminApi.callDesk, 'call').mockResolvedValue(deskMatch('match-1') as unknown as MatchSummary);
+    const afterCall: CallDesk = {
+      courts: [{ ...desk.courts[0]!, waiting: deskMatch('match-1') as CallDesk['courts'][number]['waiting'] }, desk.courts[1]!],
+      queue: [desk.queue[1]!],
+    };
+    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValueOnce(desk).mockResolvedValue(afterCall);
+    const call =vi.spyOn(adminApi.callDesk, 'call').mockResolvedValue(deskMatch('match-1') as unknown as MatchSummary);
     renderAsAdmin(<Desk tournamentId={tournament.id} />);
 
     const first = await screen.findByRole('group', { name: 'Panggil Kadek / Komang vs Eko / Suta ke' });
@@ -131,7 +138,22 @@ describe('match desk', () => {
 
     fireEvent.click(within(first).getByRole('button', { name: /Lapangan 1/ }));
     await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'match-1', 'court-1'));
-    expect(await screen.findByText(/Panggilan pertandingan Kelas B, Grup 07 · Putaran 1 nomor 1: Kadek \/ Komang melawan Eko \/ Suta. Silakan menuju Lapangan 1./)).toBeInTheDocument();
+    const text = 'Panggilan pertandingan Kelas B, Grup 07 · Putaran 1 nomor 1: Kadek / Komang melawan Eko / Suta. Silakan menuju Lapangan 1.';
+    expect(await screen.findByText(text)).toBeInTheDocument();
+
+    // Each court reads out its own call, again and again.
+    const read = screen.getByRole('button', { name: 'Bacakan panggilan Lapangan 1' });
+    fireEvent.click(read);
+    fireEvent.click(read);
+    expect(speak).toHaveBeenCalledTimes(2);
+    // Read as spoken: "/" between names is "dan", the dot a pause, "07" spelled out; slower than normal.
+    expect(speak.mock.calls[1]![0]).toMatchObject({
+      text: 'Panggilan pertandingan Kelas B, Grup nol tujuh, Putaran 1 nomor 1: Kadek dan Komang melawan Eko dan Suta. Silakan menuju Lapangan 1.',
+      lang: 'id-ID',
+      rate: 0.9,
+    });
+    expect(screen.queryByRole('button', { name: 'Bacakan panggilan Lapangan 2' })).not.toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 });
 
