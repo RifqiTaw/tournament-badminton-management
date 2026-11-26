@@ -1,14 +1,16 @@
 "use client";
 
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
-import { Copy, FileSpreadsheet, Megaphone } from "lucide-react";
+import { AlertTriangle, Copy, FileSpreadsheet, Megaphone } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { CallVoiceSettings } from "@/components/admin/call-voice-settings";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
+import { selectClassName } from "@/components/admin/form-field";
 import { PublicLiveSwitch } from "@/components/admin/public-live-switch";
+import { defaultDay, matchDays } from "@/components/admin/results-export";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
@@ -20,7 +22,7 @@ import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useCallVoice } from "@/hooks/use-call-voice";
 import { adminApi } from "@/lib/api/admin";
-import { timeOf, zoneLabel } from "@/lib/export/competition-export";
+import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { cn } from "@/lib/utils";
 
 type DeskCourt = CallDesk["courts"][number];
@@ -28,6 +30,9 @@ type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]>;
 
 /** Matches shown before "show all": a few time blocks are what the desk works from. */
 const SHOWN = 40;
+/** Day choices besides a day key (YYYY-MM-DD). */
+const ALL_DAYS = "all";
+const UNSCHEDULED = "none";
 
 const teamsOf = (match: DeskMatch) =>
   `${match.context.homeTeam?.displayName ?? "Belum ditentukan"} vs ${match.context.awayTeam?.displayName ?? "Belum ditentukan"}`;
@@ -75,6 +80,8 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   );
   const mutation = useAdminMutation();
   const voice = useCallVoice();
+  // `?day=` opens that day; null lets the desk follow the day being played.
+  const [chosenDay, setChosenDay] = useState<string | null>(useSearchParams().get("day"));
   const [showAll, setShowAll] = useState(false);
   const [now, setNow] = useState(() => Date.now());
 
@@ -111,11 +118,39 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     );
 
   const timeZone = resolveTimeZone(tournament.data?.timezone);
-  const { courts, queue } = desk.data;
+  const { courts, queue: allWaiting } = desk.data;
   const open = courts.filter((court) => court.status !== "UNAVAILABLE");
   // A court takes one call at a time: free, or playing with nothing called next yet.
   const callable = open.filter((court) => court.waiting === null);
+
+  // The desk works one day at a time: today, or the next day still to play once today's
+  // matches are all called. Courts are never filtered: they show what is really happening.
+  const dayOf = (match: DeskMatch) =>
+    match.scheduledAt ? dayKeyOf(match.scheduledAt, timeZone) : UNSCHEDULED;
+  const days = matchDays(allWaiting, timeZone);
+  const hasUnscheduled = allWaiting.some((match) => match.scheduledAt === null);
+  const autoDay =
+    defaultDay(days, dayKeyOf(new Date().toISOString(), timeZone)) ??
+    (hasUnscheduled ? UNSCHEDULED : ALL_DAYS);
+  const day =
+    chosenDay === ALL_DAYS ||
+    (chosenDay !== null && days.includes(chosenDay)) ||
+    (chosenDay === UNSCHEDULED && hasUnscheduled)
+      ? chosenDay
+      : autoDay;
+  const queue =
+    day === ALL_DAYS ? allWaiting : allWaiting.filter((match) => dayOf(match) === day);
+  // Matches of earlier days still waiting: easy to forget once the day moves on.
+  const leftovers =
+    day === ALL_DAYS || day === UNSCHEDULED
+      ? []
+      : allWaiting.filter((match) => match.scheduledAt !== null && dayOf(match) < day);
+  const countOn = (key: string) => allWaiting.filter((match) => dayOf(match) === key).length;
   const suggestion = queue.find((match) => match.busy === null)?.id ?? null;
+  const pickDay = (next: string) => {
+    setChosenDay(next);
+    setShowAll(false);
+  };
 
   async function call(match: DeskMatch, court: DeskCourt) {
     const result = await mutation.run(
@@ -292,6 +327,48 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
           );
         })}
       </section>
+
+      {allWaiting.length > 0 ? (
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="block space-y-1 text-sm">
+            <span className="font-medium text-slate-900">Hari</span>
+            <select
+              className={`${selectClassName} h-10 w-auto`}
+              value={day}
+              onChange={(event) => pickDay(event.target.value)}
+            >
+              {days.map((key) => (
+                <option key={key} value={key}>
+                  {longDay(key)} ({countOn(key)} menunggu)
+                </option>
+              ))}
+              {hasUnscheduled ? (
+                <option value={UNSCHEDULED}>
+                  Belum dijadwalkan ({countOn(UNSCHEDULED)})
+                </option>
+              ) : null}
+              <option value={ALL_DAYS}>Semua hari ({allWaiting.length})</option>
+            </select>
+          </label>
+          {leftovers.length > 0 ? (
+            <div
+              role="status"
+              className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-950"
+            >
+              <AlertTriangle aria-hidden="true" className="size-4 shrink-0" />
+              {leftovers.length} pertandingan dari hari sebelumnya belum dipanggil.
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 bg-white"
+                onClick={() => pickDay(dayOf(leftovers[0]!))}
+              >
+                Lihat
+              </Button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {courts.length === 0 ? (
         <EmptyState

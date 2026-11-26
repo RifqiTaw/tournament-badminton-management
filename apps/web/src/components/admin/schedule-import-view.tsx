@@ -232,13 +232,20 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
           </p>
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
-              <Link href={`/admin/call-desk?tournamentId=${tournamentId}`}>
+              <Link
+                href={`/admin/call-desk?tournamentId=${tournamentId}${saved.file.firstAt ? `&day=${dayKeyOf(saved.file.firstAt, timeZone)}` : ""}`}
+              >
                 <Megaphone aria-hidden="true" className="size-4" />
                 Buka meja panggil
               </Link>
             </Button>
             <Button asChild size="sm" variant="outline" className="bg-white">
-              <Link href={`/admin/matches?tournamentId=${tournamentId}`}>Lihat pertandingan</Link>
+              {/* Straight to the imported day. */}
+              <Link
+                href={`/admin/matches?tournamentId=${tournamentId}${saved.file.firstAt ? `&day=${dayKeyOf(saved.file.firstAt, timeZone)}` : ""}`}
+              >
+                Lihat pertandingan hari itu
+              </Link>
             </Button>
           </div>
         </div>

@@ -1,14 +1,9 @@
 "use client";
 
-import { resolveTimeZone, type MatchSummary } from "@tournament/contracts";
+import type { MatchSummary } from "@tournament/contracts";
 import { FileDown } from "lucide-react";
-import { useState } from "react";
 
-import { selectClassName } from "@/components/admin/form-field";
-import { useAuth } from "@/components/auth/auth-provider";
 import { Button } from "@/components/ui/button";
-import { useAdminResource } from "@/hooks/use-admin-resource";
-import { adminApi } from "@/lib/api/admin";
 import { dayKeyOf, longDay, scoreText, teamName, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { downloadXlsx, safeFileName, type CellValue } from "@/lib/export/xlsx";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
@@ -56,42 +51,54 @@ export function resultRows(matches: readonly MatchSummary[], lookups: Lookups, d
   return [header, ...rows];
 }
 
+/** The days (in the tournament's own time zone) that have scheduled matches, in order. */
+export function matchDays(matches: readonly { scheduledAt: string | null }[], timeZone: string): string[] {
+  return [...new Set(matches.flatMap((match) => (match.scheduledAt ? [dayKeyOf(match.scheduledAt, timeZone)] : [])))].sort();
+}
+
+/** The day the desk most likely works on: today, else the next playing day, else the last one. */
+export function defaultDay(days: readonly string[], today: string): string | null {
+  if (days.length === 0) return null;
+  if (days.includes(today)) return today;
+  return days.find((day) => day > today) ?? days.at(-1) ?? null;
+}
+
+/** One day's results as a spreadsheet; the day is the one chosen on the page. */
 export function ResultsExport({
   matches,
   lookups,
-  tournamentId,
+  day,
+  timeZone,
+  tournamentName,
 }: {
   matches: readonly MatchSummary[];
   lookups: Lookups;
-  tournamentId: string;
+  /** Null when every day is shown: a results sheet is per day. */
+  day: string | null;
+  timeZone: string;
+  tournamentName: string;
 }) {
-  const { api } = useAuth();
-  const tournament = useAdminResource(() => adminApi.tournaments.get(api, tournamentId), [api, tournamentId]);
-  const [chosen, setDay] = useState<string | null>(null);
-  const timeZone = resolveTimeZone(tournament.data?.timezone);
-  const tournamentName = tournament.data?.name ?? "turnamen";
-  const days = [...new Set(matches.flatMap((match) => (match.scheduledAt ? [dayKeyOf(match.scheduledAt, timeZone)] : [])))].sort();
-  const today = dayKeyOf(new Date().toISOString(), timeZone);
-  const day = chosen ?? (days.includes(today) ? today : days.at(-1) ?? "");
-  if (!tournament.data || days.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <select aria-label="Hari hasil" className={`${selectClassName} h-9 w-auto`} value={day} onChange={(event) => setDay(event.target.value)}>
-        {days.map((key) => <option key={key} value={key}>{longDay(key)}</option>)}
-      </select>
       <Button
         size="sm"
         variant="outline"
-        onClick={() => downloadXlsx(safeFileName(`Hasil ${tournamentName} ${day}`), [{
-          name: `Hasil ${day}`,
-          rows: resultRows(matches, lookups, day, timeZone),
-          widths: [8, 22, 6, 22, 32, 32, 14, 16, 34, 22, 16],
-        }])}
+        disabled={day === null}
+        onClick={() => {
+          if (day === null) return;
+          downloadXlsx(safeFileName(`Hasil ${tournamentName} ${day}`), [{
+            name: `Hasil ${day}`,
+            rows: resultRows(matches, lookups, day, timeZone),
+            widths: [8, 22, 6, 22, 32, 32, 14, 16, 34, 22, 16],
+          }]);
+        }}
       >
         <FileDown aria-hidden="true" className="size-4" />
-        Unduh hasil (Excel)
+        {day === null ? "Unduh hasil (Excel)" : `Unduh hasil ${longDay(day)} (Excel)`}
       </Button>
-      <span className="text-xs text-slate-500">Jam dalam {zoneLabel(timeZone)}</span>
+      <span className="text-xs text-slate-500">
+        {day === null ? "Pilih satu hari untuk mengunduh hasilnya. " : ""}Jam dalam {zoneLabel(timeZone)}
+      </span>
     </div>
   );
 }
