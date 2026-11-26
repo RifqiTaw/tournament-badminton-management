@@ -120,4 +120,82 @@ describe('public response cache', () => {
     expect((await request(app).get('/public/match')).headers['x-cache']).toBe('MISS');
     expect(calls.count).toBe(2);
   });
+
+  describe('after a change, while the fresh answer is being read', () => {
+    /** Handlers that only answer when released, counting how often they really run. */
+    function slowSetup(options: { now?: () => number } = {}) {
+      const cache = createPublicCache(options);
+      const runs = { count: 0 };
+      let release: () => void = () => undefined;
+      let gate = Promise.resolve();
+      const hold = () => { gate = new Promise<void>((resolve) => { release = resolve; }); };
+      const app = express();
+      app.use('/public', cache.middleware);
+      const handler: express.RequestHandler = async (_req, res) => {
+        runs.count += 1;
+        const snapshot = runs.count;
+        await gate;
+        res.json({ data: { snapshot } });
+      };
+      app.get('/public/tournaments/open/live', handler);
+      app.get('/public/matches/m1', handler);
+      return { app, cache, runs, hold, release: () => release() };
+    }
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+    it('reads the database once and tides the other polling viewers over with the previous answer', async () => {
+      const { app, cache, runs, hold, release } = slowSetup();
+      await request(app).get('/public/tournaments/open/live');
+      cache.invalidate();
+      hold();
+      const fresh = request(app).get('/public/tournaments/open/live').then((response) => response);
+      await wait();
+      const others = await Promise.all([1, 2, 3].map(() => request(app).get('/public/tournaments/open/live')));
+      for (const other of others) {
+        expect(other.headers['x-cache']).toBe('STALE');
+        expect(other.body.data.snapshot).toBe(1);
+      }
+      release();
+      expect((await fresh).body.data.snapshot).toBe(2);
+      expect(runs.count).toBe(2);
+      const next = await request(app).get('/public/tournaments/open/live');
+      expect(next.headers['x-cache']).toBe('HIT');
+      expect(next.body.data.snapshot).toBe(2);
+    });
+
+    it('never hands an old answer to a page that refetches because of a change, or to a page load', async () => {
+      const { app, cache, runs, hold, release } = slowSetup();
+      await request(app).get('/public/matches/m1');
+      await request(app).get('/public/matches/m1?live=1&rev=4');
+      cache.invalidate();
+      hold();
+      const first = request(app).get('/public/matches/m1').then((response) => response);
+      const firstRev = request(app).get('/public/matches/m1?live=1&rev=4').then((response) => response);
+      await wait();
+      const pageLoad = request(app).get('/public/matches/m1').then((response) => response);
+      const afterEvent = request(app).get('/public/matches/m1?live=1&rev=4').then((response) => response);
+      await wait();
+      release();
+      for (const response of await Promise.all([first, firstRev, pageLoad, afterEvent])) expect(response.headers['x-cache']).toBe('MISS');
+      expect(runs.count).toBe(6);
+    });
+
+    it('follows a match with ?live=1 the same way, but never with an answer older than the limit', async () => {
+      let time = 1_000;
+      const { app, cache, runs, hold, release } = slowSetup({ now: () => time });
+      await request(app).get('/public/matches/m1?live=1');
+      cache.invalidate();
+      hold();
+      const fresh = request(app).get('/public/matches/m1?live=1').then((response) => response);
+      await wait();
+      expect((await request(app).get('/public/matches/m1?live=1')).headers['x-cache']).toBe('STALE');
+      time += 15_001;
+      const tooOld = request(app).get('/public/matches/m1?live=1').then((response) => response);
+      await wait();
+      release();
+      expect((await tooOld).headers['x-cache']).toBe('MISS');
+      await fresh;
+      expect(runs.count).toBe(3);
+    });
+  });
 });
