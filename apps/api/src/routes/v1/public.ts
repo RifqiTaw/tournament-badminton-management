@@ -10,6 +10,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 
 import type { MatchService } from '../../application/match-service.js';
+import type { PublicLiveService } from '../../application/public-live-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
@@ -27,6 +28,7 @@ export function publicRoutes(
   stages: StageService,
   standings: StandingsService,
   matchService: MatchService,
+  publicLive: PublicLiveService,
 ) {
   const router = Router();
   const requirePublishedCategory = async (categoryId: string) => {
@@ -46,7 +48,7 @@ export function publicRoutes(
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
     collection(response, await matchService.list({ tournamentId: tournament.id, ...request.query }));
   });
-  router.get('/tournaments/:slug/live', validate('params', slugParams), async (request, response) => {
+  router.get('/tournaments/:slug/live', validate('params', slugParams), publicLive.gateTournamentLive, async (request, response) => {
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
     const live = await matchService.list({ tournamentId: tournament.id, status: 'IN_PROGRESS' });
     collection(response, await Promise.all(live.map((match) => matchService.get(match.id))));
@@ -92,7 +94,7 @@ export function publicRoutes(
     await requirePublishedCategory(categoryId);
     success(response, await standings.champion(categoryId));
   });
-  router.get('/matches/:id', validate('params', idParams), async (request, response) => {
+  router.get('/matches/:id', validate('params', idParams), publicLive.gateMatchLive, async (request, response) => {
     success(response, await matchService.get(String(request.params.id)));
   });
   void assignedMatchesQuerySchema;

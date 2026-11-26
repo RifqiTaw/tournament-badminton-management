@@ -1,6 +1,6 @@
 "use client";
 
-import { CloudOff, RefreshCw, ServerCrash, WifiOff } from "lucide-react";
+import { CirclePause, CloudOff, RefreshCw, ServerCrash, WifiOff } from "lucide-react";
 
 import type { LiveProblem } from "@/hooks/use-live-matches";
 
@@ -25,6 +25,11 @@ const COPY: Record<LiveProblem, { title: string; body: string; icon: typeof Wifi
     body: "Terlalu banyak permintaan. Skor dimuat ulang otomatis sebentar lagi.",
     icon: ServerCrash,
   },
+  paused: {
+    title: "Skor live dihentikan sementara oleh panitia",
+    body: "Supaya pertandingan di lapangan tetap lancar. Pantau skor di layar lapangan; halaman ini memeriksa lagi otomatis setiap menit.",
+    icon: CirclePause,
+  },
   disconnected: {
     title: "Live terputus, menyambung ulang…",
     body: "Skor tetap diperbarui otomatis setiap beberapa detik.",
@@ -42,7 +47,8 @@ export function LiveStatusNotice({
 }) {
   if (problem === null) return null;
   const { title, body, icon: Icon } = COPY[problem];
-  const serious = problem !== "disconnected";
+  // A pause is the organisers' decision, not a fault: shown calmly, like a reconnect.
+  const serious = problem !== "disconnected" && problem !== "paused";
   return (
     <div
       role="status"

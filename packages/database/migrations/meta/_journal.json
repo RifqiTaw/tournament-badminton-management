@@ -134,6 +134,13 @@
       "when": 1795486461858,
       "tag": "0018_powerful_sersi",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1795656237086,
+      "tag": "0019_public_live_switch",
+      "breakpoints": true
     }
   ]
 }

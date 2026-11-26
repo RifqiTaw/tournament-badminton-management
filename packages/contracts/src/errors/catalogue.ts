@@ -336,6 +336,12 @@ export const API_ERROR_CATALOGUE: ApiErrorCatalogue = {
     summary: 'Too many requests',
     retryable: true,
   },
+  LIVE_PAUSED: {
+    status: 503,
+    category: ErrorCategory.STATE_CONFLICT,
+    summary: 'Public live scores are paused by the organisers',
+    retryable: true,
+  },
   INTERNAL_ERROR: {
     status: 500,
     category: ErrorCategory.INTERNAL,

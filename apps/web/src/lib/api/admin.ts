@@ -7,6 +7,8 @@ import {
   autoSchedulePlanSchema,
   bracketPreviewSchema,
   callDeskSchema,
+  publicLiveStateSchema,
+  type UpdatePublicLiveRequest,
   scheduleImportPlanSchema,
   bracketViewSchema,
   categoryStandingsSchema,
@@ -723,6 +725,19 @@ export const adminApi = {
           scheduleImportPlanSchema,
           { method: "POST", body, headers: idempotentHeaders(), auth: true },
         )
+      ).data,
+  },
+  /** The emergency switch for public live scores. */
+  publicLive: {
+    get: async (api: ApiClient, tournamentId: string) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/public-live`, publicLiveStateSchema, { auth: true })).data,
+    update: async (api: ApiClient, tournamentId: string, body: UpdatePublicLiveRequest) =>
+      (
+        await api.request(`/admin/tournaments/${tournamentId}/public-live`, publicLiveStateSchema, {
+          method: "PUT",
+          body,
+          auth: true,
+        })
       ).data,
   },
   /** The match desk: calls waiting matches to courts. */

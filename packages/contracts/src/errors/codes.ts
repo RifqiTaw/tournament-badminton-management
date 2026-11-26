@@ -102,6 +102,8 @@ export const TRANSPORT_ERROR_CODES = [
   'INTEGRATION_FAILED',
   /** Too many requests. */
   'RATE_LIMITED',
+  /** The organisers paused live scores for the public, to keep the server free for the courts. */
+  'LIVE_PAUSED',
   /** Anything unanticipated. */
   'INTERNAL_ERROR',
 ] as const;

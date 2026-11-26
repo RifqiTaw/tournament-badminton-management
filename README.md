@@ -101,6 +101,7 @@ Perintah seed aman dijalankan kembali. Seed turnamen hanya menambahkan data cont
 | `JWT_SECRET` | Rahasia token; ganti dengan nilai acak minimal 32 karakter |
 | `TMS_API_BASE_URL` dan `TMS_API_PASSKEY` | Integrasi TMS opsional |
 | `NEXT_PUBLIC_PUBLIC_LIVE` | Isi `polling` bila penonton publik tidak boleh membuka koneksi Socket.IO |
+| `PUBLIC_LIVE_MODE` | Saklar darurat skor live penonton untuk semua turnamen: `NORMAL` (bawaan), `SLOW`, atau `PAUSED` |
 
 Setelah mengubah konfigurasi API atau Socket.IO, mulai ulang kedua server pengembangan.
 

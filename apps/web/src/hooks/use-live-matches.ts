@@ -10,7 +10,7 @@ import { getApiBaseUrl, getPublicApiBaseUrl } from '@/lib/api/config';
 import { publicApi } from '@/lib/api/public';
 
 /** Why live scores may be behind, in the order a viewer can do something about it. */
-export type LiveProblem = 'offline' | 'unreachable' | 'server' | 'rate-limited' | 'disconnected';
+export type LiveProblem = 'offline' | 'unreachable' | 'server' | 'rate-limited' | 'paused' | 'disconnected';
 
 /** While the socket is up, a slow safety net for any event lost on the way. */
 const POLL_CONNECTED_MS = 20_000;
@@ -20,10 +20,28 @@ const POLL_DISCONNECTED_MS = 5_000;
 const POLL_IDLE_MS = 15_000;
 /** A socket that is still connecting at page load is not yet a problem worth showing. */
 const DISCONNECT_GRACE_MS = 6_000;
+/** After a failure, the first pause before asking again; it doubles with each failure in a row. */
+const BACKOFF_BASE_MS = 5_000;
+/** The longest pause: scores still catch up within about a minute once the server recovers. */
+const BACKOFF_MAX_MS = 60_000;
+
+/**
+ * How long to leave the server alone after the `failures`-th failure in a row: 5s, 10s,
+ * 20s, 40s, then 60s, never sooner than its `retryAfter`. Up to a quarter more at random,
+ * so that hundreds of viewers who failed together do not all come back in the same second.
+ */
+export function backoffDelayMs(failures: number, error: unknown, random: () => number = Math.random): number {
+  const exponential = Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, failures - 1));
+  const seconds = error instanceof ApiClientError ? Number(error.details?.retryAfter) : Number.NaN;
+  const asked = Number.isFinite(seconds) && seconds > 0 ? Math.min(BACKOFF_MAX_MS, seconds * 1000) : 0;
+  const base = Math.max(exponential, asked);
+  return Math.round(base * (1 + random() * 0.25));
+}
 
 export function classifyLiveError(error: unknown): LiveProblem {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return 'offline';
   if (error instanceof ApiNetworkError) return 'unreachable';
+  if (error instanceof ApiClientError && error.code === 'LIVE_PAUSED') return 'paused';
   if (error instanceof ApiClientError && error.status === 429) return 'rate-limited';
   return 'server';
 }
@@ -83,6 +101,13 @@ function publicClientFor(api: ApiClient): ApiClient {
  *   (instead of one per match), and also notices matches that started after the page
  *   loaded. A match that has finished is no longer polled.
  * - Failures surface as a `LiveProblem` so the page can say why scores may be behind.
+ * - After a failure (busy, broken or unreachable server) polling and catch-ups pause, for
+ *   longer with each failure in a row (`backoffDelayMs`): a struggling server is left room
+ *   to recover instead of every viewer asking again every few seconds. The first success
+ *   resumes the normal pace.
+ * - The organisers' emergency switch reaches viewers through these same answers: slowed
+ *   down, they carry the pace to poll at; paused, they fail with `LIVE_PAUSED` (shown as
+ *   such, not as a fault) and the page checks back about once a minute.
  */
 export function useLiveMatches({
   ids,
@@ -112,10 +137,14 @@ export function useLiveMatches({
   const [matches, setMatches] = useState<Record<string, MatchDetail>>({});
   const [fetchProblem, setFetchProblem] = useState<LiveProblem | null>(null);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  /** The slower pace the organisers asked for, if any. */
+  const [organiserPollMs, setOrganiserPollMs] = useState(0);
 
   const newest = useRef(new Map<string, number>());
   const inFlight = useRef(new Map<string, boolean>());
   const finished = useRef(new Set<string>());
+  const failures = useRef(0);
+  const pausedUntil = useRef(0);
   const known = useRef(new Set<string>());
   const live = useRef<readonly string[]>([]);
   const onScreen = useRef<readonly string[]>([]);
@@ -144,11 +173,22 @@ export function useLiveMatches({
       );
     };
     const fail = (error: unknown) => {
-      if (active) setFetchProblem(classifyLiveError(error));
+      if (!active) return;
+      const problem = classifyLiveError(error);
+      setFetchProblem(problem);
+      // Offline is this device, not the server: the `online` event resumes polling.
+      if (problem === 'offline') return;
+      // Requests already on their way when the pause began do not lengthen it.
+      if (Date.now() < pausedUntil.current) return;
+      failures.current += 1;
+      pausedUntil.current = Date.now() + backoffDelayMs(failures.current, error);
     };
-    const fresh = () => {
+    const fresh = (pollSeconds: number | null) => {
+      failures.current = 0;
+      pausedUntil.current = 0;
       setFetchProblem(null);
       setLastUpdated(new Date());
+      setOrganiserPollMs(pollSeconds === null ? 0 : pollSeconds * 1000);
     };
 
     load.current = (id: string) => {
@@ -159,10 +199,10 @@ export function useLiveMatches({
       }
       inFlight.current.set(id, false);
       void publicApi
-        .match(client, id)
-        .then((match) => {
+        .followMatch(client, id)
+        .then(({ match, pollSeconds }) => {
           if (!active) return;
-          fresh();
+          fresh(pollSeconds);
           accept(match);
         })
         .catch(fail)
@@ -183,10 +223,10 @@ export function useLiveMatches({
         if (liveInFlight) return;
         liveInFlight = true;
         void publicApi
-          .live(client, tournament)
-          .then((list) => {
+          .followLive(client, tournament)
+          .then(({ matches: list, pollSeconds }) => {
             if (!active) return;
-            fresh();
+            fresh(pollSeconds);
             const seen = new Set<string>();
             for (const match of list) {
               if (!known.current.has(match.id)) continue;
@@ -219,6 +259,8 @@ export function useLiveMatches({
     const unsubscribes = subscriptions.map((subscription) =>
       realtimeRef.current.subscribe(subscription, (event) => {
         if (event.type !== 'match.changed' || !known.current.has(event.matchId)) return;
+        // Paused or backing off: the next poll after the pause catches up instead.
+        if (Date.now() < pausedUntil.current) return;
         if (event.revision <= (newest.current.get(event.matchId) ?? -1)) return;
         newest.current.set(event.matchId, event.revision);
         finished.current.delete(event.matchId);
@@ -234,7 +276,7 @@ export function useLiveMatches({
   // Catch up whenever this screen may have missed events.
   useEffect(() => {
     const catchUp = () => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || Date.now() < pausedUntil.current) return;
       refresh.current();
     };
     const offReconnect = realtimeRef.current.onReconnect(catchUp);
@@ -254,13 +296,13 @@ export function useLiveMatches({
   const watchIdle = polling && (slug !== undefined || ids.length === 1);
   useEffect(() => {
     if ((!hasLive && !watchIdle) || !online) return;
-    const every = !hasLive ? POLL_IDLE_MS : socketDown ? POLL_DISCONNECTED_MS : POLL_CONNECTED_MS;
+    const every = Math.max(organiserPollMs, !hasLive ? POLL_IDLE_MS : socketDown ? POLL_DISCONNECTED_MS : POLL_CONNECTED_MS);
     const timer = setInterval(() => {
-      if (document.visibilityState === 'hidden') return;
+      if (document.visibilityState === 'hidden' || Date.now() < pausedUntil.current) return;
       refresh.current();
     }, every);
     return () => clearInterval(timer);
-  }, [hasLive, watchIdle, online, socketDown]);
+  }, [hasLive, watchIdle, online, socketDown, organiserPollMs]);
 
   // No socket on purpose is not a fault worth a banner.
   const problem: LiveProblem | null = !online ? 'offline' : fetchProblem ?? (socketDown && !polling ? 'disconnected' : null);

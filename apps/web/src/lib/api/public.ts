@@ -39,6 +39,19 @@ export const publicApi = {
   matches: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryMatches(id), matchSummarySchema),
   bracket: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.categoryBracket(id), bracketViewSchema)).data,
   match: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.match(id), matchDetailSchema)).data,
+  /**
+   * What a viewer following live scores polls: every live match of the tournament, or one
+   * match (`?live=1`, so the organisers' emergency switch applies). `pollSeconds` is set
+   * when the organisers slowed viewers down.
+   */
+  followLive: async (client: ApiClient, slug: string) => {
+    const page = await client.collection(apiEndpoints.public.live(slug), matchDetailSchema);
+    return { matches: page.data, pollSeconds: page.meta.livePollSeconds ?? null };
+  },
+  followMatch: async (client: ApiClient, id: string) => {
+    const answer = await client.request(`${apiEndpoints.public.match(id)}?live=1`, matchDetailSchema);
+    return { match: answer.data, pollSeconds: answer.meta.livePollSeconds ?? null };
+  },
   /** Every match of the tournament being played now, in one request. */
   live: async (client: ApiClient, slug: string) => (await client.collection(apiEndpoints.public.live(slug), matchDetailSchema)).data,
   /** A TEAM NORMAL tie's rubbers, each with its games and lineup. */

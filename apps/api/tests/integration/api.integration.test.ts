@@ -48,7 +48,7 @@ const config: ApiConfig = {
   NODE_ENV: 'test',
   HOST: '127.0.0.1',
   PORT: 3001,
-  PUBLIC_RATE_LIMIT_PER_MINUTE: 120,
+  PUBLIC_RATE_LIMIT_PER_MINUTE: 120, PUBLIC_LIVE_MODE: 'NORMAL',
   DATABASE_URL: testDatabaseUrl(),
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters',
   ACCESS_TOKEN_TTL_SECONDS: 900,
@@ -2990,5 +2990,85 @@ describe('imported matches follow the category rules', () => {
     expect(after['KELAS B - Group 01#1']).toMatchObject({ pointsToWin: 21 });
     expect(after['KELAS B - Group 01#2']).toMatchObject({ bestOf: 1, pointsToWin: 15 });
     expect(after['KELAS B#29']).toMatchObject({ bestOf: 3, pointsToWin: 15 });
+  });
+});
+
+describe('public live emergency switch', () => {
+  async function fixture() {
+    const admin = await seedMember('ADMIN', `live-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const slug = `live-${randomUUID().slice(0, 8)}`;
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Live', slug, communityId: admin.communityId });
+    const tournamentId = tournament.body.data.id as string;
+    await connection.db.update(tournaments).set({ publishedAt: new Date().toISOString() }).where(eq(tournaments.id, tournamentId));
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Open', code: 'O', discipline: 'DOUBLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    const categoryId = category.body.data.id as string;
+    const stageId = randomUUID();
+    const matchId = randomUUID();
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    const groupId = randomUUID();
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'R1', matchNumber: 1, scoringRulesSnapshot: {} });
+    const setMode = (body: Record<string, unknown>) => request(app).put(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers).send(body);
+    return { headers, slug, tournamentId, matchId, setMode };
+  }
+
+  it('slows viewers down, pauses them without touching the routes, and leaves page loads alone', async () => {
+    const { headers, slug, tournamentId, matchId, setMode } = await fixture();
+    const live = () => request(app).get(`/api/v1/public/tournaments/${slug}/live`);
+
+    expect((await live()).body.meta.livePollSeconds).toBeUndefined();
+    expect((await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers)).body.data).toEqual({ mode: 'NORMAL', until: null, serverMode: 'NORMAL', effectiveMode: 'NORMAL' });
+
+    const slow = await setMode({ mode: 'SLOW' });
+    expect(slow.status, JSON.stringify(slow.body)).toBe(200);
+    expect(slow.body.data).toMatchObject({ mode: 'SLOW', until: null, effectiveMode: 'SLOW' });
+    const slowed = await live();
+    expect(slowed.status).toBe(200);
+    expect(slowed.body.meta.livePollSeconds).toBe(30);
+    expect((await request(app).get(`/api/v1/public/matches/${matchId}?live=1`)).body.meta.livePollSeconds).toBe(30);
+
+    const paused = await setMode({ mode: 'PAUSED', minutes: 30 });
+    expect(paused.body.data.until).toEqual(expect.any(String));
+    const stopped = await live();
+    expect(stopped.status).toBe(503);
+    expect(stopped.body.error).toMatchObject({ code: 'LIVE_PAUSED', details: { retryAfter: 60 } });
+    expect(stopped.headers['retry-after']).toBe('60');
+    expect((await request(app).get(`/api/v1/public/matches/${matchId}?live=1`)).status).toBe(503);
+    // Opening the match page is not polling: it still works.
+    expect((await request(app).get(`/api/v1/public/matches/${matchId}`)).status).toBe(200);
+    // An unknown slug is still a plain 404, not a hint that it exists.
+    expect((await request(app).get('/api/v1/public/tournaments/no-such-slug/live')).status).toBe(404);
+
+    expect((await setMode({ mode: 'NORMAL', minutes: 60 })).body.data).toMatchObject({ mode: 'NORMAL', until: null });
+    expect((await live()).status).toBe(200);
+
+    const audit = await connection.db.execute(sql`select action, after_state from audit_log where entity_id = ${tournamentId} and action = 'PUBLIC_LIVE_MODE'`);
+    expect(audit.length).toBe(3);
+  });
+
+  it('goes back to normal by itself once the chosen time has passed', async () => {
+    const { tournamentId, slug, setMode, headers } = await fixture();
+    await setMode({ mode: 'PAUSED', minutes: 15 });
+    await connection.db.update(tournaments).set({ publicLiveUntil: new Date(Date.now() - 1000).toISOString() }).where(eq(tournaments.id, tournamentId));
+    app = createApp(createApplicationContext(config, connection.db, connection)); // forget the remembered setting
+    expect((await request(app).get(`/api/v1/public/tournaments/${slug}/live`)).status).toBe(200);
+    const state = await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers);
+    expect(state.body.data).toMatchObject({ mode: 'NORMAL', until: null });
+  });
+
+  it("the server owner's switch applies to every tournament, whatever its own setting", async () => {
+    const { slug, tournamentId, headers } = await fixture();
+    app = createApp(createApplicationContext({ ...config, PUBLIC_LIVE_MODE: 'PAUSED' }, connection.db, connection));
+    expect((await request(app).get(`/api/v1/public/tournaments/${slug}/live`)).status).toBe(503);
+    expect((await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers)).body.data).toEqual({ mode: 'NORMAL', until: null, serverMode: 'PAUSED', effectiveMode: 'PAUSED' });
+  });
+
+  it('only admins of the tournament may flip it', async () => {
+    const { tournamentId } = await fixture();
+    const stranger = await seedMember('ADMIN', `stranger-${randomUUID()}@example.test`);
+    const headers = bearer((await login(stranger.email, stranger.password)).token);
+    expect((await request(app).put(`/api/v1/admin/tournaments/${tournamentId}/public-live`).set(headers).send({ mode: 'PAUSED' })).status).toBe(403);
+    expect((await request(app).put(`/api/v1/admin/tournaments/${tournamentId}/public-live`).send({ mode: 'PAUSED' })).status).toBe(401);
   });
 });

@@ -1,3 +1,4 @@
+import { publicLiveModeSchema } from '@tournament/contracts';
 import { z } from 'zod';
 
 const portSchema = z.coerce.number().int().min(1).max(65535);
@@ -43,6 +44,12 @@ const environmentSchema = z
     TRUST_PROXY: trustProxy,
     /** Requests per minute one address may make to the public (signed-out) endpoints. */
     PUBLIC_RATE_LIMIT_PER_MINUTE: emptyAsUnset(z.coerce.number().int().min(10).max(100_000).default(120)),
+    /**
+     * The server owner's emergency switch for every tournament's public live scores
+     * (NORMAL, SLOW or PAUSED; applied after a restart). Each tournament's admins have
+     * their own switch too; viewers get the stricter of the two.
+     */
+    PUBLIC_LIVE_MODE: emptyAsUnset(z.preprocess((value) => (typeof value === 'string' ? value.trim().toUpperCase() : value), publicLiveModeSchema).default('NORMAL')),
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

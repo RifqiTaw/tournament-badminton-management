@@ -12,6 +12,11 @@ import { isoDateTimeSchema, paginationMetaSchema } from './primitives.js';
 export const responseMetaSchema = z.object({
   requestId: z.string().min(1),
   timestamp: isoDateTimeSchema.optional(),
+  /**
+   * Public live-score answers only: how often viewers should ask again, when the organisers
+   * slowed public live scores down (absent at the normal pace).
+   */
+  livePollSeconds: z.number().int().min(1).max(3600).optional(),
 });
 export type ResponseMeta = z.infer<typeof responseMetaSchema>;
 

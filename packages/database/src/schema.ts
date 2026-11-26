@@ -40,6 +40,8 @@ export const categoryStatusEnum = pgEnum('category_status', [
   'COMPLETED',
 ]);
 export const disciplineEnum = pgEnum('discipline', ['SINGLES', 'DOUBLES']);
+/** The organisers' emergency switch for public live scores (see contracts/public-live). */
+export const publicLiveModeEnum = pgEnum('public_live_mode', ['NORMAL', 'SLOW', 'PAUSED']);
 export const competitionModeEnum = pgEnum('competition_mode', ['INDIVIDUAL', 'TEAM']);
 export const teamMatchFormatEnum = pgEnum('team_match_format', ['NORMAL', 'RELAY']);
 export const matchKindEnum = pgEnum('match_kind', ['SINGLE', 'TIE', 'RUBBER']);
@@ -225,6 +227,10 @@ export const tournaments = pgTable(
     hasBeenReopened: boolean('has_been_reopened').notNull().default(false),
     /** Estimated length of one match: how long a scheduled match occupies its court. */
     matchDurationMinutes: integer('match_duration_minutes').notNull().default(30),
+    /** Public live scores: normal, slowed down, or paused by the organisers. */
+    publicLiveMode: publicLiveModeEnum('public_live_mode').notNull().default('NORMAL'),
+    /** When `publicLiveMode` goes back to NORMAL by itself; null = until switched back. */
+    publicLiveUntil: timestamp('public_live_until', { withTimezone: true, mode: 'string' }),
     createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

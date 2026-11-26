@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { Feedback, errorMessage } from "@/components/admin/feedback";
+import { PublicLiveSwitch } from "@/components/admin/public-live-switch";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
@@ -139,6 +140,8 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
           </Link>
         </Button>
       </div>
+
+      <PublicLiveSwitch tournamentId={tournamentId} />
 
       {called ? (
         <div role="status" className="space-y-3 rounded-2xl border border-brand-300 bg-brand-50 p-4">
