@@ -19,7 +19,7 @@ import { buildXlsx, columnName, crc32, uniqueSheetNames } from '@/lib/export/xls
 
 import { SINGLE_MATCH, category, collection, renderAsAdmin, tournament } from './admin-support';
 
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams() }));
+vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(), usePathname: () => '/' }));
 
 // ---------------------------------------------------------------------------
 // Fixtures

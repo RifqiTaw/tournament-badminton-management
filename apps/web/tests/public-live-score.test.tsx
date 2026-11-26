@@ -73,7 +73,7 @@ describe('public live score cards', () => {
     act(() => realtime.listeners.find((entry) => entry.id === 'category-1')!.listener(event(11)));
 
     await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 17 poin')).toHaveLength(2));
-    expect(fetchMatch).toHaveBeenCalledWith(expect.anything(), 'match-1');
+    expect(fetchMatch).toHaveBeenCalledWith(expect.anything(), 'match-1', 11);
   });
 
   it('refetches live matches when the screen comes back, and says when the server cannot be reached', async () => {

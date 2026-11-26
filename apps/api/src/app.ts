@@ -21,6 +21,9 @@ import { authenticate } from './middleware/auth.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { createPublicLiveService } from './application/public-live-service.js';
+import { createRealtimeFeed, type RealtimeFeed } from './realtime/feed.js';
+import { realtimeRoutes } from './routes/v1/realtime.js';
+import { publicCacheControl } from './middleware/public-cache-control.js';
 import { rateLimit } from './middleware/rate-limit.js';
 import type { PublicCache } from './middleware/public-cache.js';
 import { adminRoutes } from './routes/v1/admin.js';
@@ -35,6 +38,8 @@ export interface AppOptions {
   readonly tmsClient?: TmsClient | null;
   /** Short memory for the public GET endpoints; off when omitted (tests). */
   readonly publicCache?: PublicCache;
+  /** Recent change events; the realtime publisher fills it (see `server.ts`). */
+  readonly realtimeFeed?: RealtimeFeed;
 }
 
 export function createApp(context: ApplicationContext, options: AppOptions = {}) {
@@ -71,7 +76,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
     success(response, { status: 'ok' });
   });
   app.use('/api/v1/auth', authRoutes(context, auth));
-  app.use('/api/v1/public', rateLimit({ limit: context.config.PUBLIC_RATE_LIMIT_PER_MINUTE }), ...(options.publicCache ? [options.publicCache.middleware] : []), publicRoutes(tournaments, registrations, stages, standings, matches, publicLive));
+  app.use('/api/v1/public', rateLimit({ limit: context.config.PUBLIC_RATE_LIMIT_PER_MINUTE }), publicCacheControl({ allowedOrigins: context.config.CORS_ORIGIN.split(',').map((origin) => origin.trim()) }), ...(options.publicCache ? [options.publicCache.middleware] : []), publicRoutes(tournaments, registrations, stages, standings, matches, publicLive));
   // Every admin tab stays mounted (Radix Tabs hides inactive panels, it doesn't unmount
   // them), and each one subscribes to realtime category/tournament invalidation
   // independently (see the Stages/Standings/Bracket/Registrations admin components) so
@@ -86,6 +91,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   // resource the route names.
   app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive));
   app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches));
+  app.use('/api/v1/realtime', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), realtimeRoutes(context, options.realtimeFeed ?? createRealtimeFeed()));
   app.use('/api/v1/communities', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), communityRoutes(context, communities));
   app.use('/api/v1/invitations', rateLimit({ limit: 60 }), invitationRoutes(auth, communities));
 

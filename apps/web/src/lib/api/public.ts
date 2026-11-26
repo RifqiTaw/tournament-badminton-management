@@ -48,8 +48,11 @@ export const publicApi = {
     const page = await client.collection(apiEndpoints.public.live(slug), matchDetailSchema);
     return { matches: page.data, pollSeconds: page.meta.livePollSeconds ?? null };
   },
-  followMatch: async (client: ApiClient, id: string) => {
-    const answer = await client.request(`${apiEndpoints.public.match(id)}?live=1`, matchDetailSchema);
+  followMatch: async (client: ApiClient, id: string, revision?: number) => {
+    // After a change announced by a realtime event, `rev` makes the address new, so a copy
+    // a CDN kept from just before the change cannot be served.
+    const query = revision === undefined ? '?live=1' : `?live=1&rev=${revision}`;
+    const answer = await client.request(`${apiEndpoints.public.match(id)}${query}`, matchDetailSchema);
     return { match: answer.data, pollSeconds: answer.meta.livePollSeconds ?? null };
   },
   /** Every match of the tournament being played now, in one request. */

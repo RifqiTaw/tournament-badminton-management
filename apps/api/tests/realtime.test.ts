@@ -9,6 +9,7 @@ import type { AuthService } from '../src/application/auth-service.js';
 import type { ApplicationContext } from '../src/application/context.js';
 import { createTournamentService } from '../src/application/tournament-service.js';
 import type { ApiConfig } from '../src/config.js';
+import { createRealtimeFeed } from '../src/realtime/feed.js';
 import { createRealtimeServer, createSocketRealtimePublisher, type RealtimeServer } from '../src/realtime/server.js';
 
 const config: ApiConfig = {
@@ -168,9 +169,12 @@ describe('realtime server', () => {
     first.on('resource:changed', received);
     second.on('resource:changed', isolated);
     currentLookupId = 'match-1';
-    await createSocketRealtimePublisher(ioServer!, application).matchChanged('match-1');
+    const feed = createRealtimeFeed({ boot: 'test' });
+    await createSocketRealtimePublisher(ioServer!, application, feed).matchChanged('match-1');
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(received).toHaveBeenCalledWith(expect.objectContaining({ matchId: 'match-1', revision: 7 }));
+    // The same event is kept for screens that ask for changes instead of holding a connection.
+    expect(feed.since(0, 'test').events).toEqual([expect.objectContaining({ type: 'match.changed', matchId: 'match-1', revision: 7 })]);
     // The score rides along, so screens need not ask for the match again.
     expect(received.mock.calls[0]![0].score).toEqual({
       status: 'IN_PROGRESS', courtId: 'court-1', homeSetsWon: 1, awaySetsWon: 0, winnerTeamId: null,
