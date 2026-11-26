@@ -3134,3 +3134,44 @@ describe('realtime pulse (screens that ask instead of holding a connection)', ()
     expect((await request(pulseApp).get('/api/v1/realtime/pulse?after=abc').set(mine.headers)).status).toBe(400);
   });
 });
+
+describe('public live list', () => {
+  it('returns every match being played, each exactly as reading it alone would, in schedule order', async () => {
+    const admin = await seedMember('ADMIN', `livelist-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const slug = `livelist-${randomUUID().slice(0, 8)}`;
+    const created = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Live list', slug, communityId: admin.communityId });
+    const tournamentId = created.body.data.id as string;
+    await connection.db.update(tournaments).set({ publishedAt: new Date().toISOString() }).where(eq(tournaments.id, tournamentId));
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Open', code: 'O', discipline: 'DOUBLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    const categoryId = category.body.data.id as string;
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    const teamIds = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    await connection.db.insert(teams).values(teamIds.map((id, index) => ({ id, categoryId, displayName: `Tim ${index + 1}` })));
+    const ids = { later: randomUUID(), earlier: randomUUID(), waiting: randomUUID() };
+    const base = { tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'R1', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring ?? {} };
+    await connection.db.insert(matches).values([
+      { ...base, id: ids.later, matchNumber: 1, homeTeamId: teamIds[0]!, awayTeamId: teamIds[1]!, status: 'IN_PROGRESS', scheduledAt: '2026-11-26T10:00:00.000Z', startedAt: '2026-11-26T10:01:00.000Z', revision: 5 },
+      { ...base, id: ids.earlier, matchNumber: 2, homeTeamId: teamIds[2]!, awayTeamId: teamIds[3]!, status: 'IN_PROGRESS', scheduledAt: '2026-11-26T09:00:00.000Z', startedAt: '2026-11-26T09:02:00.000Z', revision: 9 },
+      { ...base, id: ids.waiting, matchNumber: 3, homeTeamId: teamIds[0]!, awayTeamId: teamIds[2]!, status: 'SCHEDULED', scheduledAt: '2026-11-26T11:00:00.000Z' },
+    ]);
+    await connection.db.insert(matchSets).values([
+      { id: randomUUID(), matchId: ids.earlier, setNumber: 2, homeScore: 7, awayScore: 4 },
+      { id: randomUUID(), matchId: ids.earlier, setNumber: 1, homeScore: 21, awayScore: 18, status: 'COMPLETED', winner: 'HOME' },
+      { id: randomUUID(), matchId: ids.later, setNumber: 1, homeScore: 3, awayScore: 5 },
+    ]);
+
+    const live = await request(app).get(`/api/v1/public/tournaments/${slug}/live`);
+    expect(live.status, JSON.stringify(live.body)).toBe(200);
+    expect(live.body.data.map((match: { id: string }) => match.id)).toEqual([ids.earlier, ids.later]);
+    for (const match of live.body.data) {
+      const alone = await request(app).get(`/api/v1/public/matches/${match.id}`);
+      expect(match).toEqual(alone.body.data);
+    }
+    expect(live.body.data[0].sets.map((set: { setNumber: number }) => set.setNumber)).toEqual([1, 2]);
+    expect(() => matchDetailSchema.parse(live.body.data[0])).not.toThrow();
+  });
+});

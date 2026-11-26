@@ -196,11 +196,20 @@ export function createMatchService(context: ApplicationContext) {
       if (!latest) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
       return { row: latest, relay: await relayProjection(transaction, latest) };
     });
-    row = projection.row;
-    const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
+    const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, projection.row.id)).orderBy(asc(matchSets.setNumber));
+    return detailOf(projection.row, projection.relay, sets, admin);
+  }
+
+  /** The full match as `get` returns it, from rows already read. */
+  function detailOf(
+    row: typeof matches.$inferSelect,
+    relay: Awaited<ReturnType<typeof relayProjection>>,
+    sets: readonly (typeof matchSets.$inferSelect)[],
+    admin = false,
+  ) {
     const base = {
       ...matchSummary(row),
-      relay: projection.relay,
+      relay,
       homeLineup: lineupOf(row.homeLineup),
       awayLineup: lineupOf(row.awayLineup),
       sets: sets.map((set) => ({ ...matchSetDto(set), startedAt: toIsoStringOrNull(set.startedAt), completedAt: toIsoStringOrNull(set.completedAt) })),
@@ -581,6 +590,37 @@ export function createMatchService(context: ApplicationContext) {
         setsByMatch.set(set.matchId, list);
       }
       return summaries.map((summary) => ({ ...summary, sets: setsByMatch.get(summary.id) ?? [] }));
+    },
+
+    /**
+     * Every match of a tournament being played now, each exactly as `get` returns it, for
+     * the viewers' live poll. A fixed handful of reads in one consistent snapshot, however
+     * many courts are playing (reading them one by one cost several round trips per match,
+     * each holding one of a shared host's few concurrent-request slots). Rubbers are left
+     * out, as in `list`: their tie is the fixture.
+     */
+    async liveDetails(tournamentId: string) {
+      return context.db.transaction(async (transaction) => {
+        const rows = await transaction
+          .select()
+          .from(matches)
+          .where(and(eq(matches.tournamentId, tournamentId), eq(matches.status, 'IN_PROGRESS'), ne(matches.kind, 'RUBBER')))
+          .orderBy(asc(matches.scheduledAt), asc(matches.matchNumber), asc(matches.rubberNumber))
+          .for('share');
+        if (rows.length === 0) return [];
+        const ids = rows.map((row) => row.id);
+        const setRows = await transaction.select().from(matchSets).where(inArray(matchSets.matchId, ids)).orderBy(asc(matchSets.matchId), asc(matchSets.setNumber));
+        // Only relay fixtures have a relay state; everything else skips the per-match read.
+        const relayIds = new Set((await transaction.select({ matchId: relayStates.matchId }).from(relayStates).where(inArray(relayStates.matchId, ids))).map((entry) => entry.matchId));
+        const setsByMatch = new Map<string, (typeof matchSets.$inferSelect)[]>();
+        for (const set of setRows) setsByMatch.set(set.matchId, [...(setsByMatch.get(set.matchId) ?? []), set]);
+        const details = [];
+        for (const row of rows) {
+          const relay = relayIds.has(row.id) ? await relayProjection(transaction, row) : null;
+          details.push(detailOf(row, relay, setsByMatch.get(row.id) ?? []));
+        }
+        return details;
+      });
     },
 
     async get(id: string, admin = false) {
