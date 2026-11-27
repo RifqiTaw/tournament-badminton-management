@@ -9,10 +9,11 @@ import {
   type Court,
   type MatchSummary,
 } from "@tournament/contracts";
-import { AlertTriangle, CalendarDays, ClipboardList, Save, Swords, Trophy } from "lucide-react";
+import { AlertTriangle, CalendarDays, ClipboardList, RotateCcw, Save, Swords, Trophy } from "lucide-react";
 import { useState } from "react";
 
 import { RelayPanel } from "@/components/relay-panel";
+import { ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { loadMatchLookups } from "@/components/admin/matches-view";
@@ -52,6 +53,13 @@ const OPEN_STATUSES: readonly MatchSummary["status"][] = [
   "SCHEDULED",
   "READY",
   "IN_PROGRESS",
+];
+
+/** What "Kosongkan hasil" can return to not played. */
+const PLAYED_STATUSES: readonly MatchSummary["status"][] = [
+  "IN_PROGRESS",
+  "COMPLETED",
+  "CANCELLED",
 ];
 
 export function MatchDetailView({ matchId }: { matchId: string }) {
@@ -438,6 +446,34 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
               </p>
             </CardContent>
           </Card>
+          {match.externalRef !== null && match.kind === "SINGLE" && PLAYED_STATUSES.includes(match.status) ? (
+            <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm">
+              <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
+                <CardTitle className="flex items-center gap-2"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Kosongkan hasil</CardTitle>
+                <CardDescription>
+                  Untuk partai tes. Skor per gim, live score, pemenang, dan panggilan lapangan dihapus;
+                  partai kembali ke &quot;Terjadwal&quot; dengan jadwal dan pasangan dari file impor.
+                  Tutup dulu halaman skor di HP wasit yang memegang partai ini.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-5">
+                <ReasonAction
+                  label="Kosongkan hasil partai ini"
+                  title="Kosongkan hasil partai ini?"
+                  description={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)} kembali ke belum dimainkan. Hasil yang dihapus tidak bisa dikembalikan; alasannya dicatat di log.`}
+                  variant="destructive"
+                  pending={mutation.pending}
+                  onConfirm={async (reason) => {
+                    const updated = await mutation.run(
+                      () => adminApi.matches.resetResult(api, match.id, reason),
+                      "Hasil partai dikosongkan.",
+                    );
+                    if (updated) resource.setData({ ...resource.data!, match: updated });
+                  }}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
           <Feedback error={mutation.error} success={mutation.success} />
         </div>
       </div>

@@ -50,7 +50,9 @@ import { toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { readSnapshot } from './player-directory-service.js';
+import { refreshImportedRules } from './schedule-import/imported-rules.js';
 import { planSchedule } from './schedule-planner.js';
+import { loadEffectiveConfiguration } from './tournament-service.js';
 import {
   OPEN_MATCH_STATUSES,
   assertRubberCanStart,
@@ -516,6 +518,65 @@ export function createMatchService(context: ApplicationContext) {
     return scorerView ? scorerDetail(updated) : detail(updated, isCommunityAdmin);
   }
 
+  /** Whether a match carries anything a reset would erase: a result, a live state or games. */
+  const PLAYED_STATUSES = ['IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as const;
+
+  /**
+   * Returns played imported matches of one category to not played (locked rows passed
+   * in), so a test run on real data can be undone. The fixture — teams, time, order,
+   * external reference, assigned scorer — stays as imported; its games, result, court
+   * call and scoring phone are erased, and it takes the category's current rules again.
+   * Imported categories hold singles matches only (no ties, rubbers or relays) and no
+   * groups or bracket, so nothing else depends on a result.
+   */
+  async function resetRows(transaction: Transaction, category: { id: string; tournamentId: string }, rows: (typeof matches.$inferSelect)[], actor: Principal, reason: string, requestId?: string) {
+    const categoryId = category.id;
+    const now = context.now().toISOString();
+    for (const row of rows) {
+      const sets = await transaction.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
+      await transaction.delete(matchSets).where(eq(matchSets.matchId, row.id));
+      await transaction.update(matches).set({
+        status: 'SCHEDULED',
+        resultType: null,
+        winnerTeamId: null,
+        walkoverAgainstTeamId: null,
+        retiredTeamId: null,
+        homeSetsWon: 0,
+        awaySetsWon: 0,
+        startedAt: null,
+        completedAt: null,
+        courtId: null,
+        calledAt: null,
+        scorerDeviceId: null,
+        // A phone still holding this match sees a new revision and reloads it.
+        revision: sql`${matches.revision} + 1`,
+        updatedAt: now,
+      }).where(eq(matches.id, row.id));
+      await writeAudit(context, transaction, actor, {
+        action: 'RESET_RESULT',
+        entityType: 'MATCH',
+        entityId: row.id,
+        tournamentId: row.tournamentId,
+        categoryId,
+        beforeState: { ...matchSummary(row), sets: sets.map(matchSetDto) },
+        reason,
+        requestId,
+      });
+    }
+    await clearSnapshots(transaction, categoryId);
+    const configuration = await loadEffectiveConfiguration(transaction, category.tournamentId, categoryId);
+    await refreshImportedRules(transaction, categoryId, configuration, now);
+  }
+
+  async function assertImportedCategory(categoryId: string) {
+    const category = (await context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, scheduleSource: tournamentCategories.scheduleSource, tournamentId: tournamentCategories.tournamentId }).from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)).limit(1))[0];
+    if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
+    if (category.scheduleSource !== 'IMPORT') {
+      fail('INVALID_STATE_TRANSITION', 'Mengosongkan hasil hanya untuk kategori yang jadwalnya diimpor dari Tournament Planner. Kategori dengan undian aplikasi memakai koreksi skor atau pembatalan.');
+    }
+    return category;
+  }
+
   async function assertNotRelay(id: string) {
     const rows = await context.db.select().from(relayStates).where(eq(relayStates.matchId, id));
     if (rows.length) fail('INVALID_MATCH_TRANSITION', 'Gunakan kontrol estafet, bukan pencatatan gim');
@@ -971,6 +1032,40 @@ export function createMatchService(context: ApplicationContext) {
     },
     reopen(id: string, reason: string, principal: Principal, requestId?: string) {
       return command(id, { type: 'reopenMatch', reason }, undefined, principal, undefined, { action: 'REOPEN', reason, requestId });
+    },
+
+    /** "Kosongkan hasil": one played imported match back to not played. */
+    async resetResult(id: string, reason: string, actor: Principal, requestId?: string) {
+      const current = await loadMatch(id);
+      const category = await assertImportedCategory(current.categoryId);
+      if (current.externalRef === null || current.kind !== 'SINGLE') fail('INVALID_MATCH_TRANSITION', 'Hanya partai hasil impor yang bisa dikosongkan hasilnya');
+      const updated = await context.db.transaction(async (transaction) => {
+        const row = await lockMatchById(transaction, id);
+        if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (!(PLAYED_STATUSES as readonly string[]).includes(row.status)) fail('INVALID_MATCH_TRANSITION', 'Partai ini belum dimainkan, tidak ada hasil yang perlu dikosongkan');
+        await resetRows(transaction, category, [row], actor, reason, requestId);
+        return (await transaction.select().from(matches).where(eq(matches.id, id)))[0]!;
+      });
+      await context.realtime.matchChanged(id);
+      await context.realtime.categoryChanged(current.categoryId);
+      return detail(updated, true);
+    },
+
+    /** "Kosongkan semua hasil": every played match of an imported category back to not played. */
+    async resetCategoryResults(categoryId: string, reason: string, actor: Principal, requestId?: string) {
+      const category = await assertImportedCategory(categoryId);
+      const ids = await context.db.transaction(async (transaction) => {
+        // Locked in id order, like every other multi-match write, so it cannot deadlock a scorer.
+        const rows = await transaction.select().from(matches)
+          .where(and(eq(matches.categoryId, categoryId), isNotNull(matches.externalRef), inArray(matches.status, [...PLAYED_STATUSES])))
+          .orderBy(asc(matches.id))
+          .for('update');
+        if (rows.length > 0) await resetRows(transaction, category, rows, actor, reason, requestId);
+        return rows.map((row) => row.id);
+      });
+      for (const id of ids) await context.realtime.matchChanged(id);
+      await context.realtime.categoryChanged(categoryId);
+      return { reset: ids.length };
     },
 
     async correct(id: string, input: CorrectMatchRequest, actor: Principal, requestId?: string) {

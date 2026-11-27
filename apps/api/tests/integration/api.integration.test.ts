@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import {
+  auditLog,
   bracketRounds,
   bracketSlots,
   brackets,
@@ -33,7 +34,7 @@ import {
 import { bracketViewSchema, matchDetailSchema, type MatchDetail, type RelayCommandRequest } from '@tournament/contracts';
 import { DEFAULT_EXAMPLE_CONFIGURATION } from '@tournament/domain';
 import argon2 from 'argon2';
-import { asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -2940,6 +2941,74 @@ describe('order of play import and match desk', () => {
     const after = await desk();
     expect(after.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, first!.id]);
     expect(after.courts[1].waiting.id).toBe(third!.id);
+  });
+
+  it('erases test results: one match, then a whole category, back to not played, and a re-import updates them again', async () => {
+    const { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    const teamMappings = { [key]: teamIds.demak };
+    expect((await commit({ fileBase64, teamMappings })).status).toBe(200);
+    const [second, first, third] = await imported();
+    const revisionOf = async (matchId: string) => (await connection.db.select({ revision: matches.revision }).from(matches).where(eq(matches.id, matchId)))[0]!.revision;
+    const scorer = async (path: string, body: Record<string, unknown> = {}) =>
+      request(app).post(`/api/v1/scorer/matches/${path}`).set({ ...headers, 'X-Scorer-Device': 'court-phone-1' }).send({ expectedRevision: await revisionOf(path.split('/')[0]!), ...body });
+
+    // A test run on real data: one match is played to the end, another is left running.
+    expect((await request(app).post(`/api/v1/admin/matches/${second!.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    const walkover = await scorer(`${second!.id}/walkover`, { walkoverAgainstTeamId: teamIds.shuttle });
+    expect(walkover.status, JSON.stringify(walkover.body)).toBe(200);
+    expect((await request(app).post(`/api/v1/admin/matches/${first!.id}/call`).set(headers).send({ courtId: courtIds[1] })).status).toBe(200);
+    expect((await scorer(`${first!.id}/start`)).status).toBe(200);
+    const point = await scorer(`${first!.id}/sets/1/point`, { team: 'HOME' });
+    expect(point.status, JSON.stringify(point.body)).toBe(200);
+    expect((await connection.db.select().from(matchSets).where(eq(matchSets.matchId, first!.id))).length).toBe(1);
+
+    const resetOne = (matchId: string, body: Record<string, unknown> = { reason: 'Tes skor langsung' }) =>
+      request(app).post(`/api/v1/admin/matches/${matchId}/reset-result`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+    // A reason is required, and an unplayed match has nothing to erase.
+    expect((await resetOne(second!.id, {})).status).toBe(400);
+    expect((await resetOne(third!.id)).status).toBe(409);
+
+    const one = await resetOne(second!.id);
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body.data).toMatchObject({ status: 'SCHEDULED', resultType: null, winnerTeamId: null, walkoverAgainstTeamId: null, courtId: null, calledAt: null, startedAt: null, completedAt: null, sets: [] });
+    expect(one.body.data.revision).toBeGreaterThan(second!.revision);
+
+    const all = await request(app).post(`/api/v1/admin/categories/${categoryId}/reset-results`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Selesai tes' });
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.data).toEqual({ reset: 1 });
+
+    const rows = await imported();
+    // The fixtures are as imported; nothing of the test run is left.
+    expect(rows.map((row) => [row.externalRef, row.status, row.courtId, row.calledAt, row.scorerDeviceId, row.homeSetsWon, row.awaySetsWon])).toEqual([
+      ['KELAS B - Group 07#2', 'SCHEDULED', null, null, null, 0, 0],
+      ['KELAS B - Group 07#1', 'SCHEDULED', null, null, null, 0, 0],
+      ['KELAS B - Group 07#3', 'SCHEDULED', null, null, null, 0, 0],
+    ]);
+    expect(rows[1]!.awayTeamId).toBe(teamIds.demak);
+    expect((await connection.db.select().from(matchSets).where(inArray(matchSets.matchId, rows.map((row) => row.id)))).length).toBe(0);
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, tournamentId), eq(auditLog.action, 'RESET_RESULT')));
+    expect(audit.map((entry) => [entry.entityId, entry.reason]).sort()).toEqual([[first!.id, 'Selesai tes'], [second!.id, 'Tes skor langsung']].sort());
+
+    // All back on the desk, and the next file updates them instead of locking them.
+    const desk = (await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/call-desk`).set(headers)).body.data;
+    expect(desk.queue).toHaveLength(3);
+    const again = await preview({ fileBase64 });
+    expect(again.body.data.summary).toMatchObject({ unchanged: 3, locked: 0 });
+    // Nothing left to erase.
+    const none = await request(app).post(`/api/v1/admin/categories/${categoryId}/reset-results`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Selesai tes' });
+    expect(none.body.data).toEqual({ reset: 0 });
+  });
+
+  it('refuses to erase results of a category drawn in the app', async () => {
+    const admin = await seedMember('ADMIN', `noreset-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'App draw', slug: `app-${randomUUID().slice(0, 8)}`, communityId: admin.communityId });
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournament.body.data.id}/categories`).set(headers).send({ name: 'Kelas A', code: 'KA', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    const refused = await request(app).post(`/api/v1/admin/categories/${category.body.data.id}/reset-results`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('INVALID_STATE_TRANSITION');
   });
 });
 

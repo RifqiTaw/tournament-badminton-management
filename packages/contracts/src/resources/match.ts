@@ -349,6 +349,21 @@ export const reopenMatchRequestSchema = z.object({ reason: reasonSchema });
 export type ReopenMatchRequest = z.infer<typeof reopenMatchRequestSchema>;
 
 /**
+ * `POST /admin/matches/:id/reset-result` — returns one imported match to not played:
+ * its games, result, live state and court call are erased; the fixture itself (teams,
+ * time, order, external reference) stays. Destructive and audited.
+ */
+export const resetMatchResultRequestSchema = z.object({ reason: reasonSchema });
+export type ResetMatchResultRequest = z.infer<typeof resetMatchResultRequestSchema>;
+
+/** `POST /admin/categories/:id/reset-results` — the same for every played match of an imported category. */
+export const resetCategoryResultsRequestSchema = z.object({ reason: reasonSchema });
+export type ResetCategoryResultsRequest = z.infer<typeof resetCategoryResultsRequestSchema>;
+
+export const resetResultsResponseSchema = z.object({ reset: z.number().int().nonnegative() });
+export type ResetResultsResponse = z.infer<typeof resetResultsResponseSchema>;
+
+/**
  * `POST /admin/matches/:id/correct` — Tier 2 correction.
  *
  * The reason is mandatory. Set numbers must be contiguous from 1, which is a shape

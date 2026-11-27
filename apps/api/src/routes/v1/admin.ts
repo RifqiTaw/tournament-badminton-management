@@ -32,6 +32,8 @@ import {
   recordTieBreakRequestSchema,
   rejectRegistrationRequestSchema,
   reopenMatchRequestSchema,
+  resetCategoryResultsRequestSchema,
+  resetMatchResultRequestSchema,
   reopenTournamentRequestSchema,
   replaceConfigurationRequestSchema,
   replaceTeamRosterRequestSchema,
@@ -227,6 +229,8 @@ export function adminRoutes(
   router.post('/matches/:id/cancel', validate('params', idParams), validate('body', cancelMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.cancel(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.post('/matches/:id/correct', validate('params', idParams), validate('body', correctMatchRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.correct(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.post('/matches/:id/reopen', validate('params', idParams), validate('body', reopenMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.reopen(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
+  router.post('/matches/:id/reset-result', validate('params', idParams), validate('body', resetMatchResultRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.resetResult(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
+  router.post('/categories/:id/reset-results', validate('params', idParams), validate('body', resetCategoryResultsRequestSchema), tenant('category'), idem, async (request, response) => success(response, await matches.resetCategoryResults(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.post('/categories/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleRequestSchema), tenant('category'), idem, async (request, response) => collection(response, await matches.autoSchedule(String(request.params.id), request.body)));
   router.post('/tournaments/:id/schedule/auto/preview', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, false)));
   router.post('/tournaments/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, true)));

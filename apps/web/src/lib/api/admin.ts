@@ -6,6 +6,7 @@ import {
   adminTournamentDetailSchema,
   autoSchedulePlanSchema,
   bracketPreviewSchema,
+  resetResultsResponseSchema,
   callDeskSchema,
   publicLiveStateSchema,
   type UpdatePublicLiveRequest,
@@ -688,6 +689,26 @@ export const adminApi = {
         matchSummarySchema,
         { method: "POST", body, headers: idempotentHeaders(), auth: true },
       ),
+    /** "Kosongkan hasil": an imported match back to not played. */
+    resetResult: async (api: ApiClient, id: string, reason: string) =>
+      (
+        await api.request(`/admin/matches/${id}/reset-result`, adminMatchDetailSchema, {
+          method: "POST",
+          body: { reason },
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
+    /** Every played match of an imported category back to not played. */
+    resetCategoryResults: async (api: ApiClient, categoryId: string, reason: string) =>
+      (
+        await api.request(`/admin/categories/${categoryId}/reset-results`, resetResultsResponseSchema, {
+          method: "POST",
+          body: { reason },
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
     /** Plans several categories at once; `save: false` only previews. */
     autoScheduleTournament: async (
       api: ApiClient,

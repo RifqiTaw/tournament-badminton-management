@@ -8,6 +8,7 @@ import {
   ListChecks,
   MapPin,
   Medal,
+  RotateCcw,
   Save,
   Settings2,
   Trophy,
@@ -19,6 +20,7 @@ import { useEffect, useState } from "react";
 
 import { BracketAdminView } from "@/components/admin/bracket-admin-view";
 import { RelayConfigurationCard } from "@/components/admin/relay-configuration-card";
+import { ReasonAction } from "@/components/admin/confirm-action";
 import { ConfigurationEditor } from "@/components/admin/configuration-editor";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
@@ -369,6 +371,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                 </Button>
               </CardContent>
             </Card>
+            {imported ? <ResetImportedResultsCard categoryId={category.id} categoryName={category.name} /> : null}
           </div>
         </TabsContent>
         <TabsContent value="configuration">
@@ -439,6 +442,46 @@ function ImportedScheduleNotice({ tournamentId, part }: { tournamentId: string; 
         </Button>
       </div>
     </div>
+  );
+}
+
+/**
+ * Undoes a test run on an imported category: every played match goes back to not
+ * played, as imported. Registrations, teams, rules and the schedule stay.
+ */
+function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: string; categoryName: string }) {
+  const { api } = useAuth();
+  const mutation = useAdminMutation();
+  const [done, setDone] = useState<string | null>(null);
+  return (
+    <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm lg:col-start-2">
+      <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
+        <CardTitle className="flex items-center gap-2 text-base"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Kosongkan semua hasil</CardTitle>
+        <CardDescription>
+          Untuk membersihkan tes. Semua partai kategori ini yang sudah dimulai, selesai, atau dibatalkan kembali ke
+          &quot;Terjadwal&quot;: skor, live score, pemenang, dan panggilan lapangan dihapus. Pendaftar, tim, aturan, dan
+          jadwal impor tetap. Tutup dulu halaman skor di HP wasit.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 p-5">
+        <ReasonAction
+          label="Kosongkan semua hasil"
+          title={`Kosongkan semua hasil ${categoryName}?`}
+          description="Hasil yang dihapus tidak bisa dikembalikan. Setiap partai yang dikosongkan dicatat di log bersama alasannya."
+          variant="destructive"
+          confirmText={categoryName}
+          pending={mutation.pending}
+          onConfirm={async (reason) => {
+            const result = await mutation.run(
+              () => adminApi.matches.resetCategoryResults(api, categoryId, reason),
+              "",
+            );
+            if (result) setDone(result.reset === 0 ? "Tidak ada partai yang sudah dimainkan; tidak ada yang diubah." : `${result.reset} partai dikosongkan hasilnya dan kembali ke antrean meja panggil.`);
+          }}
+        />
+        <Feedback error={mutation.error} success={done} />
+      </CardContent>
+    </Card>
   );
 }
 
