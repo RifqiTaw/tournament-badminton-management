@@ -279,8 +279,16 @@
   .env.vps --out deploy-vps` builds the VPS packages (NEXT_PUBLIC_* are fixed at build time).
   `ops/loadtest/spectators.mjs` simulates spectators (sockets plus polling). Walkthrough in
   `docs/panduan/deploy-vps.md`. API 143 tests; a local run of 150 simulated spectators connected
-  100% over WebSocket with 266 of 270 requests served from cache. The shell scripts have been
-  syntax-checked only: they have not run on a real VPS.
+  100% over WebSocket with 266 of 270 requests served from cache.
+- Production moved to the VPS on 2026-11-27 (Biznet Gio NEO Lite MS 4.4, Ubuntu 24.04, IPv4 only).
+  The scripts now ran for real: `setup-server.sh` takes the app user's SSH key from the sudo user,
+  because Biznet blocks root logins with a forced command in root's `authorized_keys`;
+  `restore-database.sh` (new) backs up, replaces and reloads the database from a
+  `pg_dump --no-owner --no-privileges` file (phpPgAdmin's export came out empty on the host, so the
+  dump is taken in the cPanel Terminal). The cutover needed the AAAA records deleted as well, or
+  Let's Encrypt validated against the old host over IPv6. Over HTTPS, 30 simulated spectators all
+  connected by WebSocket (median 36 ms). The main site, TMS, email and the DNS zone stay on the
+  Domainesia host.
 - Shared-hosting mode for public live scores. `NEXT_PUBLIC_PUBLIC_LIVE=polling` (set in
   `.env.production`, not in `.env.vps`): signed-out visitors open no Socket.IO connection, since on a
   host without WebSocket each one would hold a long-poll request open; their live screens poll every

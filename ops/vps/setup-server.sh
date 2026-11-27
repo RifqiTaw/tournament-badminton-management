@@ -28,10 +28,19 @@ if ! id "$APP_USER" >/dev/null 2>&1; then
   adduser --disabled-password --gecos "" "$APP_USER"
 fi
 mkdir -p /home/$APP_USER/upload /home/$APP_USER/app /home/$APP_USER/backups
-# Kalau root masuk dengan kunci SSH, user aplikasi memakai kunci yang sama.
-if [[ -f /root/.ssh/authorized_keys ]]; then
+# User aplikasi memakai kunci SSH yang sama dengan yang dipakai untuk masuk: kunci root, atau kunci
+# user yang menjalankan skrip ini lewat sudo (mis. penyedia VPS yang tidak memberi login root).
+# Kunci user yang menjalankan sudo didahulukan: sebagian penyedia memasang kunci root dengan perintah
+# paksa ("Please login as ...") yang akan ikut memblokir user aplikasi bila disalin.
+KEY_SRC=""
+if [[ -n "${SUDO_USER:-}" && -f "/home/$SUDO_USER/.ssh/authorized_keys" ]]; then
+  KEY_SRC="/home/$SUDO_USER/.ssh/authorized_keys"
+elif [[ -f /root/.ssh/authorized_keys ]]; then
+  KEY_SRC=/root/.ssh/authorized_keys
+fi
+if [[ -n "$KEY_SRC" ]]; then
   mkdir -p /home/$APP_USER/.ssh
-  cp -n /root/.ssh/authorized_keys /home/$APP_USER/.ssh/authorized_keys
+  cp -f "$KEY_SRC" /home/$APP_USER/.ssh/authorized_keys
   chmod 700 /home/$APP_USER/.ssh && chmod 600 /home/$APP_USER/.ssh/authorized_keys
 fi
 # Skrip dan konfigurasi pendamping (pm2, backup, update) ikut disalin ke ~/ops milik user aplikasi.
