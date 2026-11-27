@@ -6,6 +6,7 @@ import {
   adminTournamentDetailSchema,
   autoSchedulePlanSchema,
   bracketPreviewSchema,
+  removeMatchesResponseSchema,
   resetResultsResponseSchema,
   callDeskSchema,
   publicLiveStateSchema,
@@ -703,6 +704,26 @@ export const adminApi = {
     resetCategoryResults: async (api: ApiClient, categoryId: string, reason: string) =>
       (
         await api.request(`/admin/categories/${categoryId}/reset-results`, resetResultsResponseSchema, {
+          method: "POST",
+          body: { reason },
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
+    /** "Hapus partai": an imported match that has not started. */
+    remove: async (api: ApiClient, id: string, reason: string) =>
+      (
+        await api.request(`/admin/matches/${id}/remove`, removeMatchesResponseSchema, {
+          method: "POST",
+          body: { reason },
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
+    /** Every unstarted imported match of a category. */
+    removeUnplayed: async (api: ApiClient, categoryId: string, reason: string) =>
+      (
+        await api.request(`/admin/categories/${categoryId}/remove-unplayed`, removeMatchesResponseSchema, {
           method: "POST",
           body: { reason },
           headers: idempotentHeaders(),

@@ -22,11 +22,13 @@ const plan = (overrides: Partial<ScheduleImportPlan> = {}): ScheduleImportPlan =
   matches: [
     { sheet: 'Matches', line: 4, event: 'KELAS B - Group 07', nr: 1, round: 'RR1', roundLabel: 'Grup 07 · Putaran 1', scheduledAt: '2026-11-12T22:15:00.000Z', categoryId: 'category-b', home: 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)', away: 'Erman Sulanto+Roni Kusuma (Pura Demak)', homeTeamId: 'team-happy', awayTeamId: null, action: 'BLOCKED', changes: [] },
   ],
+  stale: [],
   problems: [],
   warnings: [],
   summary: { create: 0, update: 0, unchanged: 0, locked: 0, blocked: 1 },
   ready: false,
   saved: false,
+  removed: 0,
   ...overrides,
 });
 
@@ -43,7 +45,7 @@ describe('order of play import', () => {
 
     const file = new File([new Uint8Array([80, 75, 3, 4])], 'oop.xlsx');
     fireEvent.change(await screen.findByLabelText('File order of play'), { target: { files: [file] } });
-    await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.anything(), tournament.id, { fileName: 'oop.xlsx', fileBase64: 'UEsDBA==', eventMappings: {}, teamMappings: {} }));
+    await waitFor(() => expect(preview).toHaveBeenCalledWith(expect.anything(), tournament.id, { fileName: 'oop.xlsx', fileBase64: 'UEsDBA==', eventMappings: {}, teamMappings: {}, removeMatchIds: [] }));
     expect(await screen.findByText('Erman Sulanto+Roni Kusuma (Pura Demak)')).toBeInTheDocument();
     // Time shown in the tournament's zone: 22:15 UTC is 06:15 WITA.
     expect(screen.getByText(/06:15–07:00 WITA/)).toBeInTheDocument();
@@ -58,6 +60,38 @@ describe('order of play import', () => {
     // Both open the imported day (22:15 UTC on 12 Nov is 13 Nov in Asia/Makassar).
     expect(await screen.findByRole('link', { name: /Buka meja panggil/ })).toHaveAttribute('href', `/admin/call-desk?tournamentId=${tournament.id}&day=2026-11-13`);
     expect(screen.getByRole('link', { name: 'Lihat pertandingan hari itu' })).toHaveAttribute('href', `/admin/matches?tournamentId=${tournament.id}&day=2026-11-13`);
+  });
+
+  it('lists earlier matches the file no longer has, deletes none by default, and only the ones ticked', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const stale = [
+      { id: 'stale-1', categoryId: 'category-b', event: 'KELAS B - Group 07', nr: 3, roundLabel: 'Grup 07 · Putaran 2', scheduledAt: '2026-11-12T23:00:00.000Z', home: 'Tim A', away: 'Tim B', called: true },
+      { id: 'stale-2', categoryId: 'category-b', event: 'KELAS B - Group 07', nr: 4, roundLabel: 'Grup 07 · Putaran 2', scheduledAt: '2026-11-12T23:45:00.000Z', home: 'Tim C', away: null, called: false },
+    ];
+    const ready = plan({ ready: true, stale, teams: [], summary: { create: 0, update: 1, unchanged: 0, locked: 0, blocked: 0 } });
+    vi.spyOn(adminApi.scheduleImport, 'preview').mockResolvedValue(ready);
+    const commit = vi.spyOn(adminApi.scheduleImport, 'commit').mockResolvedValue({ ...ready, saved: true, removed: 1, stale: [stale[1]!] });
+    renderAsAdmin(<ImportWorkspace tournamentId={tournament.id} />);
+
+    fireEvent.change(await screen.findByLabelText('File order of play'), { target: { files: [new File([new Uint8Array([80, 75, 3, 4])], 'oop.xlsx')] } });
+    expect(await screen.findByText(/Partai lama yang tidak ada di file ini \(2\)/)).toBeInTheDocument();
+    expect(screen.getByText('Sudah dipanggil')).toBeInTheDocument();
+    const first = screen.getByRole('checkbox', { name: 'Hapus KELAS B - Group 07 #3' });
+    expect(first).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Hapus KELAS B - Group 07 #4' })).not.toBeChecked();
+
+    // Saving without a pick sends no deletion.
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan jadwal' }));
+    expect(within(await screen.findByRole('dialog')).getByText(/tidak ada yang dihapus/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Batal' }));
+
+    fireEvent.click(first);
+    expect(screen.getByText(/1 partai lama dihapus/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan jadwal' }));
+    expect(within(await screen.findByRole('dialog')).getByText(/1 partai lama yang Anda centang dihapus permanen/)).toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Ya, lanjutkan' }));
+    await waitFor(() => expect(commit).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ removeMatchIds: ['stale-1'] })));
+    expect(await screen.findByText(/1 partai lama dihapus\./)).toBeInTheDocument();
   });
 });
 

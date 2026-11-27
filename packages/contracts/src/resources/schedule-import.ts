@@ -34,6 +34,12 @@ export const scheduleImportRequestSchema = z.object({
   eventMappings: z.record(z.string(), entityIdSchema).default({}),
   /** A team as the file writes it (`teams[].key` of the preview) → the team it is. */
   teamMappings: z.record(z.string(), entityIdSchema).default({}),
+  /**
+   * Imported matches of an earlier file that this one no longer lists (`stale` of the
+   * preview) to delete while saving. Only unstarted matches of the file's own days can
+   * be named; anything else is refused. Nothing is deleted unless it is listed here.
+   */
+  removeMatchIds: z.array(entityIdSchema).max(500).default([]),
 });
 export type ScheduleImportRequest = z.input<typeof scheduleImportRequestSchema>;
 export type ScheduleImportOptions = z.infer<typeof scheduleImportRequestSchema>;
@@ -96,6 +102,22 @@ export const scheduleImportPlanSchema = z.object({
     action: z.enum(['CREATE', 'UPDATE', 'UNCHANGED', 'LOCKED', 'BLOCKED']),
     changes: z.array(z.string()),
   })),
+  /**
+   * Imported matches of the same categories and days that are not in this file any more
+   * and have not started: left alone unless their ids are sent back in `removeMatchIds`.
+   */
+  stale: z.array(z.object({
+    id: entityIdSchema,
+    categoryId: entityIdSchema,
+    event: z.string(),
+    nr: positiveIntSchema,
+    roundLabel: z.string(),
+    scheduledAt: isoDateTimeSchema.nullable(),
+    home: z.string().nullable(),
+    away: z.string().nullable(),
+    /** Already called to a court; deleting it takes the call back. */
+    called: z.boolean(),
+  })),
   /** Reasons nothing can be saved yet, beyond unchosen categories and teams. */
   problems: z.array(z.string()),
   warnings: z.array(z.string()),
@@ -108,5 +130,7 @@ export const scheduleImportPlanSchema = z.object({
   }),
   ready: z.boolean(),
   saved: z.boolean(),
+  /** Stale matches deleted by the save (0 on a preview). */
+  removed: countSchema,
 });
 export type ScheduleImportPlan = z.infer<typeof scheduleImportPlanSchema>;

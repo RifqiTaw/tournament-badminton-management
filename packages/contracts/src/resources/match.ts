@@ -364,6 +364,20 @@ export const resetResultsResponseSchema = z.object({ reset: z.number().int().non
 export type ResetResultsResponse = z.infer<typeof resetResultsResponseSchema>;
 
 /**
+ * `POST /admin/matches/:id/remove` — deletes one imported match that has not started
+ * (a wrong or superseded row of an earlier file). Audited.
+ */
+export const removeMatchRequestSchema = z.object({ reason: reasonSchema });
+export type RemoveMatchRequest = z.infer<typeof removeMatchRequestSchema>;
+
+/** `POST /admin/categories/:id/remove-unplayed` — the same for every unstarted imported match of a category. */
+export const removeUnplayedMatchesRequestSchema = z.object({ reason: reasonSchema });
+export type RemoveUnplayedMatchesRequest = z.infer<typeof removeUnplayedMatchesRequestSchema>;
+
+export const removeMatchesResponseSchema = z.object({ removed: z.number().int().nonnegative() });
+export type RemoveMatchesResponse = z.infer<typeof removeMatchesResponseSchema>;
+
+/**
  * `POST /admin/matches/:id/correct` — Tier 2 correction.
  *
  * The reason is mandatory. Set numbers must be contiguous from 1, which is a shape

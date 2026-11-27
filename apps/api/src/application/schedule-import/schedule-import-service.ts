@@ -19,6 +19,7 @@ import { fail } from '../errors.js';
 import { writeAudit } from '../persistence.js';
 import { loadEffectiveConfiguration } from '../tournament-service.js';
 import { importedScoring, refreshImportedRules } from './imported-rules.js';
+import { removeUnstartedImported } from './remove-imported.js';
 import { OrderOfPlayError, parseOrderOfPlay, type OrderOfPlayRow, type OrderOfPlaySide } from './order-of-play.js';
 import { matchTeam, normaliseName, sideKey, type TeamCandidate, type TeamSuggestion } from './team-matching.js';
 import { readSpreadsheet } from './spreadsheet.js';
@@ -209,7 +210,26 @@ export function createScheduleImportService(context: ApplicationContext) {
     const days = new Set(file.rows.flatMap((row) => (row.scheduledAt === null ? [] : [dayOf.format(new Date(row.scheduledAt))])));
     const listed = new Set(planned.filter((item) => item.categoryId !== null).map((item) => `${item.categoryId}|${item.row.externalRef.toLowerCase()}`));
     const missing = existing.filter((match) => OPEN.has(match.status) && match.scheduledAt !== null && days.has(dayOf.format(new Date(match.scheduledAt))) && !listed.has(`${match.categoryId}|${match.externalRef!.toLowerCase()}`));
-    if (missing.length > 0) warnings.push(`${missing.length} partai hasil impor sebelumnya di hari yang sama tidak ada di file ini. Partai itu tidak dihapus; batalkan dari halaman Pertandingan bila memang dibatalkan.`);
+    if (missing.length > 0) warnings.push(`${missing.length} partai hasil impor sebelumnya di hari yang sama tidak ada di file ini. Partai itu tidak dihapus kecuali Anda mencentangnya di daftar "Partai lama yang tidak ada di file ini".`);
+    // The same matches, named for the organiser to pick the ones to delete.
+    const staleTeamIds = [...new Set(missing.flatMap((match) => [match.homeTeamId, match.awayTeamId]).filter((id): id is string => id !== null))];
+    const staleTeams = new Map(
+      (staleTeamIds.length === 0 ? [] : await context.db.select({ id: teams.id, displayName: teams.displayName }).from(teams).where(inArray(teams.id, staleTeamIds)))
+        .map((team) => [team.id, team.displayName]),
+    );
+    const stale = missing
+      .map((match) => ({
+        id: match.id,
+        categoryId: match.categoryId,
+        event: match.externalRef!.replace(/#\d+$/, '').trim(),
+        nr: match.matchNumber,
+        roundLabel: match.roundLabel,
+        scheduledAt: match.scheduledAt === null ? null : new Date(match.scheduledAt).toISOString(),
+        home: match.homeTeamId === null ? null : staleTeams.get(match.homeTeamId) ?? 'Tim tidak dikenal',
+        away: match.awayTeamId === null ? null : staleTeams.get(match.awayTeamId) ?? 'Tim tidak dikenal',
+        called: match.calledAt !== null,
+      }))
+      .sort((a, b) => (a.scheduledAt ?? '').localeCompare(b.scheduledAt ?? '') || a.nr - b.nr);
 
     const unresolvedEvents = [...events.values()].filter((entry) => entry.categoryId === null).length;
     const unresolvedTeams = [...teamEntries.values()].filter((entry) => entry.teamId === null).length;
@@ -237,11 +257,13 @@ export function createScheduleImportService(context: ApplicationContext) {
         action,
         changes,
       })),
+      stale,
       problems,
       warnings: [...new Set(warnings)],
       summary: { create: count('CREATE'), update: count('UPDATE'), unchanged: count('UNCHANGED'), locked: count('LOCKED'), blocked: count('BLOCKED') },
       ready: problems.length === 0 && unresolvedEvents === 0 && unresolvedTeams === 0 && count('BLOCKED') === 0,
       saved: false,
+      removed: 0,
     };
     return { result, planned, events, teamEntries };
   }
@@ -256,9 +278,17 @@ export function createScheduleImportService(context: ApplicationContext) {
       if (!result.ready) {
         fail('VALIDATION_FAILED', result.problems[0] ?? 'Masih ada kategori atau tim yang belum dipilih. Lengkapi dulu di pratinjau.');
       }
+      // Only what the preview lists as stale can be deleted; one that started since
+      // then is no longer listed, and the organiser looks again before saving.
+      const staleIds = new Set(result.stale.map((match) => match.id));
+      const removeIds = [...new Set(input.removeMatchIds)];
+      if (removeIds.some((id) => !staleIds.has(id))) {
+        fail('VALIDATION_FAILED', 'Sebagian partai lama yang dipilih untuk dihapus sudah tidak ada di daftar (mungkin sudah dimulai). Muat ulang pratinjau lalu pilih lagi.');
+      }
       const now = context.now().toISOString();
-      const touched = [...new Set(planned.filter((item) => item.action === 'CREATE' || item.action === 'UPDATE').map((item) => item.categoryId!))];
+      const touched = new Set(planned.filter((item) => item.action === 'CREATE' || item.action === 'UPDATE').map((item) => item.categoryId!));
       const refreshed: string[] = [];
+      let removedRows: Awaited<ReturnType<typeof removeUnstartedImported>> = [];
       await context.db.transaction(async (transaction) => {
         // Each category gets one stage that holds its imported matches.
         const stageOf = new Map<string, string>();
@@ -282,6 +312,10 @@ export function createScheduleImportService(context: ApplicationContext) {
         for (const categoryId of stageOf.keys()) {
           await transaction.update(tournamentCategories).set({ scheduleSource: 'IMPORT', updatedAt: now }).where(eq(tournamentCategories.id, categoryId));
         }
+
+        // The organiser's pick of matches the new file no longer lists.
+        removedRows = await removeUnstartedImported(context, transaction, actor, removeIds, 'Dihapus saat impor ulang jadwal', requestId);
+        for (const row of removedRows) touched.add(row.categoryId);
 
         // Remember the organiser's choices for the next file.
         for (const [source, entry] of events) {
@@ -346,14 +380,14 @@ export function createScheduleImportService(context: ApplicationContext) {
           entityType: 'TOURNAMENT',
           entityId: tournamentId,
           tournamentId,
-          afterState: { fileName: input.fileName, summary: result.summary },
+          afterState: { fileName: input.fileName, summary: result.summary, removed: removedRows.length },
           requestId,
         });
       });
       for (const categoryId of touched) await context.realtime.categoryChanged(categoryId);
       for (const matchId of refreshed) await context.realtime.matchChanged(matchId);
       await context.realtime.tournamentChanged(tournamentId);
-      return { ...result, saved: true };
+      return { ...result, saved: true, removed: removedRows.length, stale: result.stale.filter((match) => !removedRows.some((row) => row.id === match.id)) };
     },
   };
 }

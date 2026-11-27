@@ -96,6 +96,8 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
   const [plan, setPlan] = useState<ScheduleImportPlan | null>(null);
   const [saved, setSaved] = useState<ScheduleImportPlan | null>(null);
   const [fileProblem, setFileProblem] = useState<string | null>(null);
+  // Matches of earlier files the organiser picked to delete when saving; none by default.
+  const [removeIds, setRemoveIds] = useState<string[]>([]);
 
   const timeZone = resolveTimeZone(tournament.data?.timezone);
   const body = (next: { file: { name: string; base64: string }; events: Record<string, string>; teams: Record<string, string> }) => ({
@@ -103,6 +105,8 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
     fileBase64: next.file.base64,
     eventMappings: next.events,
     teamMappings: next.teams,
+    // Only what the latest preview still lists can be deleted.
+    removeMatchIds: removeIds.filter((id) => plan?.stale.some((match) => match.id === id)),
   });
 
   async function preview(next: { file: { name: string; base64: string }; events: Record<string, string>; teams: Record<string, string> }) {
@@ -126,6 +130,7 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
     setPlan(null);
     setEventMappings({});
     setTeamMappings({});
+    setRemoveIds([]);
     if (problem) {
       setFile(null);
       setFileProblem(problem);
@@ -158,12 +163,18 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
     if (result) {
       setSaved(result);
       setPlan(result);
+      setRemoveIds([]);
     }
+  }
+
+  function toggleRemove(id: string) {
+    setRemoveIds((current) => (current.includes(id) ? current.filter((value) => value !== id) : [...current, id]));
   }
 
   if (!tournament.data)
     return tournament.error ? <ErrorState description={errorMessage(tournament.error)} /> : <LoadingState label="Memuat turnamen…" />;
 
+  const removing = removeIds.filter((id) => plan?.stale.some((match) => match.id === id)).length;
   const pending = plan?.teams.filter((team) => team.teamId === null || team.matchedBy === "CHOSEN") ?? [];
   const settled = plan?.teams.filter((team) => team.teamId !== null && team.matchedBy !== "CHOSEN") ?? [];
   const range = plan?.file.firstAt && plan.file.lastAt
@@ -228,7 +239,8 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
         <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4 text-sm text-brand-900">
           <p className="flex items-center gap-2">
             <CheckCircle2 aria-hidden="true" className="size-5" />
-            {saved.summary.create} pertandingan baru, {saved.summary.update} diperbarui, {saved.summary.unchanged} tetap.
+            {saved.summary.create} pertandingan baru, {saved.summary.update} diperbarui, {saved.summary.unchanged} tetap
+            {saved.removed > 0 ? `, ${saved.removed} partai lama dihapus` : ""}.
           </p>
           <div className="flex flex-wrap gap-2">
             <Button asChild size="sm">
@@ -396,17 +408,71 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
             </ol>
           </details>
 
+          {plan.stale.length > 0 ? (
+            <Card className="rounded-3xl border-amber-200 shadow-sm">
+              <CardContent className="space-y-3 p-5 sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-semibold text-slate-900">4. Partai lama yang tidak ada di file ini ({plan.stale.length})</h3>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setRemoveIds(removeIds.length === plan.stale.length ? [] : plan.stale.map((match) => match.id))}
+                  >
+                    {removeIds.length === plan.stale.length ? "Batal pilih semua" : "Pilih semua"}
+                  </Button>
+                </div>
+                <p className="text-xs leading-relaxed text-slate-500">
+                  Partai hasil impor sebelumnya, di kategori dan hari yang sama dengan file ini, yang belum dimulai tetapi tidak
+                  tercantum lagi di file (misalnya nomornya berubah atau impor sebelumnya salah). Tidak ada yang dihapus kecuali
+                  Anda mencentangnya. Partai yang sudah dimulai tidak muncul di sini.
+                </p>
+                <ul className="divide-y divide-slate-100 text-sm">
+                  {plan.stale.map((match) => (
+                    <li key={match.id}>
+                      <label className="grid cursor-pointer gap-1 py-2 sm:grid-cols-[auto_5rem_minmax(0,1fr)_auto] sm:items-start sm:gap-3">
+                        <input
+                          type="checkbox"
+                          className="mt-1 size-4 accent-red-600"
+                          checked={removeIds.includes(match.id)}
+                          onChange={() => toggleRemove(match.id)}
+                          aria-label={`Hapus ${match.event} #${match.nr}`}
+                        />
+                        <span className="font-semibold tabular-nums text-slate-700">
+                          {match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : "–"}
+                        </span>
+                        <span className="min-w-0">
+                          <span className="block text-xs text-slate-500">{match.event} #{match.nr} · {match.roundLabel}</span>
+                          <span className="block break-words text-slate-900">
+                            {match.home ?? "Belum ditentukan"} <span className="text-slate-400">vs</span> {match.away ?? "Belum ditentukan"}
+                          </span>
+                        </span>
+                        {match.called ? (
+                          <Badge variant="outline" className="w-fit border-0 bg-amber-100 text-amber-900">Sudah dipanggil</Badge>
+                        ) : null}
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : null}
+
           <div className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-brand-900">
               {plan.ready
-                ? `Siap disimpan: ${plan.summary.create} baru, ${plan.summary.update} diperbarui.`
+                ? `Siap disimpan: ${plan.summary.create} baru, ${plan.summary.update} diperbarui${removing > 0 ? `, ${removing} partai lama dihapus` : ""}.`
                 : "Lengkapi pilihan kategori dan tim di atas sebelum menyimpan."}
             </p>
             {plan.ready ? (
               <ConfirmAction
                 label="Simpan jadwal"
                 title="Simpan jadwal dari file ini?"
-                description="Pertandingan baru dibuat dan yang berubah diperbarui. Pertandingan yang sudah dimainkan tidak diubah, dan tidak ada yang dihapus."
+                description={
+                  removing > 0
+                    ? `Pertandingan baru dibuat dan yang berubah diperbarui. ${removing} partai lama yang Anda centang dihapus permanen (panggilan lapangannya ikut dibatalkan). Pertandingan yang sudah dimainkan tidak diubah.`
+                    : "Pertandingan baru dibuat dan yang berubah diperbarui. Pertandingan yang sudah dimainkan tidak diubah, dan tidak ada yang dihapus."
+                }
                 pending={mutation.pending}
                 onConfirm={save}
               />

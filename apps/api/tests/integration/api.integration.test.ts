@@ -3010,6 +3010,85 @@ describe('order of play import and match desk', () => {
     expect(refused.status).toBe(409);
     expect(refused.body.error.code).toBe('INVALID_STATE_TRANSITION');
   });
+
+  it('a later file lists the matches it no longer has, and deletes only the ones picked', async () => {
+    const { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const first = fileOf(ROWS);
+    const key = (await preview({ fileBase64: first })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64: first, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const [second, firstMatch, third] = await imported();
+    // #3 was called to a court before the corrected file arrives.
+    expect((await request(app).post(`/api/v1/admin/matches/${third!.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+
+    // The corrected file no longer has #3.
+    const corrected = fileOf(ROWS.filter((row) => row[2] !== '#3'));
+    const shown = await preview({ fileBase64: corrected });
+    expect(shown.body.data.stale).toEqual([expect.objectContaining({ id: third!.id, categoryId, event: 'KELAS B - Group 07', nr: 3, called: true, home: 'Kadek Aurelia Erna / Komang Wijaya', away: 'Marcello Rizal Efendi / Nino Endarsan' })]);
+    expect(shown.body.data.removed).toBe(0);
+
+    // Saving without picking it deletes nothing.
+    const kept = await commit({ fileBase64: corrected });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(kept.body.data.removed).toBe(0);
+    expect((await imported()).length).toBe(3);
+
+    // A match the file still lists cannot be named for deletion.
+    const refused = await commit({ fileBase64: corrected, removeMatchIds: [second!.id] });
+    expect(refused.status).toBe(400);
+    expect((await imported()).length).toBe(3);
+
+    const removed = await commit({ fileBase64: corrected, removeMatchIds: [third!.id] });
+    expect(removed.status, JSON.stringify(removed.body)).toBe(200);
+    expect(removed.body.data).toMatchObject({ saved: true, removed: 1, stale: [] });
+    expect((await imported()).map((row) => row.id)).toEqual([second!.id, firstMatch!.id]);
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, tournamentId), eq(auditLog.action, 'REMOVE_IMPORTED')));
+    expect(audit.map((entry) => [entry.entityId, entry.reason])).toEqual([[third!.id, 'Dihapus saat impor ulang jadwal']]);
+    // Nothing is left on the court or the desk.
+    const desk = (await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/call-desk`).set(headers)).body.data;
+    expect(desk.courts[0].waiting).toBeNull();
+    expect(desk.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, firstMatch!.id]);
+  });
+
+  it('deletes one unstarted imported match, or every unstarted one of a category, never one that started', async () => {
+    const { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const [second, first, third] = await imported();
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: new Date().toISOString() }).where(eq(matches.id, first!.id));
+    const remove = (matchId: string, body: Record<string, unknown> = { reason: 'Impor pertama salah' }) =>
+      request(app).post(`/api/v1/admin/matches/${matchId}/remove`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+
+    expect((await remove(third!.id, {})).status).toBe(400);
+    const started = await remove(first!.id);
+    expect(started.status).toBe(409);
+    expect(started.body.error.code).toBe('INVALID_MATCH_TRANSITION');
+
+    expect((await request(app).post(`/api/v1/admin/matches/${third!.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    const one = await remove(third!.id);
+    expect(one.status, JSON.stringify(one.body)).toBe(200);
+    expect(one.body.data).toEqual({ removed: 1 });
+    expect((await imported()).map((row) => row.id)).toEqual([second!.id, first!.id]);
+    expect((await remove(third!.id)).status).toBe(404);
+
+    const all = await request(app).post(`/api/v1/admin/categories/${categoryId}/remove-unplayed`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Ulang dari awal' });
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.data).toEqual({ removed: 1 });
+    // The one being played stays.
+    expect((await imported()).map((row) => [row.id, row.status])).toEqual([[first!.id, 'IN_PROGRESS']]);
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, tournamentId), eq(auditLog.action, 'REMOVE_IMPORTED')));
+    expect(audit.map((entry) => entry.reason).sort()).toEqual(['Impor pertama salah', 'Ulang dari awal']);
+  });
+
+  it('refuses to delete matches of a category drawn in the app', async () => {
+    const admin = await seedMember('ADMIN', `noremove-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'App draw', slug: `app-${randomUUID().slice(0, 8)}`, communityId: admin.communityId });
+    const category = await request(app).post(`/api/v1/admin/tournaments/${tournament.body.data.id}/categories`).set(headers).send({ name: 'Kelas A', code: 'KA', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    const refused = await request(app).post(`/api/v1/admin/categories/${category.body.data.id}/remove-unplayed`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('INVALID_STATE_TRANSITION');
+  });
 });
 
 describe('imported matches follow the category rules', () => {

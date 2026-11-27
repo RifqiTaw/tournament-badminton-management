@@ -9,7 +9,8 @@ import {
   type Court,
   type MatchSummary,
 } from "@tournament/contracts";
-import { AlertTriangle, CalendarDays, ClipboardList, RotateCcw, Save, Swords, Trophy } from "lucide-react";
+import { AlertTriangle, CalendarDays, ClipboardList, RotateCcw, Save, Swords, Trash2, Trophy } from "lucide-react";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { RelayPanel } from "@/components/relay-panel";
@@ -55,6 +56,13 @@ const OPEN_STATUSES: readonly MatchSummary["status"][] = [
   "IN_PROGRESS",
 ];
 
+/** What "Hapus partai" can delete: nothing has been played in it. */
+const REMOVABLE_STATUSES: readonly MatchSummary["status"][] = [
+  "SCHEDULED",
+  "READY",
+  "CANCELLED",
+];
+
 /** What "Kosongkan hasil" can return to not played. */
 const PLAYED_STATUSES: readonly MatchSummary["status"][] = [
   "IN_PROGRESS",
@@ -64,6 +72,7 @@ const PLAYED_STATUSES: readonly MatchSummary["status"][] = [
 
 export function MatchDetailView({ matchId }: { matchId: string }) {
   const { api } = useAuth();
+  const router = useRouter();
   const resource = useAdminResource(async () => {
     const match = await adminApi.matches.get(api, matchId);
     // Courts and names come from the match's own category → tournament, so the page
@@ -469,6 +478,35 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                       "Hasil partai dikosongkan.",
                     );
                     if (updated) resource.setData({ ...resource.data!, match: updated });
+                  }}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
+          {match.externalRef !== null && match.kind === "SINGLE" && REMOVABLE_STATUSES.includes(match.status) ? (
+            <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm">
+              <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
+                <CardTitle className="flex items-center gap-2"><Trash2 aria-hidden="true" className="size-5 text-red-700" />Hapus partai</CardTitle>
+                <CardDescription>
+                  Untuk partai hasil impor yang salah atau sudah tidak ada di file Tournament Planner terbaru.
+                  Partai dihapus dari jadwal, meja panggil, dan antrean lapangan; kalau sudah dipanggil ke lapangan,
+                  panggilannya ikut dibatalkan. Impor ulang file yang masih memuatnya akan membuatnya kembali.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-5">
+                <ReasonAction
+                  label="Hapus partai ini"
+                  title="Hapus partai ini?"
+                  description={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)} (${match.externalRef}) dihapus permanen. Alasannya dicatat di log.`}
+                  variant="destructive"
+                  pending={mutation.pending}
+                  onConfirm={async (reason) => {
+                    const removed = await mutation.run(
+                      () => adminApi.matches.remove(api, match.id, reason),
+                      "Partai dihapus.",
+                    );
+                    if (removed)
+                      router.push(`/admin/matches?categoryId=${match.categoryId}${lookups ? `&tournamentId=${lookups.tournamentId}` : ""}`);
                   }}
                 />
               </CardContent>

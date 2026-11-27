@@ -51,6 +51,7 @@ import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { readSnapshot } from './player-directory-service.js';
 import { refreshImportedRules } from './schedule-import/imported-rules.js';
+import { publishRemoved, REMOVABLE_STATUSES, removeUnstartedImported } from './schedule-import/remove-imported.js';
 import { planSchedule } from './schedule-planner.js';
 import { loadEffectiveConfiguration } from './tournament-service.js';
 import {
@@ -1066,6 +1067,32 @@ export function createMatchService(context: ApplicationContext) {
       for (const id of ids) await context.realtime.matchChanged(id);
       await context.realtime.categoryChanged(categoryId);
       return { reset: ids.length };
+    },
+
+    /** "Hapus partai": one imported match that has not started, e.g. a row of a wrong file. */
+    async removeMatch(id: string, reason: string, actor: Principal, requestId?: string) {
+      const current = await loadMatch(id);
+      await assertImportedCategory(current.categoryId);
+      if (current.externalRef === null || current.kind !== 'SINGLE') fail('INVALID_MATCH_TRANSITION', 'Hanya partai hasil impor yang bisa dihapus');
+      if (!(REMOVABLE_STATUSES as readonly string[]).includes(current.status)) {
+        fail('INVALID_MATCH_TRANSITION', 'Partai yang sudah dimulai atau selesai tidak bisa dihapus. Kosongkan hasilnya dulu, baru hapus.');
+      }
+      const rows = await context.db.transaction((transaction) => removeUnstartedImported(context, transaction, actor, [id], reason, requestId));
+      if (rows.length === 0) fail('INVALID_MATCH_TRANSITION', 'Partai ini baru saja dimulai, jadi tidak dihapus. Kosongkan hasilnya dulu, baru hapus.');
+      await publishRemoved(context, rows);
+      return { removed: rows.length };
+    },
+
+    /** "Hapus semua yang belum dimainkan": every unstarted imported match of a category, to start over from the next import. */
+    async removeUnplayed(categoryId: string, reason: string, actor: Principal, requestId?: string) {
+      await assertImportedCategory(categoryId);
+      const rows = await context.db.transaction(async (transaction) => {
+        const ids = await transaction.select({ id: matches.id }).from(matches)
+          .where(and(eq(matches.categoryId, categoryId), isNotNull(matches.externalRef), eq(matches.kind, 'SINGLE'), inArray(matches.status, [...REMOVABLE_STATUSES])));
+        return removeUnstartedImported(context, transaction, actor, ids.map((row) => row.id), reason, requestId);
+      });
+      await publishRemoved(context, rows);
+      return { removed: rows.length };
     },
 
     async correct(id: string, input: CorrectMatchRequest, actor: Principal, requestId?: string) {

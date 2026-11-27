@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { CallVoiceSettings } from "@/components/admin/call-voice-settings";
+import { ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { selectClassName } from "@/components/admin/form-field";
 import { PublicLiveSwitch } from "@/components/admin/public-live-switch";
@@ -446,6 +447,22 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                         <span className="text-xs text-slate-500">
                           Semua lapangan sudah punya panggilan
                         </span>
+                      ) : null}
+                      {match.externalRef !== null ? (
+                        <ReasonAction
+                          label="Hapus"
+                          title="Hapus partai ini?"
+                          description={`${teamsOf(match)} (${match.externalRef}) dihapus permanen dari jadwal dan meja panggil, misalnya karena sudah tidak ada di file Tournament Planner terbaru. Alasannya dicatat di log.`}
+                          variant="ghost"
+                          pending={mutation.pending}
+                          onConfirm={async (reason) => {
+                            const removed = await mutation.run(
+                              () => adminApi.matches.remove(api, match.id, reason),
+                              "Partai dihapus.",
+                            );
+                            if (removed) await desk.reload();
+                          }}
+                        />
                       ) : null}
                     </div>
                   </li>

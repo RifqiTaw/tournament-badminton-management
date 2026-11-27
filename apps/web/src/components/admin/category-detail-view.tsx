@@ -456,7 +456,7 @@ function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: st
   return (
     <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm lg:col-start-2">
       <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
-        <CardTitle className="flex items-center gap-2 text-base"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Kosongkan semua hasil</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-base"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Bersihkan partai impor</CardTitle>
         <CardDescription>
           Untuk membersihkan tes. Semua partai kategori ini yang sudah dimulai, selesai, atau dibatalkan kembali ke
           &quot;Terjadwal&quot;: skor, live score, pemenang, dan panggilan lapangan dihapus. Pendaftar, tim, aturan, dan
@@ -479,6 +479,27 @@ function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: st
             if (result) setDone(result.reset === 0 ? "Tidak ada partai yang sudah dimainkan; tidak ada yang diubah." : `${result.reset} partai dikosongkan hasilnya dan kembali ke antrean meja panggil.`);
           }}
         />
+        <div className="space-y-2 border-t border-red-100 pt-3">
+          <p className="text-xs leading-relaxed text-slate-600">
+            Impor pertama salah dan ingin mengulang dari nol? Hapus semua partai yang belum dimulai, lalu impor file yang benar.
+            Partai yang sedang atau sudah dimainkan tetap ada; kosongkan hasilnya dulu bila ikut mau dihapus.
+          </p>
+          <ReasonAction
+            label="Hapus semua partai yang belum dimulai"
+            title={`Hapus semua partai ${categoryName} yang belum dimulai?`}
+            description="Semua partai hasil impor yang belum dimulai dihapus permanen, termasuk yang sudah dipanggil ke lapangan. Impor ulang file yang benar untuk membuatnya lagi. Alasannya dicatat di log."
+            variant="destructive"
+            confirmText={categoryName}
+            pending={mutation.pending}
+            onConfirm={async (reason) => {
+              const result = await mutation.run(
+                () => adminApi.matches.removeUnplayed(api, categoryId, reason),
+                "",
+              );
+              if (result) setDone(result.removed === 0 ? "Tidak ada partai yang belum dimulai; tidak ada yang dihapus." : `${result.removed} partai yang belum dimulai dihapus.`);
+            }}
+          />
+        </div>
         <Feedback error={mutation.error} success={done} />
       </CardContent>
     </Card>
