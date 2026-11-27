@@ -24,6 +24,8 @@
  * PAKAI HANYA PADA SERVER MILIK SENDIRI, di luar jam pertandingan sungguhan.
  */
 
+import { startVpsWatch } from './vps-watch.mjs';
+
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1]);
 const web = (args.get('web') ?? '').replace(/\/+$/, '');
@@ -35,6 +37,9 @@ const windowSeconds = Number(args.get('window') ?? 10);
 const pauseSeconds = Number(args.get('pause') ?? 30);
 const stopEp = Number(args.get('stop-ep') ?? 16);
 const stopErrors = Number(args.get('stop-errors') ?? 0.05);
+const useVps = args.get('vps') === '1';
+const stopApiCpu = Number(args.get('stop-api-cpu') ?? 90);
+const stopMemMb = Number(args.get('stop-mem') ?? 300);
 
 if (!web || !slug || bursts.some((n) => !Number.isInteger(n) || n < 1 || n > 500) || !(windowSeconds >= 1)) {
   console.error('Pakai: node ops/loadtest/page-burst.mjs --web https://situs --slug turnamen [--api https://api.situs] [--path /tournaments/x] [--bursts 25,50,100] [--window 10] [--pause 30] [--stop-ep 16]');
@@ -68,7 +73,7 @@ const percentile = (values, p) => {
 
 let stopReason = '';
 let abort = new AbortController();
-const newStats = () => ({ pages: 0, pageOk: 0, pageFail: 0, pageStatus: new Map(), nginx: new Map(), html: [], ready: [], assets: 0, assetFail: 0, assetTimes: [], live: 0, liveFail: 0, liveTimes: [], ep: [] });
+const newStats = () => ({ pages: 0, pageOk: 0, pageFail: 0, pageStatus: new Map(), nginx: new Map(), html: [], ready: [], assets: 0, assetFail: 0, assetTimes: [], live: 0, liveFail: 0, liveTimes: [], ep: [], vps: [], bytes: 0 });
 let stats = newStats();
 
 const count = (map, key) => map.set(key, (map.get(key) ?? 0) + 1);
@@ -77,6 +82,7 @@ async function timed(url, timeoutMs) {
   const started = performance.now();
   const response = await fetch(url, { signal: AbortSignal.any([abort.signal, AbortSignal.timeout(timeoutMs)]), headers: { 'user-agent': 'Mozilla/5.0 (load test)' } });
   const body = await response.text();
+  stats.bytes += body.length;
   return { response, body, ms: performance.now() - started };
 }
 
@@ -140,6 +146,7 @@ function report(label) {
   console.log(`${label}`);
   console.log(`  halaman   ${stats.pageOk}/${stats.pages} berhasil (${(failRate * 100).toFixed(1)}% gagal) | HTML p50 ${Math.round(percentile(stats.html, 50))}ms p95 ${Math.round(percentile(stats.html, 95))}ms maks ${Math.round(Math.max(0, ...stats.html))}ms | status ${statuses} | cache nginx ${nginx}`);
   console.log(`  file JS/CSS ${stats.assets} (${stats.assetFail} gagal) p95 ${Math.round(percentile(stats.assetTimes, 95))}ms | skor live pertama ${stats.live} (${stats.liveFail} gagal) p95 ${Math.round(percentile(stats.liveTimes, 95))}ms`);
+  if (stats.vps.length) console.log(`  server CPU maks ${Math.max(...stats.vps.map((v) => v.cpu))}% | web ${Math.max(...stats.vps.map((v) => v.webCpu))}%/core | API ${Math.max(...stats.vps.map((v) => v.apiCpu))}%/core | beban ${Math.max(...stats.vps.map((v) => v.load)).toFixed(1)} | memori sisa ${Math.min(...stats.vps.map((v) => v.memFreeMb))}MB | diunduh ${(stats.bytes / 1048576).toFixed(0)}MB (${(stats.bytes / Math.max(1, stats.pages) / 1024).toFixed(0)} KB per pengunjung, belum dikompres)`);
   console.log(`  siap dipakai (HTML+file+skor) p50 ${Math.round(percentile(stats.ready, 50))}ms p95 ${Math.round(percentile(stats.ready, 95))}ms${eps.length ? ` | Entry Processes maks ${Math.max(...eps)}` : ''}`);
   return failRate;
 }
@@ -149,6 +156,26 @@ async function main() {
   console.log(`Uji buka halaman ${web}${path}: gelombang ${bursts.join(' → ')} pengunjung, masing-masing dalam ${windowSeconds} dtk, jeda ${pauseSeconds} dtk.`);
   console.log(withCpanel ? `Entry Processes dipantau; rem otomatis di ${stopEp}.` : 'Entry Processes TIDAK dipantau (CPANEL_HOST/USER/PASS kosong).');
 
+  let watch;
+  if (useVps) {
+    let hot = 0;
+    watch = startVpsWatch({
+      onSample: (sample) => {
+        stats.vps.push(sample);
+        // Proses web atau API memakai satu core penuh dua kali berturut-turut = jenuh.
+        hot = Math.max(sample.apiCpu, sample.webCpu) >= stopApiCpu ? hot + 1 : 0;
+        if (hot >= 4 && !stopReason) {
+          stopReason = `CPU proses ${Math.max(sample.apiCpu, sample.webCpu)}% dari satu core terlalu lama`;
+          abort.abort();
+        }
+        if (sample.memFreeMb < stopMemMb && !stopReason) {
+          stopReason = `memori server tinggal ${sample.memFreeMb}MB`;
+          abort.abort();
+        }
+      },
+    });
+    console.log('Server VPS dipantau (CPU, beban, memori).');
+  }
   let sampler;
   if (withCpanel) {
     console.log(`Sebelum uji: Entry Processes ${(await entryProcesses()).ep}/20.`);
@@ -188,6 +215,7 @@ async function main() {
   }
 
   clearInterval(sampler);
+  watch?.stop();
   console.log(stopReason ? `DIHENTIKAN OTOMATIS: ${stopReason}. Semua permintaan dibatalkan.` : 'Selesai tanpa rem otomatis.');
   if (withCpanel) {
     await sleep(8_000);

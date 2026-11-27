@@ -11,7 +11,8 @@
  *     harus membaca database (meniru cache yang dikosongkan oleh perubahan skor). 0 = semua
  *     dijawab dari cache, keadaan paling ringan dan paling tidak realistis saat ada yang main.
  *
- * Bila CPANEL_HOST, CPANEL_USER dan CPANEL_PASS diisi, Entry Processes dibaca dari cPanel
+ * Di VPS pakai --vps 1 (CPU, beban, memori lewat SSH; rem otomatis di --stop-api-cpu 90 dan --stop-mem 300).
+ * Di shared hosting: bila CPANEL_HOST, CPANEL_USER dan CPANEL_PASS diisi, Entry Processes dibaca dari cPanel
  * tiap 5 detik. REM OTOMATIS: uji langsung dihentikan bila Entry Processes mencapai
  * --stop-ep (bawaan 16 dari 20) atau lebih dari --stop-errors (bawaan 5%) permintaan gagal
  * dalam satu tahap, supaya uji ini tidak menjatuhkan server.
@@ -26,6 +27,8 @@
  */
 import { io } from 'socket.io-client';
 
+import { startVpsWatch } from './vps-watch.mjs';
+
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1]);
 const api = (args.get('api') ?? '').replace(/\/+$/, '');
@@ -37,6 +40,9 @@ const pollSeconds = Number(args.get('poll') ?? 5);
 const missRatio = Number(args.get('miss') ?? 0);
 const stopEp = Number(args.get('stop-ep') ?? 16);
 const stopErrors = Number(args.get('stop-errors') ?? 0.05);
+const useVps = args.get('vps') === '1';
+const stopApiCpu = Number(args.get('stop-api-cpu') ?? 90);
+const stopMemMb = Number(args.get('stop-mem') ?? 300);
 const origin = args.get('origin') ?? api.replace('://api.', '://');
 
 if (!api || !slug || stages.some((n) => !Number.isInteger(n) || n < 1 || n > 1000) || !(stageSeconds >= 10) || !(pollSeconds >= 1) || !(missRatio >= 0 && missRatio <= 1)) {
@@ -63,7 +69,7 @@ async function entryProcesses() {
 }
 
 // ---------- statistik per tahap
-const newStats = () => ({ requests: 0, ok: 0, rate429: 0, paused: 0, server5xx: 0, otherStatus: 0, timeouts: 0, network: 0, hit: 0, miss: 0, stale: 0, latencies: [], ep: [], cpu: [] });
+const newStats = () => ({ requests: 0, ok: 0, rate429: 0, paused: 0, server5xx: 0, otherStatus: 0, timeouts: 0, network: 0, hit: 0, miss: 0, stale: 0, latencies: [], ep: [], cpu: [], vps: [] });
 let stats = newStats();
 let stopReason = '';
 let rateLimit = null;
@@ -139,6 +145,7 @@ function report(label, seconds) {
       `cache H/S/M ${stats.hit}/${stats.stale}/${stats.miss}`,
       `gagal ${(errorRate * 100).toFixed(1)}% (429:${stats.rate429} 5xx:${stats.server5xx} timeout:${stats.timeouts} jaringan:${stats.network})`,
       stats.paused ? `dihentikan-panitia:${stats.paused}` : '',
+      stats.vps.length ? `server CPU maks ${Math.max(...stats.vps.map((v) => v.cpu))}% (API ${Math.max(...stats.vps.map((v) => v.apiCpu))}%/core, web ${Math.max(...stats.vps.map((v) => v.webCpu))}%/core) beban ${Math.max(...stats.vps.map((v) => v.load)).toFixed(1)} memori sisa ${Math.min(...stats.vps.map((v) => v.memFreeMb))}MB` : '',
       eps.length ? `EP maks ${Math.max(...eps)} rata ${(eps.reduce((a, b) => a + b, 0) / eps.length).toFixed(1)}` : '',
     ].filter(Boolean).join(' | '),
   );
@@ -156,6 +163,20 @@ async function main() {
     process.exit(1);
   }
 
+  let watch;
+  if (useVps) {
+    let hot = 0;
+    watch = startVpsWatch({
+      onSample: (sample) => {
+        stats.vps.push(sample);
+        // Satu core API penuh dua kali berturut-turut = jenuh; memori hampir habis = bahaya.
+        hot = sample.apiCpu >= stopApiCpu ? hot + 1 : 0;
+        if (hot >= 2 && !stopReason) stopReason = `CPU proses API ${sample.apiCpu}% dari satu core`;
+        if (sample.memFreeMb < stopMemMb && !stopReason) stopReason = `memori server tinggal ${sample.memFreeMb}MB`;
+      },
+    });
+    console.log(`Server VPS dipantau; rem otomatis bila CPU API ≥${stopApiCpu}% dua kali berturut-turut atau memori < ${stopMemMb}MB.`);
+  }
   let sampler;
   if (withCpanel) {
     const base = await entryProcesses();
@@ -198,6 +219,7 @@ async function main() {
   for (const viewer of viewers) clearTimeout(viewer.timer);
   for (const socket of staff) socket.disconnect();
   clearInterval(sampler);
+  watch?.stop();
   console.log(stopReason ? `DIHENTIKAN OTOMATIS: ${stopReason}. Server sudah dibebaskan.` : 'Selesai tanpa rem otomatis.');
   if (withCpanel) {
     await sleep(8_000);
