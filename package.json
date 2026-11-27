@@ -14,6 +14,7 @@
     "lint": "npm run lint --workspaces --if-present",
     "build": "npm run build --workspace @tournament/domain --workspace @tournament/contracts --workspace @tournament/database --workspace @tournament/api --workspace @tournament/web",
     "deploy:build": "node scripts/build-deploy.mjs",
+    "deploy:vps": "node scripts/deploy-vps.mjs",
     "db:up": "docker compose up -d postgres",
     "db:down": "docker compose down",
     "db:generate": "npm run db:generate --workspace @tournament/database",
