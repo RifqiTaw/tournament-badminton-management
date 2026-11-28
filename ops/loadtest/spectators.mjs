@@ -17,6 +17,8 @@
  */
 import { io } from 'socket.io-client';
 
+import { startVpsWatch } from './vps-watch.mjs';
+
 const args = new Map();
 for (let i = 2; i < process.argv.length; i += 2) args.set(process.argv[i].replace(/^--/, ''), process.argv[i + 1]);
 const base = (args.get('url') ?? '').replace(/\/+$/, '');
@@ -25,6 +27,10 @@ const viewers = Number(args.get('viewers') ?? 100);
 const seconds = Number(args.get('seconds') ?? 60);
 const rampSeconds = Number(args.get('ramp') ?? 10);
 const POLL_MS = 20_000;
+const useVps = args.get('vps') === '1';
+const stopApiCpu = Number(args.get('stop-api-cpu') ?? 90);
+const stopMemMb = Number(args.get('stop-mem') ?? 300);
+const stopErrors = Number(args.get('stop-errors') ?? 0.05);
 
 if (!base || !Number.isInteger(viewers) || viewers < 1 || !(seconds >= 5)) {
   console.error('Pakai: node ops/loadtest/spectators.mjs --url https://alamat-situs [--slug nama-turnamen] [--viewers 100] [--seconds 60] [--ramp 10]');
@@ -47,7 +53,10 @@ const stats = {
   websocket: 0,
   polling: 0,
   events: 0,
+  attempts: 0,
+  vps: [],
 };
+let stopReason = '';
 
 async function get(path) {
   const started = performance.now();
@@ -78,6 +87,7 @@ const timers = [];
 const deadline = Date.now() + seconds * 1000;
 
 function startViewer() {
+  stats.attempts += 1;
   const socket = io(base, { path: '/socket.io', reconnection: false, timeout: 10_000, auth: {} });
   sockets.push(socket);
   let liveIds = [];
@@ -117,12 +127,30 @@ for (let i = 0; i < viewers; i += 1) {
   timers.push(setTimeout(startViewer, (i / viewers) * rampSeconds * 1000));
 }
 
+let watch;
+if (useVps) {
+  let hot = 0;
+  watch = startVpsWatch({
+    onSample: (sample) => {
+      stats.vps.push(sample);
+      // Satu core API penuh dua kali berturut-turut = jenuh; memori hampir habis = bahaya.
+      hot = sample.apiCpu >= stopApiCpu ? hot + 1 : 0;
+      if (hot >= 2 && !stopReason) stopReason = `CPU proses API ${sample.apiCpu}% dari satu core`;
+      if (sample.memFreeMb < stopMemMb && !stopReason) stopReason = `memori server tinggal ${sample.memFreeMb}MB`;
+    },
+  });
+  console.log(`Server VPS dipantau; rem otomatis bila CPU API ≥${stopApiCpu}% dua kali berturut-turut, memori < ${stopMemMb}MB, atau > ${Math.round(stopErrors * 100)}% sambungan/permintaan gagal.`);
+}
+
 const ticker = setInterval(() => {
+  const failed = stats.failures + stats.connectErrors + (stats.statuses.get(429) ?? 0) + [...stats.statuses].filter(([status]) => status >= 500).reduce((sum, [, count]) => sum + count, 0);
+  if (stats.attempts + stats.requests >= 60 && failed / (stats.attempts + stats.requests) > stopErrors && !stopReason) stopReason = `lebih dari ${Math.round(stopErrors * 100)}% sambungan/permintaan gagal`;
   const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
   process.stdout.write(`\r  sisa ${String(left).padStart(3)} dtk · tersambung ${stats.connected}/${viewers} · permintaan ${stats.requests} · gagal ${stats.failures}   `);
 }, 1000);
 
-await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+while (Date.now() < deadline && !stopReason) await new Promise((resolve) => setTimeout(resolve, 500));
+watch?.stop();
 clearInterval(ticker);
 for (const timer of timers) { clearTimeout(timer); clearInterval(timer); }
 for (const socket of sockets) socket.close();
@@ -142,7 +170,8 @@ Permintaan HTTP       : ${stats.requests} (${(stats.requests / seconds).toFixed(
   status              : ${statuses}
   gagal tersambung    : ${stats.failures}
   dijawab dari cache  : ${stats.cacheHit} dari ${stats.cacheHit + stats.cacheMiss} yang berlabel
-Waktu jawab (ms)      : median ${pct(50).toFixed(0)} · p95 ${pct(95).toFixed(0)} · p99 ${pct(99).toFixed(0)}
+${stats.vps.length ? `Server VPS            : CPU maks ${Math.max(...stats.vps.map((v) => v.cpu))}% · API ${Math.max(...stats.vps.map((v) => v.apiCpu))}%/core · web ${Math.max(...stats.vps.map((v) => v.webCpu))}%/core · beban ${Math.max(...stats.vps.map((v) => v.load)).toFixed(1)} · memori sisa ${Math.min(...stats.vps.map((v) => v.memFreeMb))}MB
+` : ''}Waktu jawab (ms)      : median ${pct(50).toFixed(0)} · p95 ${pct(95).toFixed(0)} · p99 ${pct(99).toFixed(0)}
 
 Kesimpulan:`);
 const problems = [];
@@ -151,5 +180,6 @@ if (stats.failures > 0) problems.push(`${stats.failures} permintaan gagal tersam
 if ([...stats.statuses.keys()].some((s) => s >= 500)) problems.push('Ada jawaban error server (5xx).');
 if (stats.connected < viewers * 0.95) problems.push(`Hanya ${stats.connected} dari ${viewers} koneksi realtime berhasil.`);
 if (pct(95) > 1500) problems.push(`Waktu jawab p95 ${pct(95).toFixed(0)} ms terlalu lambat (target di bawah 1500 ms).`);
+if (stopReason) problems.unshift(`DIHENTIKAN OTOMATIS: ${stopReason}. Semua sambungan sudah ditutup.`);
 console.log(problems.length === 0 ? '  ✅ Tidak ada masalah terdeteksi pada beban ini.' : problems.map((p) => `  ⚠️  ${p}`).join('\n'));
 process.exit(0);
