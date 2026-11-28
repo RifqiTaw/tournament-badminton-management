@@ -27,10 +27,12 @@ import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-e
 import { cn } from "@/lib/utils";
 
 type DeskCourt = CallDesk["courts"][number];
-type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]>;
+type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]> | DeskCourt["queued"][number];
 
 /** Matches shown before "show all": a few time blocks are what the desk works from. */
 const SHOWN = 40;
+/** Lined-up matches listed on a court card before "+N lagi". */
+const QUEUED_SHOWN = 3;
 /** Day choices besides a day key (YYYY-MM-DD). */
 const ALL_DAYS = "all";
 const UNSCHEDULED = "none";
@@ -121,8 +123,6 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   const timeZone = resolveTimeZone(tournament.data?.timezone);
   const { courts, queue: allWaiting } = desk.data;
   const open = courts.filter((court) => court.status !== "UNAVAILABLE");
-  // A court takes one call at a time: free, or playing with nothing called next yet.
-  const callable = open.filter((court) => court.waiting === null);
 
   // The desk works one day at a time: today, or the next day still to play once today's
   // matches are all called. Courts are never filtered: they show what is really happening.
@@ -159,6 +159,23 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       "",
     );
     // The announcement then shows on that court's card, where it can be read out again.
+    if (result) await desk.reload();
+  }
+
+  // A court that already has a call takes more as a draft: its phone lists them as coming next.
+  async function lineUp(match: DeskMatch, court: DeskCourt) {
+    const result = await mutation.run(
+      () => adminApi.callDesk.queue(api, match.id, court.id),
+      `Masuk antrean ${court.name}.`,
+    );
+    if (result) await desk.reload();
+  }
+
+  async function unqueue(match: DeskMatch) {
+    const result = await mutation.run(
+      () => adminApi.callDesk.unqueue(api, match.id),
+      "Dikeluarkan dari antrean lapangan.",
+    );
     if (result) await desk.reload();
   }
 
@@ -323,6 +340,53 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                     </div>
                   </div>
                 ) : null}
+                {court.queued.length > 0 ? (
+                  <div className="space-y-1 border-t border-slate-100 pt-2">
+                    <p className="text-xs font-semibold text-slate-600">
+                      Antrean berikutnya · {court.queued.length}
+                    </p>
+                    <ol className="space-y-1">
+                      {court.queued.slice(0, QUEUED_SHOWN).map((match, index) => (
+                        <li
+                          key={match.id}
+                          className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-50 px-2 py-1.5 text-xs"
+                        >
+                          <span className="min-w-0 flex-1 basis-32 break-words text-slate-800">
+                            {index + 1}. {teamsOf(match)}
+                            {match.busy ? (
+                              <span className="block text-amber-800">{match.busy}</span>
+                            ) : null}
+                          </span>
+                          {index === 0 && court.waiting === null && state !== "closed" ? (
+                            <Button
+                              size="sm"
+                              className="h-7 px-2 text-xs"
+                              disabled={mutation.pending || match.busy !== null}
+                              onClick={() => void call(match, court)}
+                            >
+                              Panggil
+                            </Button>
+                          ) : null}
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs"
+                            aria-label={`Keluarkan ${teamsOf(match)} dari antrean ${court.name}`}
+                            disabled={mutation.pending}
+                            onClick={() => void unqueue(match)}
+                          >
+                            Keluarkan
+                          </Button>
+                        </li>
+                      ))}
+                    </ol>
+                    {court.queued.length > QUEUED_SHOWN ? (
+                      <p className="text-xs text-slate-500">
+                        +{court.queued.length - QUEUED_SHOWN} lagi
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           );
@@ -396,7 +460,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                   <li
                     key={match.id}
                     className={cn(
-                      "grid gap-2 p-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center",
+                      // Many courts with long names wrap inside their column instead of
+                      // squeezing the match details into a sliver on wide screens.
+                      "grid gap-2 p-3 xl:grid-cols-[minmax(16rem,1fr)_minmax(0,1.6fr)] xl:items-center",
                       match.id === suggestion && "bg-brand-50/60",
                     )}
                   >
@@ -418,34 +484,45 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                       ) : null}
                     </div>
                     <div
-                      className="flex flex-wrap gap-1.5"
+                      className="flex min-w-0 flex-wrap gap-1.5 xl:justify-end"
                       role="group"
                       aria-label={`Panggil ${teamsOf(match)} ke`}
                     >
-                      {callable.map((court) => (
-                        <Button
-                          key={court.id}
-                          size="sm"
-                          variant={court.playing ? "outline" : "default"}
-                          disabled={mutation.pending || match.busy !== null}
-                          title={
-                            court.playing
-                              ? `${court.name} masih dipakai: dipanggil sebagai partai berikutnya`
-                              : `Panggil ke ${court.name}`
-                          }
-                          onClick={() => void call(match, court)}
-                        >
-                          {court.name}
-                          {court.playing ? (
-                            <span className="text-xs font-normal">
-                              (berikutnya)
-                            </span>
-                          ) : null}
-                        </Button>
-                      ))}
-                      {callable.length === 0 ? (
+                      {open.map((court) => {
+                        // A court with a call already waiting takes this one as a draft.
+                        const draft = court.waiting !== null;
+                        const teamsKnown = match.context.homeTeam !== null && match.context.awayTeam !== null;
+                        return (
+                          <Button
+                            key={court.id}
+                            size="sm"
+                            variant={draft || court.playing ? "outline" : "default"}
+                            className={cn(
+                              "h-auto min-h-9 max-w-full whitespace-normal py-1.5 text-left",
+                              draft && "border-dashed",
+                            )}
+                            disabled={mutation.pending || (draft ? !teamsKnown : match.busy !== null)}
+                            title={
+                              draft
+                                ? `${court.name} sudah punya panggilan: masukkan ke antrean lapangan ini`
+                                : court.playing
+                                  ? `${court.name} masih dipakai: dipanggil sebagai partai berikutnya`
+                                  : `Panggil ke ${court.name}`
+                            }
+                            onClick={() => void (draft ? lineUp(match, court) : call(match, court))}
+                          >
+                            {court.name}
+                            {draft || court.playing ? (
+                              <span className="text-xs font-normal">
+                                {draft ? "(antrekan)" : "(berikutnya)"}
+                              </span>
+                            ) : null}
+                          </Button>
+                        );
+                      })}
+                      {open.length === 0 ? (
                         <span className="text-xs text-slate-500">
-                          Semua lapangan sudah punya panggilan
+                          Semua lapangan ditutup
                         </span>
                       ) : null}
                       {match.externalRef !== null ? (

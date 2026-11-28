@@ -170,6 +170,11 @@ export const callDeskSchema = z.object({
     playing: scorerMatchSummarySchema.nullable(),
     /** Called and not started yet: next on this court. */
     waiting: scorerMatchSummarySchema.nullable(),
+    /**
+     * Lined up for this court after that, not called yet (a draft): the court's phone lists
+     * them under "Setelah ini", and the desk calls the first one once the court is free.
+     */
+    queued: z.array(scorerMatchSummarySchema.extend({ busy: z.string().nullable() })).default([]),
   })),
   queue: z.array(scorerMatchSummarySchema.extend({
     /** Why it cannot be called now (a player on court, teams unknown); null if it can. */

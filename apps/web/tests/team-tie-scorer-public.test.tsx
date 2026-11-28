@@ -58,7 +58,8 @@ describe('scorer TEAM NORMAL rubber', () => {
     expect(screen.queryByText('Dibatalkan')).not.toBeInTheDocument();
     expect(screen.queryByText('Hasil akhir')).not.toBeInTheDocument();
     expect(screen.getByText('Partai tidak dimainkan')).toBeInTheDocument();
-    expect(screen.getAllByText('—')).toHaveLength(2);
+    // No score for a rubber that was never played, only why.
+    expect(screen.getByText('Pemenang beregu sudah ditentukan. Tombol skor sudah dikunci.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Mulai pertandingan' })).not.toBeInTheDocument();
   });
 

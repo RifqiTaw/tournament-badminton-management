@@ -761,6 +761,8 @@ export function createMatchService(context: ApplicationContext) {
 
       const playing = rows.filter((row) => row.status === 'IN_PROGRESS' && row.courtId !== null && row.kind !== 'TIE');
       const waiting = rows.filter((row) => row.status !== 'IN_PROGRESS' && row.courtId !== null && row.calledAt !== null && row.kind !== 'RUBBER');
+      // On a court's list but not called yet (a draft), in order of play like the phone shows them.
+      const lined = rows.filter((row) => row.status !== 'IN_PROGRESS' && row.courtId !== null && row.calledAt === null && row.kind !== 'RUBBER');
       const queue = rows.filter((row) => row.status !== 'IN_PROGRESS' && row.courtId === null && row.kind !== 'RUBBER');
       // The games of what is on court, for its score.
       const setRows = playing.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, playing.map((row) => row.id))).orderBy(asc(matchSets.setNumber));
@@ -801,7 +803,8 @@ export function createMatchService(context: ApplicationContext) {
         courts: courtRows.map((court) => {
           const live = playing.find((row) => row.courtId === court.id);
           const next = waiting.filter((row) => row.courtId === court.id).sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''))[0];
-          return { id: court.id, name: court.name, status: court.status, playing: live ? view(live) : null, waiting: next ? view(next) : null };
+          const queued = lined.filter((row) => row.courtId === court.id).map((row) => ({ ...view(row), busy: busyReason(row) }));
+          return { id: court.id, name: court.name, status: court.status, playing: live ? view(live) : null, waiting: next ? view(next) : null, queued };
         }),
         queue: queue.map((row) => ({ ...view(row), busy: busyReason(row) })),
       };
@@ -847,6 +850,48 @@ export function createMatchService(context: ApplicationContext) {
         const now = context.now().toISOString();
         await transaction.update(matches).set({ courtId, calledAt: now, revision: sql`${matches.revision} + 1`, updatedAt: now }).where(eq(matches.id, id));
         return current.kind === 'TIE' ? cascadeToRubbers(transaction, id, { courtId }) : [];
+      });
+      await Promise.all([id, ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      return matchSummary(await loadMatch(id));
+    },
+
+    /**
+     * Lines a match up for a court without calling it (a draft): the court's phone shows it
+     * as coming next, and the desk calls it once the court has room. Nobody is reserved by
+     * it, so a player still on another court can be lined up for later.
+     */
+    async queue(id: string, courtId: string) {
+      const row = await loadMatch(id);
+      if (row.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Antrekan pertandingan beregunya, bukan partainya');
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (current.status !== 'SCHEDULED' && current.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dimulai atau selesai');
+        if (current.calledAt !== null) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dipanggil. Batalkan panggilannya dulu.');
+        if (current.homeTeamId === null || current.awayTeamId === null) fail('INVALID_MATCH_TRANSITION', 'Kedua tim pertandingan ini belum ditentukan');
+        const court = (await transaction.select({ id: courts.id }).from(courts).where(and(eq(courts.id, courtId), eq(courts.tournamentId, current.tournamentId), isNull(courts.deletedAt))).limit(1))[0];
+        if (court === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan di turnamen ini');
+        await assertCourtUsable(transaction, courtId);
+        const now = context.now().toISOString();
+        await transaction.update(matches).set({ courtId, revision: sql`${matches.revision} + 1`, updatedAt: now }).where(eq(matches.id, id));
+        return current.kind === 'TIE' ? cascadeToRubbers(transaction, id, { courtId }) : [];
+      });
+      await Promise.all([id, ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
+      return matchSummary(await loadMatch(id));
+    },
+
+    /** Takes a lined-up (not called) match off its court, back to the desk's list. */
+    async unqueue(id: string) {
+      const row = await loadMatch(id);
+      const rubberIds = await context.db.transaction(async (transaction) => {
+        const current = await lockMatchById(transaction, id);
+        if (current === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+        if (current.status !== 'SCHEDULED' && current.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan yang sudah dimulai tidak bisa dikeluarkan dari antrean');
+        if (current.calledAt !== null) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dipanggil. Pakai "Batal panggil".');
+        if (current.courtId === null) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini tidak ada di antrean lapangan');
+        const now = context.now().toISOString();
+        await transaction.update(matches).set({ courtId: null, revision: sql`${matches.revision} + 1`, updatedAt: now }).where(eq(matches.id, id));
+        return row.kind === 'TIE' ? cascadeToRubbers(transaction, id, { courtId: null }) : [];
       });
       await Promise.all([id, ...rubberIds].map((matchId) => context.realtime.matchChanged(matchId)));
       return matchSummary(await loadMatch(id));

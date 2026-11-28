@@ -2941,6 +2941,23 @@ describe('order of play import and match desk', () => {
     const after = await desk();
     expect(after.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, first!.id]);
     expect(after.courts[1].waiting.id).toBe(third!.id);
+
+    // A court with a call waiting takes more as a draft: not called, but on its phone's list.
+    const lineUp = (matchId: string, courtId: string) => request(app).post(`/api/v1/admin/matches/${matchId}/queue`).set(headers).send({ courtId });
+    expect((await lineUp(second!.id, courtIds[1]!)).status).toBe(200);
+    const lined = await desk();
+    expect(lined.courts[1].queued.map((match: { id: string; calledAt: string | null }) => [match.id, match.calledAt])).toEqual([[second!.id, null]]);
+    expect(lined.queue.map((match: { id: string }) => match.id)).toEqual([first!.id]);
+    const phone2 = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[1]}/queue`).set(headers);
+    expect(phone2.body.data.map((match: { id: string }) => match.id)).toEqual([third!.id, second!.id]);
+    // A called match is taken back with "Batal panggil", not out of a line.
+    expect((await lineUp(third!.id, courtIds[0]!)).body.error.code).toBe('INVALID_MATCH_TRANSITION');
+    expect((await request(app).post(`/api/v1/admin/matches/${third!.id}/unqueue`).set(headers)).body.error.code).toBe('INVALID_MATCH_TRANSITION');
+
+    expect((await request(app).post(`/api/v1/admin/matches/${second!.id}/unqueue`).set(headers)).status).toBe(200);
+    const back = await desk();
+    expect(back.courts[1].queued).toEqual([]);
+    expect(back.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, first!.id]);
   });
 
   it('erases test results: one match, then a whole category, back to not played, and a re-import updates them again', async () => {

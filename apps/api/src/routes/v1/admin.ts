@@ -243,6 +243,8 @@ export function adminRoutes(
   router.put('/tournaments/:id/public-live', validate('params', idParams), validate('body', updatePublicLiveRequestSchema), tenant('tournament'), async (request, response) => success(response, await publicLive.update(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.get('/tournaments/:id/call-desk', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await matches.callDesk(String(request.params.id))));
   router.post('/matches/:id/call', validate('params', idParams), validate('body', callMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.call(String(request.params.id), request.body.courtId)));
+  router.post('/matches/:id/queue', validate('params', idParams), validate('body', callMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.queue(String(request.params.id), request.body.courtId)));
+  router.post('/matches/:id/unqueue', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.unqueue(String(request.params.id))));
   router.post('/matches/:id/uncall', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.uncall(String(request.params.id))));
   // An order of play exported from Tournament Planner (PBSI): preview, then import.
   router.post('/tournaments/:id/schedule-import/preview', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduleImport.preview(String(request.params.id), request.body)));

@@ -355,6 +355,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         //   {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
         // </p>
         <></>
+      ) : isTerminal ? (
+        // Finished: a small summary, so "Pertandingan berikutnya" sits right under it
+        // without scrolling. The games stay in view as the match's history.
+        <FinishedSummary match={match} home={home} away={away} unplayed={unplayed} />
       ) : <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
         <CardHeader className="border-b border-brand-100/60 bg-gradient-to-r from-brand-50 to-white p-5 sm:p-7">
           <div className="flex flex-wrap items-start justify-between gap-3">
@@ -401,6 +405,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </CardContent>
       </Card>}
 
+      {isTerminal ? <NextMatchButton waiting={sync.pendingCount > 0} /> : null}
+
       {!focus ? <RubberContext match={match} home={home} away={away} /> : null}
 
       {offlineNotice}
@@ -411,37 +417,6 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           <Button size="sm" variant="ghost" onClick={sync.dismissNotice}>Tutup</Button>
         </div>
       ) : null}
-
-      {unplayed ? (
-        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
-          <CardHeader>
-            <CardTitle>Partai tidak dimainkan</CardTitle>
-            <CardDescription>
-              Pemenang beregu sudah ditentukan. Tombol skor sudah dikunci.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      ) : isTerminal ? (
-        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
-          <CardHeader>
-            <CardTitle>Hasil akhir</CardTitle>
-            <CardDescription>Tombol skor sudah dikunci.</CardDescription>
-          </CardHeader>
-          <CardContent className="text-center">
-            <p className="text-2xl font-black">
-              {home} {match.homeSetsWon}–{match.awaySetsWon} {away}
-            </p>
-            <p className="mt-2 text-sm text-slate-600">
-              Pemenang: {teamName(match, match.winnerTeamId)} ·{" "}
-              {match.resultType
-                ? resultTypeLabel[match.resultType]
-                : matchStatusLabel[match.status]}
-            </p>
-          </CardContent>
-        </Card>
-      ) : null}
-
-      {isTerminal ? <NextMatchButton waiting={sync.pendingCount > 0} /> : null}
 
       {lockedElsewhere ? takeOver : null}
 
@@ -595,6 +570,49 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       ) : null}
       </section> : null}
     </div>
+  );
+}
+
+/** A finished match in a few lines: result, winner and the score of each game. */
+function FinishedSummary({ match, home, away, unplayed }: { match: ScorerMatch; home: string; away: string; unplayed: boolean }) {
+  const games = match.sets.filter((set) => set.status === "COMPLETED").sort((a, b) => a.setNumber - b.setNumber);
+  return (
+    <section
+      aria-label="Hasil akhir"
+      className="space-y-2 rounded-3xl border border-white bg-white p-4 shadow-lg shadow-slate-900/5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-bold text-slate-900">{unplayed ? "Partai tidak dimainkan" : "Hasil akhir"}</h2>
+        <Badge variant={match.status === "CANCELLED" && !unplayed ? "destructive" : "default"}>
+          {unplayed ? "Tidak dimainkan" : matchStatusLabel[match.status]}
+        </Badge>
+      </div>
+      <p className="break-words text-xs font-semibold text-slate-500">
+        {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
+      </p>
+      {unplayed ? (
+        <p className="text-sm text-slate-700">Pemenang beregu sudah ditentukan. Tombol skor sudah dikunci.</p>
+      ) : (
+        <>
+          <p className="break-words text-lg font-black text-slate-900">
+            {home} <span className="tabular-nums text-brand-800">{match.homeSetsWon}–{match.awaySetsWon}</span> {away}
+          </p>
+          {games.length > 0 ? (
+            <p aria-label="Skor per gim" className="flex flex-wrap gap-x-3 gap-y-1 text-sm tabular-nums text-slate-700">
+              {games.map((set) => (
+                <span key={set.setNumber}>
+                  Gim {set.setNumber}: <strong>{set.homeScore}–{set.awayScore}</strong>
+                </span>
+              ))}
+            </p>
+          ) : null}
+          <p className="text-xs text-slate-500">
+            Pemenang: {teamName(match, match.winnerTeamId)} ·{" "}
+            {match.resultType ? resultTypeLabel[match.resultType] : matchStatusLabel[match.status]} · tombol skor dikunci
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 

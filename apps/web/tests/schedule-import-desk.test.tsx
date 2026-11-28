@@ -143,7 +143,7 @@ describe('match desk', () => {
     const last = [1, 2].map((n) => deskMatch(`late-${n}`, { matchNumber: n, scheduledAt: `2020-03-02T01:0${n}:00.000Z` }));
     const noTime = deskMatch('loose', { matchNumber: 9, scheduledAt: null });
     vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
-      courts: [{ id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null }],
+      courts: [{ id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null, queued: [] }],
       queue: [earlier, ...last, noTime],
     });
     renderAsAdmin(<Desk tournamentId={tournament.id} />);
@@ -174,8 +174,8 @@ describe('match desk', () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
     const desk: CallDesk = {
       courts: [
-        { id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null },
-        { id: 'court-2', name: 'Lapangan 2', status: 'UNAVAILABLE', playing: null, waiting: null },
+        { id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null, queued: [] },
+        { id: 'court-2', name: 'Lapangan 2', status: 'UNAVAILABLE', playing: null, waiting: null, queued: [] },
       ],
       queue: [
         deskMatch('match-1'),
@@ -221,6 +221,36 @@ describe('match desk', () => {
     });
     expect(screen.queryByRole('button', { name: 'Bacakan panggilan Lapangan 2' })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
+  });
+
+  it('lines matches up behind a court that already has a call, and calls the first one once the court has room', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const waiting = deskMatch('called') as CallDesk['courts'][number]['waiting'];
+    const lined = deskMatch('lined', { matchNumber: 4, context: { ...deskMatch('x').context, homeTeam: { id: 'team-a', displayName: 'Ayu / Mirna' }, awayTeam: { id: 'team-b', displayName: 'Barry / Becky' } } });
+    const loose = deskMatch('loose', { matchNumber: 5, context: { ...deskMatch('x').context, homeTeam: { id: 'team-c', displayName: 'Citra / Dewi' }, awayTeam: { id: 'team-d', displayName: 'Eka / Fani' } } });
+    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+      courts: [
+        { id: 'court-1', name: 'Lapangan 1', status: 'IN_USE', playing: null, waiting, queued: [] },
+        { id: 'court-2', name: 'Lapangan 2', status: 'AVAILABLE', playing: null, waiting: null, queued: [lined] },
+      ],
+      queue: [loose],
+    });
+    const queue = vi.spyOn(adminApi.callDesk, 'queue').mockResolvedValue(loose as unknown as MatchSummary);
+    const call = vi.spyOn(adminApi.callDesk, 'call').mockResolvedValue(lined as unknown as MatchSummary);
+    const unqueue = vi.spyOn(adminApi.callDesk, 'unqueue').mockResolvedValue(lined as unknown as MatchSummary);
+    renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+    // Lapangan 1 already has its call: the match joins its line instead.
+    const row = await screen.findByRole('group', { name: 'Panggil Citra / Dewi vs Eka / Fani ke' });
+    fireEvent.click(within(row).getByRole('button', { name: /Lapangan 1 \(antrekan\)/ }));
+    await waitFor(() => expect(queue).toHaveBeenCalledWith(expect.anything(), 'loose', 'court-1'));
+
+    // Lapangan 2 has room: its first lined-up match is called from the court card.
+    expect(screen.getByText('Antrean berikutnya · 1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Panggil' }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'lined', 'court-2'));
+    fireEvent.click(screen.getByRole('button', { name: 'Keluarkan Ayu / Mirna vs Barry / Becky dari antrean Lapangan 2' }));
+    await waitFor(() => expect(unqueue).toHaveBeenCalledWith(expect.anything(), 'lined'));
   });
 });
 

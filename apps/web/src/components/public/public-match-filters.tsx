@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type ReactNode } from "react";
+import { useDeferredValue, useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
 import { ScoreAge } from "@/components/realtime/score-age";
@@ -18,6 +18,7 @@ import {
   CircleX,
   LayoutGrid,
   List,
+  Loader2,
   Search,
 } from "lucide-react";
 
@@ -140,6 +141,19 @@ export function PublicMatchFilters({
   const [status, setStatus] = useState("all");
   const [day, setDay] = useState("all");
   const [view, setView] = useState<"list" | "grid">("list");
+  // The controls answer at once; the list follows in the background. A long schedule
+  // can take a moment to re-render on a phone, so say so instead of looking stuck.
+  const shownQuery = useDeferredValue(query);
+  const shownCategory = useDeferredValue(category);
+  const shownStatus = useDeferredValue(status);
+  const shownDay = useDeferredValue(day);
+  const shownView = useDeferredValue(view);
+  const filtering =
+    shownQuery !== query ||
+    shownCategory !== category ||
+    shownStatus !== status ||
+    shownDay !== day ||
+    shownView !== view;
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))
       ? new Intl.DateTimeFormat("en-CA", {
@@ -164,16 +178,16 @@ export function PublicMatchFilters({
           year: "numeric",
           timeZone: "UTC",
         });
-  const words = normalize(query).split(/\s+/).filter(Boolean);
+  const words = normalize(shownQuery).split(/\s+/).filter(Boolean);
   const visible = entries.flatMap((entry) => {
     const matchesStatus =
-      status === "all" ||
-      (status === "upcoming"
+      shownStatus === "all" ||
+      (shownStatus === "upcoming"
         ? entry.status === "SCHEDULED" || entry.status === "READY"
-        : entry.status === status);
+        : entry.status === shownStatus);
     return matchesStatus &&
-      (category === "all" || entry.categoryId === category) &&
-      (day === "all" || dayKey(entry.scheduledAt) === day) &&
+      (shownCategory === "all" || entry.categoryId === shownCategory) &&
+      (shownDay === "all" || dayKey(entry.scheduledAt) === shownDay) &&
       words.every((word) => normalize(entry.search).includes(word))
       ? [entry]
       : [];
@@ -248,9 +262,18 @@ export function PublicMatchFilters({
         </div>
         
         <div className="flex min-h-7 flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1">
-          <p role="status" className="text-xs text-slate-500">
-            Menampilkan {visible.length} dari {entries.length} pertandingan{" "}
-            <span className="hidden sm:inline"> / {timezone}</span>
+          <p role="status" className="flex items-center gap-1.5 text-xs text-slate-500">
+            {filtering ? (
+              <>
+                <Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin text-brand-700" />
+                Memfilter…
+              </>
+            ) : (
+              <>
+                Menampilkan {visible.length} dari {entries.length} pertandingan{" "}
+                <span className="hidden sm:inline"> / {timezone}</span>
+              </>
+            )}
           </p>
           {query || category !== "all" || status !== "all" || day !== "all" ? (
             <Button
@@ -295,6 +318,10 @@ export function PublicMatchFilters({
           </div>
         </div>
       </div>
+      <div
+        aria-busy={filtering}
+        className={`space-y-5 motion-safe:transition-opacity ${filtering ? "opacity-50 motion-safe:delay-100" : ""}`}
+      >
       {visible.length ? (
         days.map((key) => {
           const rows = visible.filter(
@@ -345,7 +372,7 @@ export function PublicMatchFilters({
                       </div>
                       <div
                         className={
-                          view === "grid"
+                          shownView === "grid"
                             ? "grid auto-rows-fr items-stretch gap-4 md:grid-cols-2"
                             : "overflow-hidden rounded-2xl border border-slate-200 bg-white divide-y divide-slate-200"
                         }
@@ -436,7 +463,7 @@ export function PublicMatchFilters({
                             <article
                               key={entry.id}
                               className={
-                                view === "grid"
+                                shownView === "grid"
                                   ? "flex h-full min-w-0 flex-col overflow-hidden rounded-2xl border bg-white shadow-sm motion-safe:transition-shadow hover:shadow-md " +
                                     (entry.status === "IN_PROGRESS"
                                       ? "border-brand-200"
@@ -444,7 +471,7 @@ export function PublicMatchFilters({
                                   : "p-3 sm:p-4"
                               }
                             >
-                              {view === "grid" ? (
+                              {shownView === "grid" ? (
                                 <>
                                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 bg-gradient-to-r from-brand-50/70 to-slate-50 px-4 py-2.5 text-xs">
                                     <div className="min-w-0 text-brand-800">
@@ -642,7 +669,7 @@ export function PublicMatchFilters({
                                   </Link>
                                 </div>
                               )}
-                              {view === "list" &&
+                              {shownView === "list" &&
                                 (entry.result || entry.tieLabel) && (
                                   <div className="border-t border-slate-100 px-4 py-2 text-xs text-slate-500">
                                     {entry.tieLabel && <p>{entry.tieLabel}</p>}
@@ -670,6 +697,7 @@ export function PublicMatchFilters({
           description="Coba nama lain atau reset filter untuk melihat semua pertandingan."
         />
       )}
+      </div>
     </div>
   );
 }

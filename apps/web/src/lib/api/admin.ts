@@ -800,6 +800,22 @@ export const adminApi = {
           auth: true,
         })
       ).data,
+    queue: async (api: ApiClient, matchId: string, courtId: string) =>
+      (
+        await api.request(`/admin/matches/${matchId}/queue`, matchSummarySchema, {
+          method: "POST",
+          body: { courtId },
+          auth: true,
+        })
+      ).data,
+    unqueue: async (api: ApiClient, matchId: string) =>
+      (
+        await api.request(`/admin/matches/${matchId}/unqueue`, matchSummarySchema, {
+          method: "POST",
+          body: {},
+          auth: true,
+        })
+      ).data,
     uncall: async (api: ApiClient, matchId: string) =>
       (
         await api.request(`/admin/matches/${matchId}/uncall`, matchSummarySchema, {
