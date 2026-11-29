@@ -282,6 +282,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   const canSubmit = !lockedElsewhere && match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
   const lastCompletedSet = [...match.sets].filter((set) => set.status === "COMPLETED").sort((a, b) => b.setNumber - a.setNumber)[0];
   const canStart = match.status === "SCHEDULED" || match.status === "READY";
+  // Between two games (or with the match won, waiting for the result to be confirmed).
+  const betweenGames = match.status === "IN_PROGRESS" && activeSet === undefined && !lockedElsewhere;
   // A walkover or retirement settles the result on the server, after this phone's scores.
   const canReportOutcome =
     !isTerminal && !lockedElsewhere && sync.pendingCount === 0 && match.homeTeamId !== null && match.awayTeamId !== null;
@@ -355,6 +357,17 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         //   {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
         // </p>
         <></>
+      ) : betweenGames ? (
+        // Between games: the score so far in a few lines, with the next step right in it,
+        // so the referee never scrolls to start the next game.
+        <BetweenGames
+          match={match}
+          home={home}
+          away={away}
+          last={lastCompletedSet}
+          pending={pending}
+          onStart={canSubmit ? null : sync.startSet}
+        />
       ) : isTerminal ? (
         // Finished: a small summary, so "Pertandingan berikutnya" sits right under it
         // without scrolling. The games stay in view as the match's history.
@@ -446,25 +459,6 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
         </Card>
       ) : null}
 
-      {match.status === "IN_PROGRESS" && activeSet === undefined && !canSubmit && !lockedElsewhere ? (
-        <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
-          <CardHeader>
-            <CardTitle>Gim berikutnya</CardTitle>
-            <CardDescription>Hasil gim sebelumnya sudah disimpan. Mulai saat kedua peserta siap.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            {lastCompletedSet ? <p className="mb-4 text-center text-sm text-slate-600">Gim {lastCompletedSet.setNumber}: {home} {lastCompletedSet.homeScore}–{lastCompletedSet.awayScore} {away}</p> : null}
-            <Button
-              size="lg"
-              className="min-h-12 w-full rounded-xl"
-              disabled={pending}
-              onClick={sync.startSet}
-            >
-              Mulai gim berikutnya
-            </Button>
-          </CardContent>
-        </Card>
-      ) : null}
 
       {match.status === "IN_PROGRESS" && activeSet && !lockedElsewhere ? (
         <LiveSet
@@ -570,6 +564,52 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       ) : null}
       </section> : null}
     </div>
+  );
+}
+
+/** Between games: games won, the game just played, and the button for the next one. */
+function BetweenGames({ match, home, away, last, pending, onStart }: {
+  match: ScorerMatch;
+  home: string;
+  away: string;
+  last: ScorerMatch["sets"][number] | undefined;
+  pending: boolean;
+  /** Null once the match is won: then the result is confirmed below instead. */
+  onStart: (() => void) | null;
+}) {
+  const lastWinner = last?.winner === "HOME" ? home : last?.winner === "AWAY" ? away : null;
+  return (
+    <section
+      aria-label="Jeda antar gim"
+      className="space-y-3 rounded-3xl border border-white bg-white p-4 shadow-lg shadow-slate-900/5"
+    >
+      <p className="break-words text-xs font-semibold text-slate-500">
+        {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
+      </p>
+      {last ? (
+        <p className="text-sm text-slate-700">
+          <span className="font-bold text-slate-900">Gim {last.setNumber} selesai</span>
+          {lastWinner ? <> · dimenangkan {lastWinner}</> : null}
+          {" "}<span className="font-bold tabular-nums text-slate-900">({last.homeScore}–{last.awayScore})</span>
+        </p>
+      ) : null}
+      <div
+        role="status"
+        aria-label={`Gim dimenangkan: ${home} ${match.homeSetsWon}, ${away} ${match.awaySetsWon}`}
+        className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-2xl bg-slate-50 px-3 py-2 text-center"
+      >
+        <p className="min-w-0 break-words text-sm font-bold text-slate-800">{home}</p>
+        <p className="text-3xl font-black tabular-nums text-brand-800">
+          {match.homeSetsWon}<span className="mx-1 text-slate-400">–</span>{match.awaySetsWon}
+        </p>
+        <p className="min-w-0 break-words text-sm font-bold text-slate-800">{away}</p>
+      </div>
+      {onStart ? (
+        <Button size="lg" className="min-h-14 w-full rounded-2xl text-lg font-bold" disabled={pending} onClick={onStart}>
+          Mulai gim berikutnya
+        </Button>
+      ) : null}
+    </section>
   );
 }
 

@@ -29,3 +29,31 @@ export function afterRally(current: ServiceState, winner: Side, nextScore: { hom
   const score = winner === 'HOME' ? nextScore.home : nextScore.away;
   return { ...current, side: winner, playerIndex: isDoubles && score % 2 !== 0 ? (1 - right) as Index : isDoubles ? right : 0 };
 }
+
+/**
+ * Takes the point at `index` out of a game and works out who serves now, as if that rally
+ * had never been played: back to who served just before it, then the later rallies again.
+ * `before[i]` is the service just before point `i`. Null when that is not known (an older
+ * phone's history, or service chosen again after that point): the caller keeps what it has.
+ */
+export function withoutPoint(
+  taps: readonly Side[],
+  before: readonly (ServiceState | null)[],
+  index: number,
+  doubles: { home: boolean; away: boolean },
+): { taps: Side[]; before: (ServiceState | null)[]; serviceState: ServiceState } | null {
+  const start = before[index];
+  if (before.length !== taps.length || index < 0 || index >= taps.length || !start) return null;
+  const rest = taps.filter((_, at) => at !== index);
+  const kept = before.slice(0, index);
+  let home = rest.slice(0, index).filter((side) => side === 'HOME').length;
+  let away = index - home;
+  let state = start;
+  for (const side of rest.slice(index)) {
+    kept.push(state);
+    if (side === 'HOME') home += 1;
+    else away += 1;
+    state = afterRally(state, side, { home, away }, doubles);
+  }
+  return { taps: rest, before: kept, serviceState: state };
+}

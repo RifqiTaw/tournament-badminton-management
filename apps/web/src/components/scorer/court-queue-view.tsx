@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
-  CardDescription,
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
@@ -214,7 +213,7 @@ function CourtQueue({
   const device = scorerDeviceId();
 
   return (
-    <div className="mx-auto max-w-2xl space-y-5">
+    <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-xs font-bold uppercase tracking-widest text-brand-700">
@@ -278,7 +277,7 @@ function CourtQueue({
         <Card
           className={`overflow-hidden rounded-3xl shadow-lg shadow-slate-900/5 ${current.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-white"}`}
         >
-          <CardHeader className="gap-2 bg-gradient-to-br from-brand-50 to-white p-5">
+          <CardHeader className="gap-1.5 bg-gradient-to-br from-brand-50 to-white p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge
                 variant={
@@ -300,7 +299,7 @@ function CourtQueue({
                   "Pertandingan berikutnya"
                 )}
               </Badge>
-              <span className="flex items-center gap-1.5 text-sm font-semibold tabular-nums text-slate-700">
+              <span className="flex items-center gap-1 text-sm font-semibold tabular-nums text-slate-700">
                 <CalendarClock
                   aria-hidden="true"
                   className="size-4 text-brand-700"
@@ -308,15 +307,19 @@ function CourtQueue({
                 {timeOf(current.scheduledAt)}
               </span>
             </div>
-            <CardTitle className="text-base">{matchTitle(current)}</CardTitle>
-            <CardDescription>{current.context.category.name}</CardDescription>
+            {/* One line for what is being played: category, then round. */}
+            <CardTitle className="text-sm leading-snug sm:text-base">
+              {current.context.category.name}
+              <span aria-hidden="true" className="font-normal text-slate-400"> · </span>
+              <span className="font-normal text-slate-500">{matchTitle(current)}</span>
+            </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-5 p-5">
+          <CardContent className="space-y-3 p-4 sm:space-y-4 sm:p-5">
             <Teams match={current} />
             {current.status === "IN_PROGRESS" ? (
               <>
                 {current.scorerDeviceId && current.scorerDeviceId !== device ? (
-                  <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                  <p className="flex items-start gap-2 rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900 sm:p-3 sm:text-sm">
                     <Smartphone
                       aria-hidden="true"
                       className="mt-0.5 size-4 shrink-0"
@@ -341,14 +344,14 @@ function CourtQueue({
               <>
                 {current.kind === "RUBBER" &&
                 current.context.lineup === null ? (
-                  <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">
+                  <p className="rounded-xl bg-amber-50 p-2.5 text-xs text-amber-900 sm:p-3 sm:text-sm">
                     Susunan pemain partai ini belum diisi panitia. Minta panitia
                     mengisinya dulu.
                   </p>
                 ) : null}
                 <Button
                   size="lg"
-                  className="min-h-16 w-full rounded-2xl text-xl font-black"
+                  className="min-h-14 w-full rounded-2xl text-xl font-black"
                   disabled={
                     pending ||
                     (current.kind === "RUBBER" &&
@@ -408,9 +411,9 @@ function matchTitle(match: ScorerMatchSummary) {
 function Teams({ match }: { match: ScorerMatchSummary }) {
   const lineup = match.context.lineup;
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 rounded-2xl bg-slate-50 p-4 text-center">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 rounded-2xl bg-slate-50 px-3 py-3 text-center sm:gap-3 sm:p-4">
       <div className="min-w-0 break-words">
-        <p className="font-bold text-slate-900">
+        <p className="text-sm font-bold leading-snug text-slate-900 sm:text-base">
           {match.context.homeTeam?.displayName ?? "Belum ditentukan"}
         </p>
         {lineup ? (
@@ -419,14 +422,14 @@ function Teams({ match }: { match: ScorerMatchSummary }) {
           </p>
         ) : null}
         {match.status === "IN_PROGRESS" ? (
-          <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">
+          <p className="mt-1 text-2xl font-black tabular-nums text-brand-800 sm:text-3xl">
             {match.homeSetsWon}
           </p>
         ) : null}
       </div>
       <span className="text-xs font-semibold uppercase text-slate-400">vs</span>
       <div className="min-w-0 break-words">
-        <p className="font-bold text-slate-900">
+        <p className="text-sm font-bold leading-snug text-slate-900 sm:text-base">
           {match.context.awayTeam?.displayName ?? "Belum ditentukan"}
         </p>
         {lineup ? (
@@ -435,7 +438,7 @@ function Teams({ match }: { match: ScorerMatchSummary }) {
           </p>
         ) : null}
         {match.status === "IN_PROGRESS" ? (
-          <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">
+          <p className="mt-1 text-2xl font-black tabular-nums text-brand-800 sm:text-3xl">
             {match.awaySetsWon}
           </p>
         ) : null}

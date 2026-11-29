@@ -167,6 +167,35 @@ describe('match desk', () => {
     expect(screen.getAllByText('Saran berikutnya')).toHaveLength(1);
   });
 
+  it('finds the match of a player by name, and points to another day when it is there', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+    const named = (id: string, home: string, scheduledAt: string) =>
+      deskMatch(id, { scheduledAt, context: { ...deskMatch('x').context, homeTeam: { id: `t-${id}`, displayName: home } } });
+    vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+      courts: [{ id: 'court-1', name: 'Lapangan 1', status: 'AVAILABLE', playing: null, waiting: null, queued: [] }],
+      queue: [
+        named('a', 'Kōmang / Putu', '2020-03-02T01:00:00.000Z'),
+        named('b', 'Ayu / Mirna', '2020-03-02T01:05:00.000Z'),
+        named('c', 'Komang / Sari', '2020-02-29T23:00:00.000Z'),
+      ],
+    });
+    renderAsAdmin(<Desk tournamentId={tournament.id} />);
+    await waitFor(() => expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(2));
+
+    // Accents and case do not matter.
+    fireEvent.change(screen.getByLabelText('Cari pemain'), { target: { value: 'komang' } });
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(1);
+    expect(screen.getByRole('group', { name: 'Panggil Kōmang / Putu vs Eko / Suta ke' })).toBeInTheDocument();
+    expect(screen.getByText(/1 hasil lain di hari lain/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cari di semua hari' }));
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(2);
+
+    fireEvent.change(screen.getByLabelText('Cari pemain'), { target: { value: 'tidak ada' } });
+    expect(screen.getByText('Pemain tidak ditemukan')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus pencarian' }));
+    expect(screen.getAllByRole('group', { name: /^Panggil / })).toHaveLength(3);
+  });
+
   it('calls a match to a free court, shows the announcement on that court, and reads it out as often as asked', async () => {
     const speak = vi.fn();
     vi.stubGlobal('speechSynthesis', { cancel: vi.fn(), speak });
@@ -224,6 +253,9 @@ describe('match desk', () => {
   });
 
   it('lines matches up behind a court that already has a call, and calls the first one once the court has room', async () => {
+    const speak = vi.fn();
+    vi.stubGlobal('speechSynthesis', { cancel: vi.fn(), speak });
+    vi.stubGlobal('SpeechSynthesisUtterance', class { lang = ''; constructor(public text: string) {} });
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
     const waiting = deskMatch('called') as CallDesk['courts'][number]['waiting'];
     const lined = deskMatch('lined', { matchNumber: 4, context: { ...deskMatch('x').context, homeTeam: { id: 'team-a', displayName: 'Ayu / Mirna' }, awayTeam: { id: 'team-b', displayName: 'Barry / Becky' } } });
@@ -245,12 +277,18 @@ describe('match desk', () => {
     fireEvent.click(within(row).getByRole('button', { name: /Lapangan 1 \(antrekan\)/ }));
     await waitFor(() => expect(queue).toHaveBeenCalledWith(expect.anything(), 'loose', 'court-1'));
 
+    // A lined-up pair is told to get ready and wait at the desk, read out like a call.
+    fireEvent.click(screen.getByRole('button', { name: 'Bacakan persiapan Ayu / Mirna vs Barry / Becky' }));
+    expect(speak).toHaveBeenCalledTimes(1);
+    expect(speak.mock.calls[0]![0].text).toContain('Mohon mempersiapkan diri dan menunggu di meja panitia untuk pertandingan berikutnya di Lapangan 2.');
+
     // Lapangan 2 has room: its first lined-up match is called from the court card.
     expect(screen.getByText('Antrean berikutnya · 1')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Panggil' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'lined', 'court-2'));
     fireEvent.click(screen.getByRole('button', { name: 'Keluarkan Ayu / Mirna vs Barry / Becky dari antrean Lapangan 2' }));
     await waitFor(() => expect(unqueue).toHaveBeenCalledWith(expect.anything(), 'lined'));
+    vi.unstubAllGlobals();
   });
 });
 

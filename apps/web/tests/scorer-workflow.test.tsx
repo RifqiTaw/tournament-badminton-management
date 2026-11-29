@@ -94,6 +94,14 @@ describe('scorer workflow', () => {
     expect(scorerApi.setService).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, opening, { home: 0, away: 0 });
     fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     await waitFor(() => expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 1, away: 0, serviceState: { ...opening, homeRight: 1 } }, { home: 0, away: 0 }));
+
+    // A point given to the wrong side comes off without choosing the server again: service
+    // is worked out as if that rally had never been played.
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Kurangi satu poin Alpha' }));
+    expect(screen.queryByText('Ketuk pemain yang servis')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('1');
+    await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 0, away: 1, serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 0 } }, expect.anything()));
   });
 
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {
@@ -292,7 +300,11 @@ describe('scorer workflow', () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(between);
     const startSet = vi.spyOn(scorerApi, 'startSetNumbered').mockResolvedValue({ ...between, revision: 3, sets: [...between.sets, { setNumber: 2, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS', winner: null }] });
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Mulai gim berikutnya' }));
+    // One small card between games: the game just played, games won, and the button in it.
+    const pause = await screen.findByRole('region', { name: 'Jeda antar gim' });
+    expect(pause).toHaveTextContent('Gim 1 selesai · dimenangkan Alpha (21–19)');
+    expect(within(pause).getByRole('status', { name: 'Gim dimenangkan: Alpha 1, Bravo 0' })).toBeInTheDocument();
+    fireEvent.click(within(pause).getByRole('button', { name: 'Mulai gim berikutnya' }));
     expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toBeEnabled();
     await waitFor(() => expect(startSet).toHaveBeenCalledWith(expect.anything(), 'match-1', 2));
     expect(screen.queryByRole('button', { name: 'Submit hasil pertandingan' })).not.toBeInTheDocument();

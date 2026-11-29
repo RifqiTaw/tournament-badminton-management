@@ -126,8 +126,10 @@ describe('court monitor', () => {
 
     queue.mockResolvedValue(collection([nextUp]));
     act(() => realtime.listeners.forEach((listener) => listener(scored(9, 21, 15, 'COMPLETED'))));
-    expect(await screen.findByText('Pertandingan selesai')).toBeInTheDocument();
-    expect(points('Alpha')).toHaveTextContent('1');
+    // The points of the last game stay up big; games won are in the line under them.
+    expect(await screen.findByText('Pertandingan selesai · gim 1–0')).toBeInTheDocument();
+    expect(points('Alpha')).toHaveTextContent('21');
+    expect(points('Bravo')).toHaveTextContent('15');
     expect(screen.getByText(/Berikutnya · #8/)).toBeInTheDocument();
   });
 

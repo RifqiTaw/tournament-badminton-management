@@ -1,7 +1,7 @@
 "use client";
 
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
-import { AlertTriangle, Copy, FileSpreadsheet, Megaphone } from "lucide-react";
+import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -19,6 +19,7 @@ import { useRealtime } from "@/components/realtime/realtime-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useCallVoice } from "@/hooks/use-call-voice";
@@ -37,6 +38,10 @@ const QUEUED_SHOWN = 3;
 const ALL_DAYS = "all";
 const UNSCHEDULED = "none";
 
+/** Case and accent blind, so "komang" finds "Kōmang". */
+const normalize = (value: string) =>
+  value.normalize("NFKD").replace(/\p{M}/gu, "").toLocaleLowerCase("id-ID").trim();
+
 const teamsOf = (match: DeskMatch) =>
   `${match.context.homeTeam?.displayName ?? "Belum ditentukan"} vs ${match.context.awayTeam?.displayName ?? "Belum ditentukan"}`;
 
@@ -47,6 +52,15 @@ export function announcement(
 ): string {
   const number = match.matchNumber ? ` nomor ${match.matchNumber}` : "";
   return `Panggilan pertandingan ${match.context.category.name}, ${match.roundLabel}${number}: ${match.context.homeTeam?.displayName ?? "-"} melawan ${match.context.awayTeam?.displayName ?? "-"}. Silakan menuju ${court.name}.`;
+}
+
+/** What the announcer reads out for a lined-up match: get ready, wait at the desk. */
+export function preparation(
+  match: DeskMatch,
+  court: { name: string },
+): string {
+  const number = match.matchNumber ? ` nomor ${match.matchNumber}` : "";
+  return `Persiapan pertandingan ${match.context.category.name}, ${match.roundLabel}${number}: ${match.context.homeTeam?.displayName ?? "-"} melawan ${match.context.awayTeam?.displayName ?? "-"}. Mohon mempersiapkan diri dan menunggu di meja panitia untuk pertandingan berikutnya di ${court.name}.`;
 }
 
 export function CallDeskView() {
@@ -86,6 +100,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   // `?day=` opens that day; null lets the desk follow the day being played.
   const [chosenDay, setChosenDay] = useState<string | null>(useSearchParams().get("day"));
   const [showAll, setShowAll] = useState(false);
+  const [search, setSearch] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
   // Every change in the tournament can move a court; reload once things settle.
@@ -139,8 +154,19 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     (chosenDay === UNSCHEDULED && hasUnscheduled)
       ? chosenDay
       : autoDay;
-  const queue =
-    day === ALL_DAYS ? allWaiting : allWaiting.filter((match) => dayOf(match) === day);
+  // Search by player or team name (also category, round, match number or import code).
+  const words = normalize(search).split(/\s+/).filter(Boolean);
+  const found = (match: DeskMatch) => {
+    if (words.length === 0) return true;
+    const text = normalize(
+      [teamsOf(match), match.context.category.name, match.roundLabel, match.matchNumber ? `#${match.matchNumber}` : "", match.externalRef ?? ""].join(" "),
+    );
+    return words.every((word) => text.includes(word));
+  };
+  const onDay = day === ALL_DAYS ? allWaiting : allWaiting.filter((match) => dayOf(match) === day);
+  const queue = onDay.filter(found);
+  // Found, but on another day: say so instead of an empty list.
+  const elsewhere = words.length > 0 && day !== ALL_DAYS ? allWaiting.filter((match) => dayOf(match) !== day && found(match)).length : 0;
   // Matches of earlier days still waiting: easy to forget once the day moves on.
   const leftovers =
     day === ALL_DAYS || day === UNSCHEDULED
@@ -357,6 +383,17 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                               <span className="block text-amber-800">{match.busy}</span>
                             ) : null}
                           </span>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 bg-white px-2 text-xs"
+                            aria-label={`Bacakan persiapan ${teamsOf(match)}`}
+                            title={preparation(match, court)}
+                            onClick={() => voice.speak(preparation(match, court))}
+                          >
+                            <Megaphone aria-hidden="true" className="size-3.5" />
+                            Bacakan
+                          </Button>
                           {index === 0 && court.waiting === null && state !== "closed" ? (
                             <Button
                               size="sm"
@@ -415,6 +452,40 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
               <option value={ALL_DAYS}>Semua hari ({allWaiting.length})</option>
             </select>
           </label>
+          <label className="block min-w-0 flex-1 basis-56 space-y-1 text-sm sm:max-w-sm">
+            <span className="font-medium text-slate-900">Cari pemain</span>
+            <span className="relative block">
+              <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 size-4 text-slate-400" />
+              <Input
+                type="search"
+                value={search}
+                onChange={(event) => {
+                  setSearch(event.target.value);
+                  setShowAll(false);
+                }}
+                placeholder="Nama pemain, tim, atau nomor partai"
+                className="h-10 pl-9 pr-9"
+              />
+              {search ? (
+                <button
+                  type="button"
+                  aria-label="Hapus pencarian"
+                  onClick={() => setSearch("")}
+                  className="absolute right-2 top-2 grid size-6 place-items-center rounded-md text-slate-500 hover:bg-slate-100"
+                >
+                  <X aria-hidden="true" className="size-4" />
+                </button>
+              ) : null}
+            </span>
+          </label>
+          {elsewhere > 0 ? (
+            <div role="status" className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+              {elsewhere} hasil lain di hari lain.
+              <Button size="sm" variant="outline" className="h-8 bg-white" onClick={() => setChosenDay(ALL_DAYS)}>
+                Cari di semua hari
+              </Button>
+            </div>
+          ) : null}
           {leftovers.length > 0 ? (
             <div
               role="status"
@@ -439,6 +510,11 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
         <EmptyState
           title="Belum ada lapangan"
           description="Tambahkan lapangan di halaman Lapangan dulu."
+        />
+      ) : queue.length === 0 && words.length > 0 ? (
+        <EmptyState
+          title="Pemain tidak ditemukan"
+          description={`Tidak ada pertandingan menunggu yang cocok dengan "${search.trim()}"${day === ALL_DAYS ? "" : " di hari ini"}. Pertandingan yang sudah dipanggil atau sedang main ada di kartu lapangan di atas.`}
         />
       ) : queue.length === 0 ? (
         <EmptyState
