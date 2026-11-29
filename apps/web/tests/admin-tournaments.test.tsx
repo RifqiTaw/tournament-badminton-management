@@ -36,6 +36,29 @@ describe('admin tournament workflows', () => {
     expect(screen.getByRole('button', { name: 'Buka kembali' })).toBeInTheDocument();
   });
 
+  it('offers permanent deletion only once cancelled, and only after the name is typed', async () => {
+    const get = vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, status: 'IN_PROGRESS' });
+    const purge = vi.spyOn(adminApi.tournaments, 'purge').mockResolvedValue({ data: { deleted: true }, meta: { requestId: 'request-1', timestamp: '2026-11-29T00:00:00.000Z' } });
+    const view = renderAsAdmin(<TournamentDetailView tournamentId={tournament.id} />);
+    await screen.findByRole('button', { name: 'Batalkan turnamen' });
+    // A running tournament must be cancelled first.
+    expect(screen.queryByRole('button', { name: 'Hapus permanen' })).not.toBeInTheDocument();
+    view.unmount();
+
+    get.mockResolvedValue({ ...tournament, status: 'CANCELLED' });
+    renderAsAdmin(<TournamentDetailView tournamentId={tournament.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hapus permanen' }));
+    fireEvent.change(await screen.findByLabelText('Alasan'), { target: { value: 'Turnamen uji coba' } });
+    const confirm = screen.getByRole('button', { name: 'Ya, lanjutkan' });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Ketik untuk memastikan'), { target: { value: 'nama lain' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Ketik untuk memastikan'), { target: { value: tournament.name } });
+    expect(confirm).toBeEnabled();
+    fireEvent.click(confirm);
+    await waitFor(() => expect(purge).toHaveBeenCalledWith(expect.anything(), tournament.id, 'Turnamen uji coba'));
+  });
+
   it('saves the estimated match duration used for court clash checks', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     const update = vi.spyOn(adminApi.tournaments, 'update').mockResolvedValue({ ...tournament, matchDurationMinutes: 45 });

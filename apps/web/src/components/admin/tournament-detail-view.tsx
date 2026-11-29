@@ -459,6 +459,29 @@ export function TournamentDetailView({
                     onConfirm={(reason) => reasonTransition("reopen", reason)}
                   />
                 )}
+                {tournament.status === "CANCELLED" && (
+                  <div className="mt-2 space-y-2 border-t border-red-100 pt-3">
+                    <p className="text-xs leading-relaxed text-slate-600">
+                      Turnamen yang sudah dibatalkan bisa dihapus permanen. Kategori, tim, pendaftaran, partai, skor, dan
+                      lapangannya ikut terhapus dan tidak bisa dikembalikan. Pemain di direktori tetap ada.
+                    </p>
+                    <ReasonAction
+                      label="Hapus permanen"
+                      title="Hapus turnamen ini permanen?"
+                      description={`${tournament.name} beserta seluruh isinya dihapus dari server dan tidak bisa dikembalikan. Catatan penghapusannya tetap tersimpan di log.`}
+                      variant="destructive"
+                      confirmText={tournament.name}
+                      pending={mutation.pending}
+                      onConfirm={async (reason) => {
+                        const result = await mutation.run(
+                          () => adminApi.tournaments.purge(api, tournamentId, reason),
+                          "Turnamen dihapus permanen.",
+                        );
+                        if (result) router.push("/admin/tournaments");
+                      }}
+                    />
+                  </div>
+                )}
                 {tournament.status === "DRAFT" && (
                   <ConfirmAction
                     label="Hapus"
