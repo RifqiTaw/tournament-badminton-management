@@ -91,6 +91,14 @@ describe('scorer workflow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Penerima Bob' }));
     await waitFor(() => expect(screen.getByLabelText('Poin untuk Alpha')).toHaveTextContent('Alice'));
     const opening = { side: 'HOME', playerIndex: 0, homeRight: 0, awayRight: 0 };
+    // Drawn as a court: Alice serves from Alpha's right court, Bob receives in Bravo's right
+    // court. Alpha is on the left half, so its right court is the lower box; Bravo's is the upper.
+    const alphaCard = screen.getByRole('button', { name: 'Poin untuk Alpha' });
+    const bravoCard = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+    const boxes = (card: HTMLElement) => [...card.querySelectorAll('[data-court]')].map((box) => [box.getAttribute('data-court'), box.getAttribute('data-role'), box.textContent?.replace(/kanan|kiri/, '')]);
+    expect(boxes(alphaCard)).toEqual([['left', null, 'Anya'], ['right', 'server', 'Alice']]);
+    expect(boxes(bravoCard)).toEqual([['right', 'receiver', 'Bob'], ['left', null, 'Bima']]);
+    expect(within(alphaCard).getByRole('img', { name: 'Servis dari kotak kanan' })).toBeInTheDocument();
     expect(scorerApi.setService).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, opening, { home: 0, away: 0 });
     fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     await waitFor(() => expect(sync).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, { home: 1, away: 0, serviceState: { ...opening, homeRight: 1 } }, { home: 0, away: 0 }));
@@ -102,6 +110,24 @@ describe('scorer workflow', () => {
     expect(screen.queryByText('Ketuk pemain yang servis')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('1');
     await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 0, away: 1, serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 0 } }, expect.anything()));
+  });
+
+  it('swaps the teams left and right when they change ends, and remembers it for this match', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    const order = () => screen.getAllByRole('button', { name: /^Poin untuk / }).map((card) => card.getAttribute('aria-label'));
+    const first = renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    expect(order()).toEqual(['Poin untuk Alpha', 'Poin untuk Bravo']);
+    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
+    expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']);
+    expect(screen.getByRole('button', { name: 'Tukar sisi lapangan' })).toHaveAttribute('aria-pressed', 'true');
+    first.unmount();
+
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    await waitFor(() => expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']));
+    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
+    expect(order()).toEqual(['Poin untuk Alpha', 'Poin untuk Bravo']);
   });
 
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {

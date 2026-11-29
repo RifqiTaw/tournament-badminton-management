@@ -19,6 +19,7 @@ import { and, count, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { tmsPlayerSchema, tmsRegistrationSchema, type TmsClient, type TmsEvent, type TmsPlayer } from '../integrations/tms-client.js';
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString } from './context.js';
+import { readSnapshot } from './player-directory-service.js';
 import { fail } from './errors.js';
 import { writeAudit } from './persistence.js';
 import type { RegistrationService } from './registration-service.js';
@@ -535,6 +536,72 @@ export function createTmsSyncService(
         } else {
           plan.warnings.push(`${category.name} sudah penuh (${category.maxTeams} tim): ${label} ditambahkan sebagai menunggu.`);
           entry.pendingToCreate += 1;
+        }
+      }
+
+      // --- Names corrected in TMS --------------------------------------------------------
+      // A tournament freezes its players' names when a registration is confirmed (event-time
+      // snapshots), so renaming the master player alone changes nothing on the schedule.
+      // TMS is where these names are kept, so a name corrected there is carried into this
+      // tournament's registrations, team members and the team name built from them.
+      const tmsName = new Map<string, string>();
+      for (const registration of normal.registrations) {
+        for (const player of registration.players) {
+          const localId = localPlayers.get(player.id);
+          if (localId !== undefined) tmsName.set(localId, player.name.slice(0, 200).trim());
+        }
+      }
+      const renamed = (value: unknown) => {
+        const snapshot = readSnapshot(value);
+        const name = snapshot === undefined ? undefined : tmsName.get(snapshot.playerId);
+        return snapshot !== undefined && name !== undefined && name !== '' && snapshot.fullName !== name ? { ...snapshot, fullName: name } : null;
+      };
+      if (tmsName.size > 0) {
+        const ids = [...tmsName.keys()];
+        const categoryIds = (await db.select({ id: tournamentCategories.id }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId))).map((row) => row.id);
+        if (categoryIds.length > 0) {
+          const regRows = await db.select({ id: registrations.id, one: registrations.playerOneSnapshot, two: registrations.playerTwoSnapshot }).from(registrations)
+            .where(and(inArray(registrations.categoryId, categoryIds), or(inArray(registrations.playerOneId, ids), inArray(registrations.playerTwoId, ids))));
+          for (const row of regRows) {
+            const one = renamed(row.one);
+            const two = renamed(row.two);
+            if (one !== null || two !== null) {
+              await db.update(registrations).set({ ...(one === null ? {} : { playerOneSnapshot: one }), ...(two === null ? {} : { playerTwoSnapshot: two }) }).where(eq(registrations.id, row.id));
+            }
+          }
+          const memberRows = await db.select({ id: teamMembers.id, teamId: teamMembers.teamId, snapshot: teamMembers.snapshot }).from(teamMembers)
+            .where(and(inArray(teamMembers.categoryId, categoryIds), inArray(teamMembers.playerId, ids)));
+          const changedTeams = new Set<string>();
+          for (const row of memberRows) {
+            const next = renamed(row.snapshot);
+            if (next === null) continue;
+            await db.update(teamMembers).set({ snapshot: next }).where(eq(teamMembers.id, row.id));
+            changedTeams.add(row.teamId);
+          }
+          for (const teamId of changedTeams) {
+            const team = (await db.select().from(teams).where(eq(teams.id, teamId)).limit(1))[0];
+            if (team === undefined) continue;
+            const members = await db.select({ snapshot: teamMembers.snapshot }).from(teamMembers).where(eq(teamMembers.teamId, teamId)).orderBy(teamMembers.position);
+            const nameOf = (snapshot: ReturnType<typeof readSnapshot>) => snapshot === undefined ? null : snapshot.displayName ?? snapshot.fullName;
+            const current = members.map((member) => readSnapshot(member.snapshot));
+            const fresh = current.map(nameOf);
+            // What the team name was built from before this sync: the old TMS names.
+            const old = current.map((snapshot) => {
+              if (snapshot === undefined) return null;
+              const before = memberRows.find((row) => readSnapshot(row.snapshot)?.playerId === snapshot.playerId);
+              return before === undefined ? nameOf(snapshot) : nameOf(readSnapshot(before.snapshot));
+            });
+            if (fresh.some((name) => name === null)) continue;
+            const freshName = fresh.join(' / ').slice(0, 200);
+            // A team name the organisers typed themselves is left alone.
+            if (team.displayName === old.join(' / ') && team.displayName !== freshName) {
+              await db.update(teams).set({ displayName: freshName }).where(eq(teams.id, teamId));
+              planFor(team.categoryId)?.differences.push(`Nama diperbarui dari TMS: ${team.displayName} → ${freshName}`);
+            } else if (team.displayName !== freshName) {
+              planFor(team.categoryId)?.differences.push(`Nama pemain diperbarui dari TMS (${freshName}); nama tim "${team.displayName}" diatur manual, jadi tidak diubah.`);
+            }
+            touchedCategories.add(team.categoryId);
+          }
         }
       }
 
