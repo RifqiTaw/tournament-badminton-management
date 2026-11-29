@@ -11,6 +11,8 @@ import {
   callDeskSchema,
   publicLiveStateSchema,
   type UpdatePublicLiveRequest,
+  shuttlePaymentSchema,
+  shuttleReportSchema,
   scheduleImportPlanSchema,
   bracketViewSchema,
   categoryStandingsSchema,
@@ -33,6 +35,8 @@ import {
   tmsSyncPlanSchema,
   withdrawalPlanSchema,
   type AddPlayerAffiliationInput,
+  type ShuttleOverride,
+  type ShuttleRules,
   type AssignScorerRequest,
   type AutoScheduleRequest,
   type AutoScheduleTournamentRequest,
@@ -821,6 +825,51 @@ export const adminApi = {
         await api.request(`/admin/matches/${matchId}/uncall`, matchSummarySchema, {
           method: "POST",
           body: {},
+          auth: true,
+        })
+      ).data,
+  },
+  /** Shuttles: rules, the recap, the desk's validation and payments. */
+  shuttles: {
+    report: async (api: ApiClient, tournamentId: string) =>
+      (await api.request(`/admin/tournaments/${tournamentId}/shuttles`, shuttleReportSchema, { auth: true })).data,
+    updateRules: async (api: ApiClient, tournamentId: string, rules: ShuttleRules | null) =>
+      (
+        await api.request(`/admin/tournaments/${tournamentId}/shuttles/rules`, z.unknown(), {
+          method: "PUT",
+          body: { rules },
+          auth: true,
+        })
+      ).data,
+    updateCategory: async (api: ApiClient, categoryId: string, override: ShuttleOverride | null) =>
+      (
+        await api.request(`/admin/categories/${categoryId}/shuttles/rules`, z.unknown(), {
+          method: "PUT",
+          body: { override },
+          auth: true,
+        })
+      ).data,
+    verify: async (api: ApiClient, matchId: string, count: number) =>
+      (
+        await api.request(`/admin/matches/${matchId}/shuttles`, z.unknown(), {
+          method: "PUT",
+          body: { count },
+          auth: true,
+        })
+      ).data,
+    pay: async (api: ApiClient, tournamentId: string, body: { teamId: string; amount: number; note?: string }) =>
+      (
+        await api.request(`/admin/tournaments/${tournamentId}/shuttles/payments`, shuttlePaymentSchema, {
+          method: "POST",
+          body,
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
+    deletePayment: async (api: ApiClient, tournamentId: string, paymentId: string) =>
+      (
+        await api.request(`/admin/tournaments/${tournamentId}/shuttles/payments/${paymentId}`, z.unknown(), {
+          method: "DELETE",
           auth: true,
         })
       ).data,

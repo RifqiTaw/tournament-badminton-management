@@ -1,7 +1,7 @@
 "use client";
 
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
-import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Search, X } from "lucide-react";
+import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -229,12 +229,20 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
         <p className="text-sm text-slate-600">
           {tournament.data?.name} · jam dalam {zoneLabel(timeZone)}
         </p>
+        <div className="flex flex-wrap gap-2">
+        <Button asChild size="sm" variant="outline">
+          <Link href={`/admin/shuttles?tournamentId=${tournamentId}`}>
+            <Receipt aria-hidden="true" className="size-4" />
+            Rekap kok
+          </Link>
+        </Button>
         <Button asChild size="sm" variant="outline">
           <Link href={`/admin/schedule-import?tournamentId=${tournamentId}`}>
             <FileSpreadsheet aria-hidden="true" className="size-4" />
             Impor jadwal PBSI
           </Link>
         </Button>
+        </div>
       </div>
 
       <PublicLiveSwitch tournamentId={tournamentId} />

@@ -3340,3 +3340,76 @@ describe('public live list', () => {
     expect(() => matchDetailSchema.parse(live.body.data[0])).not.toThrow();
   });
 });
+
+describe('shuttles', () => {
+  it('counts shuttles from the court phone, lets the desk validate them, and bills the excess with payments', async () => {
+    const owner = await seedMember('OWNER', 'shuttle-owner@example.test');
+    const { token } = await login(owner.email, owner.password);
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    const [teamA, teamB, teamC] = [randomUUID(), randomUUID(), randomUUID()];
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: owner.communityId, slug: 'shuttle-test', name: 'Shuttle Test', drawSeed: 1 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT' });
+    await connection.db.insert(teams).values([
+      { id: teamA, categoryId, displayName: 'A' },
+      { id: teamB, categoryId, displayName: 'B' },
+      { id: teamC, categoryId, displayName: 'C' },
+    ]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    const [finished, live, walkover] = [randomUUID(), randomUUID(), randomUUID()];
+    const base = { tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring };
+    await connection.db.insert(matches).values([
+      { ...base, id: finished, matchNumber: 1, homeTeamId: teamA, awayTeamId: teamB, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: teamA, homeSetsWon: 2, shuttlesUsed: 3, completedAt: '2026-10-01T09:00:00.000Z' },
+      { ...base, id: live, matchNumber: 2, homeTeamId: teamA, awayTeamId: teamC, status: 'IN_PROGRESS' },
+      { ...base, id: walkover, matchNumber: 3, homeTeamId: teamB, awayTeamId: teamC, status: 'COMPLETED', resultType: 'WALKOVER', winnerTeamId: teamB, walkoverAgainstTeamId: teamC, completedAt: '2026-10-01T09:30:00.000Z' },
+    ]);
+    const admin = (path: string) => `/api/v1/admin${path}`;
+
+    // Off until the organiser sets the rules.
+    const off = await request(app).get(`/api/v1/scorer/matches/${live}/shuttles`).set(bearer(token));
+    expect(off.body.data).toMatchObject({ enabled: false, used: 1 });
+    const rules = await request(app).put(admin(`/tournaments/${tournamentId}/shuttles/rules`)).set(bearer(token)).send({ rules: { freePerMatch: 2, pricePerShuttle: 10_000, billing: 'SPLIT' } });
+    expect(rules.status).toBe(200);
+
+    // The phone counts the running match: a total, never below the first shuttle.
+    const counted = await request(app).put(`/api/v1/scorer/matches/${live}/shuttles`).set(bearer(token)).send({ count: 4 });
+    expect(counted.body.data).toMatchObject({ enabled: true, used: 4, freePerMatch: 2, verified: false });
+    expect((await request(app).put(`/api/v1/scorer/matches/${live}/shuttles`).set(bearer(token)).send({ count: 0 })).body.data.used).toBe(1);
+
+    let report = (await request(app).get(admin(`/tournaments/${tournamentId}/shuttles`)).set(bearer(token))).body.data;
+    expect(report.matches.find((row: { matchId: string }) => row.matchId === finished)).toMatchObject({ used: 3, excess: 1, homeCharge: 5000, awayCharge: 5000, verified: false });
+    expect(report.matches.find((row: { matchId: string }) => row.matchId === walkover)).toMatchObject({ used: 0, homeCharge: 0, awayCharge: 0 });
+    // Only finished matches are billed; the walkover is not a match played.
+    expect(report.teams.find((row: { teamId: string }) => row.teamId === teamA)).toMatchObject({ matches: 1, shuttles: 3, excessShare: 0.5, charge: 5000, balance: 5000, unverified: 1 });
+    expect(report.teams.find((row: { teamId: string }) => row.teamId === teamC)).toBeUndefined();
+
+    // The desk corrects and validates the count: the phone can no longer change it.
+    const verified = await request(app).put(admin(`/matches/${finished}/shuttles`)).set(bearer(token)).send({ count: 5 });
+    expect(verified.status).toBe(200);
+    const locked = await request(app).put(`/api/v1/scorer/matches/${finished}/shuttles`).set(bearer(token)).send({ count: 2 });
+    expect(locked.status).toBe(409);
+    expect((await request(app).put(admin(`/matches/${live}/shuttles`)).set(bearer(token)).send({ count: 2 })).status).toBe(409);
+
+    const paid = await request(app).post(admin(`/tournaments/${tournamentId}/shuttles/payments`)).set(bearer(token)).send({ teamId: teamA, amount: 15_000, note: 'Tunai' });
+    expect(paid.status).toBe(201);
+    report = (await request(app).get(admin(`/tournaments/${tournamentId}/shuttles`)).set(bearer(token))).body.data;
+    expect(report.teams.find((row: { teamId: string }) => row.teamId === teamA)).toMatchObject({ excessShare: 1.5, charge: 15_000, paid: 15_000, balance: 0, unverified: 0 });
+
+    // The loser pays: all three paid shuttles go to B.
+    await request(app).put(admin(`/tournaments/${tournamentId}/shuttles/rules`)).set(bearer(token)).send({ rules: { freePerMatch: 2, pricePerShuttle: 10_000, billing: 'LOSER' } });
+    report = (await request(app).get(admin(`/tournaments/${tournamentId}/shuttles`)).set(bearer(token))).body.data;
+    expect(report.teams.find((row: { teamId: string }) => row.teamId === teamB)).toMatchObject({ excessShare: 3, charge: 30_000 });
+    expect(report.teams.find((row: { teamId: string }) => row.teamId === teamA)).toMatchObject({ charge: 0, balance: -15_000 });
+
+    // A category of its own: five free shuttles, nothing to pay.
+    await request(app).put(admin(`/categories/${categoryId}/shuttles/rules`)).set(bearer(token)).send({ override: { freePerMatch: 5, pricePerShuttle: 10_000 } });
+    await request(app).delete(admin(`/tournaments/${tournamentId}/shuttles/payments/${paid.body.data.id}`)).set(bearer(token));
+    report = (await request(app).get(admin(`/tournaments/${tournamentId}/shuttles`)).set(bearer(token))).body.data;
+    expect(report.categories[0].override).toEqual({ freePerMatch: 5, pricePerShuttle: 10_000 });
+    expect(report.teams.every((row: { charge: number; paid: number }) => row.charge === 0 && row.paid === 0)).toBe(true);
+    expect(report.payments).toEqual([]);
+  });
+});

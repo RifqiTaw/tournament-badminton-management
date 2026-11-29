@@ -1,6 +1,7 @@
 import {
   scorerMatchSchema,
   scorerMatchSummarySchema,
+  scorerShuttlesSchema,
   scorerTournamentCourtsSchema,
   type RelayCommandRequest,
   type ScorerMatch,
@@ -98,6 +99,11 @@ export const scorerApi = {
       auth: true,
       headers: deviceHeaders(),
     })
+  ).data,
+  /** Shuttles used in the match, sent as a total. */
+  shuttles: async (api: ApiClient, id: string) => (await api.request(`${matchPath(id)}/shuttles`, scorerShuttlesSchema, { auth: true })).data,
+  setShuttles: async (api: ApiClient, id: string, count: number) => (
+    await api.request(`${matchPath(id)}/shuttles`, scorerShuttlesSchema, { method: 'PUT', body: { count }, auth: true, headers: deviceHeaders() })
   ).data,
   /** Queue replays: name the set, send no revision; a repeat is recognised by the server. */
   startSetNumbered: (api: ApiClient, id: string, setNumber: number) => mutation(api, `${matchPath(id)}/sets`, { setNumber }),

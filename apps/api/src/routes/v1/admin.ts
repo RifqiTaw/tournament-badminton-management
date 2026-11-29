@@ -7,6 +7,10 @@ import {
   autoScheduleTournamentRequestSchema,
   callMatchRequestSchema,
   scheduleImportRequestSchema,
+  recordShuttlePaymentRequestSchema,
+  setShuttlesRequestSchema,
+  updateCategoryShuttleRequestSchema,
+  updateShuttleRulesRequestSchema,
   cancelMatchRequestSchema,
   cancelTournamentRequestSchema,
   confirmRegistrationRequestSchema,
@@ -69,6 +73,7 @@ import type { PublicLiveService } from '../../application/public-live-service.js
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import { createScheduleImportService } from '../../application/schedule-import/schedule-import-service.js';
+import { createShuttleService } from '../../application/shuttle-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
 import type { TmsSyncService } from '../../application/tms-sync-service.js';
@@ -81,6 +86,7 @@ import { validate } from '../../middleware/validation.js';
 
 const idParams = z.object({ id: entityIdSchema });
 const groupParams = z.object({ groupId: entityIdSchema });
+const paymentParams = z.object({ id: entityIdSchema, paymentId: entityIdSchema });
 const tmsEventParams = z.object({ eventId: z.coerce.number().int().min(0) });
 const affiliationParams = z.object({ id: entityIdSchema, affiliationId: entityIdSchema });
 const profileParams = z.object({ communityId: entityIdSchema, playerId: entityIdSchema });
@@ -108,6 +114,7 @@ export function adminRoutes(
   const router = Router();
   const idem = idempotent(context);
   const scheduleImport = createScheduleImportService(context);
+  const shuttles = createShuttleService(context);
   const tenant = (kind: Parameters<typeof requireTenantAdmin>[1], source?: Parameters<typeof requireTenantAdmin>[2]) =>
     requireTenantAdmin(context, kind, source);
   const community = (source?: Parameters<typeof requireCommunityRole>[2]) =>
@@ -249,6 +256,14 @@ export function adminRoutes(
   // An order of play exported from Tournament Planner (PBSI): preview, then import.
   router.post('/tournaments/:id/schedule-import/preview', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduleImport.preview(String(request.params.id), request.body)));
   router.post('/tournaments/:id/schedule-import', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduleImport.commit(String(request.params.id), request.body, request.principal!, request.requestId)));
+
+  // Shuttles: the rules, the recap of every counted match and team, validation and payments.
+  router.get('/tournaments/:id/shuttles', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await shuttles.report(String(request.params.id))));
+  router.put('/tournaments/:id/shuttles/rules', validate('params', idParams), validate('body', updateShuttleRulesRequestSchema), tenant('tournament'), async (request, response) => success(response, await shuttles.updateRules(String(request.params.id), request.body.rules, request.principal!, request.requestId)));
+  router.put('/categories/:id/shuttles/rules', validate('params', idParams), validate('body', updateCategoryShuttleRequestSchema), tenant('category'), async (request, response) => success(response, await shuttles.updateCategoryOverride(String(request.params.id), request.body.override, request.principal!, request.requestId)));
+  router.put('/matches/:id/shuttles', validate('params', idParams), validate('body', setShuttlesRequestSchema), tenant('match'), async (request, response) => success(response, await shuttles.verify(String(request.params.id), request.body.count, request.principal!, request.requestId)));
+  router.post('/tournaments/:id/shuttles/payments', validate('params', idParams), validate('body', recordShuttlePaymentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await shuttles.recordPayment(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  router.delete('/tournaments/:id/shuttles/payments/:paymentId', validate('params', paymentParams), tenant('tournament'), async (request, response) => success(response, await shuttles.deletePayment(String(request.params.id), String(request.params.paymentId), request.principal!, request.requestId)));
 
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));
   router.post('/tournaments/:id/courts', validate('params', idParams), validate('body', createCourtRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.createCourt(String(request.params.id), request.body), 201));
