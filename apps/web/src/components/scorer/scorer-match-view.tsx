@@ -1,7 +1,7 @@
 "use client";
 
 import type { ScorerMatch } from "@tournament/contracts";
-import { ArrowLeft, ArrowRight, CheckCircle2, CloudOff, Loader2, MapPin, RefreshCw, Smartphone, Trophy, Wifi, WifiOff } from "lucide-react";
+import { ArrowLeft, ArrowLeftRight, ArrowRight, CheckCircle2, CloudOff, Loader2, MapPin, RefreshCw, Smartphone, Trophy, Wifi, WifiOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -56,6 +56,34 @@ const NOT_SAVED: Record<LiveProblem, string> = {
   paused: "Belum tersimpan: server sedang bermasalah.",
   disconnected: "Belum tersimpan.",
 };
+
+/**
+ * Which team the referee sees on the left. Players change ends between games, so the
+ * referee flips the screen to match the court; the choice is kept per match on this phone.
+ */
+function useSidesFlipped(matchId: string) {
+  const key = `scorer-sides.v1.${matchId}`;
+  const [flipped, setFlipped] = useState(false);
+  useEffect(() => {
+    try {
+      setFlipped(window.localStorage.getItem(key) === "1");
+    } catch {
+      // Without storage the screen simply starts home-left.
+    }
+  }, [key]);
+  const toggle = () =>
+    setFlipped((current) => {
+      const next = !current;
+      try {
+        if (next) window.localStorage.setItem(key, "1");
+        else window.localStorage.removeItem(key);
+      } catch {
+        // A flip that is not remembered still works on screen.
+      }
+      return next;
+    });
+  return [flipped, toggle] as const;
+}
 
 function teamName(match: ScorerMatch, teamId: string | null) {
   if (teamId === match.homeTeamId)
@@ -113,6 +141,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   }, []);
   const [pending, setPending] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [flipped, flipSides] = useSidesFlipped(matchId);
   const locked = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -303,6 +332,16 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           >
             <ArrowLeft aria-hidden="true" className="size-5" />
           </Link>
+          <button
+            type="button"
+            aria-label="Tukar sisi lapangan"
+            aria-pressed={flipped}
+            title="Tukar sisi: tim kiri pindah ke kanan (setelah pindah tempat)"
+            onClick={flipSides}
+            className={`grid size-12 shrink-0 place-items-center rounded-full border shadow-sm active:scale-95 ${flipped ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-700"}`}
+          >
+            <ArrowLeftRight aria-hidden="true" className="size-5" />
+          </button>
           <SetTracker match={match} />
           <div className="flex shrink-0 items-center gap-1">
             {realtime.status === "connected" ? (
@@ -476,6 +515,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           onUndo={sync.undo}
           onConfirm={sync.completeSet}
           onService={sync.setService}
+          flipped={flipped}
         />
       ) : null}
 

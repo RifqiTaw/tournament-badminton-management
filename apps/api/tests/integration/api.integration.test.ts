@@ -2398,6 +2398,45 @@ describe('TMS sync', () => {
     expect((await registrationsOf(gradeCId)).map((row) => row.status)).toEqual(['CONFIRMED']);
   });
 
+  it('carries a name corrected in TMS into the tournament, also after the draw, but keeps a team name typed by hand', async () => {
+    const fixture = event();
+    const tms = fakeTms([fixture]);
+    const { call } = await organiserWith(tms.client);
+    const first = (await call('sync')).body.data;
+    const gradeBId = first.categories[0].categoryId as string;
+    const gradeCId = first.categories[1].categoryId as string;
+    // Grade C is drawn: its pairs are frozen, but a spelling fix must still come through.
+    await connection.db.update(tournamentCategories).set({ status: 'GROUP_STAGE' }).where(eq(tournamentCategories.id, gradeCId));
+    // An organiser renamed one Grade B team by hand.
+    await connection.db.update(teams).set({ displayName: 'Duo Happy' }).where(and(eq(teams.categoryId, gradeBId), eq(teams.displayName, 'Wira / Ezra')));
+
+    // In TMS: two spelling fixes and one partner on the hand-named team.
+    const people = (index: number) => (fixture.registrations[index] as { players: { name: string }[] }).players;
+    people(0)[1]!.name = 'Gung Yoga Pratama';
+    people(2)[0]!.name = 'Ferdinand';
+    people(1)[1]!.name = 'Ezra Putri';
+
+    const preview = await call('preview');
+    expect(preview.body.data.categories[0].differences).toEqual(expect.arrayContaining([expect.stringContaining('Tamzil / Gung Yoga → Tamzil / Gung Yoga Pratama')]));
+    expect((await connection.db.select().from(teams).where(eq(teams.categoryId, gradeBId))).map((team) => team.displayName).sort()).toEqual(['Duo Happy', 'Tamzil / Gung Yoga']);
+
+    const synced = await call('sync');
+    expect(synced.status, JSON.stringify(synced.body)).toBe(200);
+    const names = async (categoryId: string) => (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).map((team) => team.displayName).sort();
+    expect(await names(gradeBId)).toEqual(['Duo Happy', 'Tamzil / Gung Yoga Pratama']);
+    expect(await names(gradeCId)).toEqual(['Ferdinand / Azrul']);
+    expect(synced.body.data.categories[0].differences).toEqual(expect.arrayContaining([expect.stringContaining('nama tim "Duo Happy" diatur manual')]));
+    // The players' own names on the team and the registration follow too.
+    const members = await connection.db.select({ snapshot: teamMembers.snapshot }).from(teamMembers).where(eq(teamMembers.categoryId, gradeBId));
+    expect(members.map((member) => (member.snapshot as { fullName: string }).fullName).sort()).toEqual(['Ezra Putri', 'Gung Yoga Pratama', 'Tamzil', 'Wira']);
+    const regs = await registrationsOf(gradeCId);
+    expect((regs[0]!.playerOneSnapshot as { fullName: string }).fullName).toBe('Ferdinand');
+
+    // Nothing left to change: a second sync reports no rename.
+    const again = await call('sync');
+    expect(JSON.stringify(again.body.data.categories)).not.toContain('Nama diperbarui');
+  });
+
   it('withdraws and re-adds pairs whose players were swapped in TMS before the draw', async () => {
     const fixture = event();
     fixture.registrations.push(registration(8, GRADE_B, [player(120, 'Bayu', 'player_1'), player(121, 'Dewa', 'player_2')]));

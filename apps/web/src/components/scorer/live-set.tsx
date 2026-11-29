@@ -30,18 +30,6 @@ function buzz() {
   }
 }
 
-/** The service box the server stands in, seen from behind the server (net at the top). */
-function ServiceBox({ right }: { right: boolean }) {
-  return (
-    <svg viewBox="0 0 28 34" className="h-9 w-7 shrink-0" role="img" aria-label={right ? "Servis dari kotak kanan" : "Servis dari kotak kiri"}>
-      <rect x="1" y="1" width="26" height="32" rx="2" fill="none" stroke="currentColor" strokeWidth="2" opacity="0.55" />
-      <line x1="14" y1="1" x2="14" y2="33" stroke="currentColor" strokeWidth="2" opacity="0.55" />
-      <rect x={right ? 15.5 : 2.5} y="3" width="10" height="29" rx="1" fill="currentColor" />
-      <line x1="0" y1="1" x2="28" y2="1" stroke="currentColor" strokeWidth="3.5" />
-    </svg>
-  );
-}
-
 interface SideInfo {
   side: Side;
   label: string;
@@ -49,26 +37,39 @@ interface SideInfo {
   score: number;
 }
 
+type Court = "right" | "left";
+
+/**
+ * One half of the court, as the referee sees it from the chair: net in the middle of the
+ * screen. The half on the screen's left faces right, so its players' right service court is
+ * the lower box; on the screen's right half it is the upper box.
+ */
+interface Box {
+  court: Court;
+  /** Who stands in this service court, when it is known. */
+  name: string | null;
+  role: "server" | "receiver" | null;
+  /** The serving player is tracked and stands here. */
+  tracked: boolean;
+}
+
 function ScoreCard({
   info,
+  boxes,
   scored,
-  serveRight,
   badge,
   dimmed,
   disabled,
-  trackedServer,
   onTap,
 }: {
   info: SideInfo;
+  /** Upper box first. Null when where the players stand is not known yet. */
+  boxes: [Box, Box] | null;
   /** This side won the last rally. */
   scored: boolean;
-  /** The service box when this side serves; null otherwise. */
-  serveRight: boolean | null;
   badge: "GP" | "MP" | null;
   dimmed: boolean;
   disabled: boolean;
-  /** The player serving, when service is tracked by player. */
-  trackedServer: number | null;
   onTap: () => void;
 }) {
   // "+1" floats up from a card each time its score goes up, but not when it first appears.
@@ -94,7 +95,7 @@ function ScoreCard({
       disabled={disabled}
       onClick={onTap}
       className={cn(
-        "relative flex w-full min-w-0 select-none flex-col items-center justify-between overflow-hidden rounded-3xl border-2 px-3 py-4 text-center",
+        "relative flex w-full min-w-0 select-none flex-col items-stretch gap-2 overflow-hidden rounded-3xl border-2 p-2 text-center",
         "transition-[background-color,border-color,box-shadow,transform,opacity] duration-200 active:scale-[0.97] motion-reduce:transition-none",
         "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed",
         CARD_HEIGHT,
@@ -103,27 +104,44 @@ function ScoreCard({
         dimmed && "opacity-60",
       )}
     >
-      <span className="flex w-full flex-col gap-0.5 text-base font-bold leading-tight sm:text-xl">
-        {info.players.map((name, index) => (
-          <span key={index} className="flex items-center justify-center gap-1.5 break-words">
-            {name}
-            {trackedServer === index ? <Shuttlecock className={cn("size-4 shrink-0 sm:size-5", scored ? "text-amber-300" : "text-amber-500")} /> : null}
-          </span>
-        ))}
-      </span>
-      <span key={`score-${info.score}`} className="text-[5.5rem] font-black leading-none tracking-tight tabular-nums motion-safe:animate-score-bump sm:text-9xl">
+      {badge ? (
+        <span className={cn("absolute right-2 top-2 rounded-full px-2.5 py-0.5 text-xs font-black tracking-wide", badge === "MP" ? "bg-red-600 text-white" : "bg-amber-300 text-slate-950")}>{badge}</span>
+      ) : null}
+      <span key={`score-${info.score}`} className="block text-[4.5rem] font-black leading-none tracking-tight tabular-nums motion-safe:animate-score-bump sm:text-8xl">
         {info.score}
       </span>
-      <span className="flex min-h-9 w-full items-center justify-between gap-2">
-        {serveRight !== null ? <ServiceBox right={serveRight} /> : <span />}
-        {badge ? (
-          <span className={cn("rounded-full px-3 py-1 text-sm font-black tracking-wide", badge === "MP" ? "bg-red-600 text-white" : "bg-amber-300 text-slate-950")}>{badge}</span>
-        ) : (
-          <span />
-        )}
-      </span>
+      {boxes ? (
+        // The half court: two service courts, the server's lit, the receiver's outlined.
+        <span className="grid min-h-0 flex-1 grid-rows-2 overflow-hidden rounded-xl border-2 border-current/40">
+          {boxes.map((box, index) => (
+            <span
+              key={box.court}
+              data-court={box.court}
+              data-role={box.role ?? undefined}
+              className={cn(
+                "relative flex min-h-0 items-center justify-center gap-1 px-1 text-sm font-bold leading-tight sm:text-lg",
+                index === 0 && "border-b-2 border-current/40",
+                box.role === "server" && "bg-amber-300 text-slate-950",
+                box.role === "receiver" && "outline-2 -outline-offset-4 outline-dashed outline-current/60",
+              )}
+            >
+              <span className="min-w-0 break-words">{box.name ?? ""}</span>
+              {box.role === "server" ? (
+                <span role="img" aria-label={box.court === "right" ? "Servis dari kotak kanan" : "Servis dari kotak kiri"} className="shrink-0">
+                  <Shuttlecock className={cn("size-4 sm:size-5", box.tracked ? "text-amber-700" : "text-slate-700")} />
+                </span>
+              ) : null}
+              <span aria-hidden="true" className="absolute bottom-0.5 left-1 text-[9px] font-semibold uppercase opacity-50">{box.court === "right" ? "kanan" : "kiri"}</span>
+            </span>
+          ))}
+        </span>
+      ) : (
+        <span className="flex flex-1 flex-col justify-center gap-0.5 text-base font-bold leading-tight sm:text-xl">
+          {info.players.map((name, index) => <span key={index} className="break-words">{name}</span>)}
+        </span>
+      )}
       {flash !== null ? (
-        <span key={`flash-${flash}`} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/3 text-3xl font-black motion-safe:animate-plus-one">
+        <span key={`flash-${flash}`} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/4 text-3xl font-black motion-safe:animate-plus-one">
           +1
         </span>
       ) : null}
@@ -178,6 +196,7 @@ export function LiveSet({
   onUndo,
   onConfirm,
   onService,
+  flipped = false,
 }: {
   match: ScorerMatch;
   setNumber: number;
@@ -190,6 +209,8 @@ export function LiveSet({
   onUndo: () => void;
   onConfirm: () => void;
   onService: (serviceState: ServiceState) => void;
+  /** The teams have changed ends: the away side is on the left of the screen. */
+  flipped?: boolean;
 }) {
   const set = match.sets.find((candidate) => candidate.setNumber === setNumber)!;
   const home = match.context.homeTeam?.displayName ?? "Kandang";
@@ -200,13 +221,40 @@ export function LiveSet({
     HOME: { side: "HOME", label: home, players: players?.home.length ? players.home : [home], score: set.homeScore },
     AWAY: { side: "AWAY", label: away, players: players?.away.length ? players.away : [away], score: set.awayScore },
   };
-  const order: Side[] = ["HOME", "AWAY"];
+  const order: Side[] = flipped ? ["AWAY", "HOME"] : ["HOME", "AWAY"];
 
   const status: GameStatus = gameStatus(match, setNumber, set.homeScore, set.awayScore);
   const won = status.won;
 
   // Who serves: the tracked server, else whoever won the last rally (rally-point scoring).
   const serving: Side | null = set.serviceState?.side ?? lastPoint;
+  // Server and receiver stand in the court of the same name: right while the server's score is even.
+  const live: Court | null = serving === null ? null : serveFromRight(info[serving].score) ? "right" : "left";
+
+  /** The two service courts of a side, upper box first, with who stands in each. */
+  function boxesOf(side: Side, onLeft: boolean): [Box, Box] | null {
+    const people = info[side].players;
+    const state = set.serviceState;
+    const at: Record<Court, string | null> = { right: null, left: null };
+    if (people.length === 2 && state) {
+      const right = side === "HOME" ? state.homeRight : state.awayRight;
+      at.right = people[right] ?? null;
+      at.left = people[1 - right] ?? null;
+    } else if (people.length === 1 && live !== null) {
+      // Singles (or a side known only by its name): it plays from the court in use.
+      at[live] = people[0]!;
+    } else {
+      return null;
+    }
+    const box = (court: Court): Box => ({
+      court,
+      name: at[court],
+      role: live !== court || serving === null ? null : serving === side ? "server" : "receiver",
+      tracked: state?.side === side,
+    });
+    const upper: Court = onLeft ? "left" : "right";
+    return [box(upper), box(upper === "left" ? "right" : "left")];
+  }
 
   // Choosing the first server (tracked matches only): required until chosen, or on request.
   const needsService = !set.serviceState && canTrackService;
@@ -250,8 +298,13 @@ export function LiveSet({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-5">
-        {order.map((side) =>
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4">
+        {order.flatMap((side, index) => [
+          index === 1 ? (
+            <span key="net" aria-hidden="true" className={cn("flex w-2 flex-col items-center justify-center rounded-full bg-slate-800 text-[8px] font-black leading-none text-white", CARD_HEIGHT)}>
+              N<br />E<br />T
+            </span>
+          ) : null,
           picking ? (
             <PickCard
               key={side}
@@ -265,12 +318,11 @@ export function LiveSet({
             <div key={side} className="flex min-w-0 flex-col gap-2">
               <ScoreCard
                 info={info[side]}
+                boxes={boxesOf(side, index === 0)}
                 scored={lastPoint === side}
-                serveRight={serving === side ? serveFromRight(info[side].score) : null}
                 badge={status[side === "HOME" ? "home" : "away"]}
                 dimmed={won !== null && won !== side}
                 disabled={won !== null}
-                trackedServer={set.serviceState?.side === side ? set.serviceState.playerIndex : null}
                 onTap={() => tap(side)}
               />
               {/* A point given to the wrong side comes off at once, right under its card. */}
@@ -285,7 +337,7 @@ export function LiveSet({
               </button>
             </div>
           ),
-        )}
+        ])}
       </div>
 
       {status.deuce ? <p className="text-center text-sm font-black tracking-widest text-amber-700">DEUCE</p> : null}

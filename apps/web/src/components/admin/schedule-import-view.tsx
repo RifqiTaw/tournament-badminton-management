@@ -22,6 +22,24 @@ import { adminApi } from "@/lib/api/admin";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { cn } from "@/lib/utils";
 
+/**
+ * Where a name on this page comes from: the PBSI file just read, or this application
+ * (categories set up here, teams from TMS sync or registrations). Shown on every pairing so
+ * the organiser never mistakes one side for the other.
+ */
+function SourceTag({ from }: { from: "file" | "app" }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex w-fit shrink-0 items-center rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide",
+        from === "file" ? "bg-amber-100 text-amber-900" : "bg-sky-100 text-sky-900",
+      )}
+    >
+      {from === "file" ? "File PBSI" : "Aplikasi / TMS"}
+    </span>
+  );
+}
+
 const MATCHED_BY: Record<ScheduleImportPlan["events"][number]["matchedBy"], { label: string; tone: string }> = {
   SAVED: { label: "Tersimpan", tone: "bg-slate-100 text-slate-700" },
   AUTO: { label: "Otomatis", tone: "bg-brand-50 text-brand-800" },
@@ -299,15 +317,22 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                 otomatis bila sama dengan nama atau kode kategori di aplikasi; bila berbeda, pilih kategorinya di sini.
                 Pilihan Anda diingat untuk impor berikutnya.
               </p>
+              <div className="hidden gap-2 text-xs font-semibold text-slate-500 sm:grid sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)_auto]">
+                <span className="flex items-center gap-1.5"><SourceTag from="file" /> Event di file</span>
+                <span className="flex items-center gap-1.5"><SourceTag from="app" /> Kategori di aplikasi</span>
+                <span>Cara cocok</span>
+              </div>
               <ul className="divide-y divide-slate-100">
                 {plan.events.map((event) => (
                   <li key={event.source} className="grid gap-2 py-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,16rem)_auto] sm:items-center">
                     <div className="min-w-0">
-                      <p className="font-medium text-slate-900">{event.source}</p>
+                      <p className="flex flex-wrap items-center gap-1.5 font-medium text-slate-900"><span className="sm:hidden"><SourceTag from="file" /></span>{event.source}</p>
                       <p className="text-xs text-slate-500">
                         {event.matches} pertandingan{event.groups.length > 0 ? ` · ${event.groups.length} grup` : ""}
                       </p>
                     </div>
+                    <div className="space-y-1">
+                    <span className="sm:hidden"><SourceTag from="app" /></span>
                     <select
                       aria-label={`Kategori untuk ${event.source}`}
                       className={selectClassName}
@@ -318,6 +343,7 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                       <option value="" disabled>— Pilih kategori —</option>
                       {plan.categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
                     </select>
+                    </div>
                     <Badge variant="outline" className={cn("w-fit border-0", MATCHED_BY[event.matchedBy].tone)}>{MATCHED_BY[event.matchedBy].label}</Badge>
                   </li>
                 ))}
@@ -341,11 +367,12 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                   {pending.map((team) => (
                     <li key={team.key} className="space-y-2 py-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="min-w-0 font-medium text-slate-900">{team.source}</p>
+                        <p className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium text-slate-900"><SourceTag from="file" />{team.source}</p>
                         <Badge variant="outline" className={cn("border-0", MATCHED_BY[team.matchedBy].tone)}>{MATCHED_BY[team.matchedBy].label}</Badge>
                       </div>
                       {team.suggestions.length > 0 ? (
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <SourceTag from="app" />
                           {team.suggestions.map((suggestion) => (
                             <button
                               key={suggestion.teamId}
@@ -362,6 +389,7 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                           ))}
                         </div>
                       ) : null}
+                      <p className="flex items-center gap-1.5 text-xs text-slate-500"><SourceTag from="app" /> Tim terdaftar di kategori ini (hasil sinkron TMS atau pendaftaran)</p>
                       <SearchableSelect
                         label={`Tim untuk ${team.source}`}
                         placeholder="— Pilih tim dari pendaftaran —"
@@ -380,8 +408,8 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                   <summary className="cursor-pointer text-slate-600">{settled.length} tim sudah cocok</summary>
                   <ul className="mt-2 space-y-1 text-xs text-slate-600">
                     {settled.map((team) => (
-                      <li key={team.key}>
-                        {team.source} → {(plan.categoryTeams[team.categoryId] ?? []).find((option) => option.id === team.teamId)?.displayName}
+                      <li key={team.key} className="flex flex-wrap items-center gap-1.5">
+                        <SourceTag from="file" /> {team.source} → <SourceTag from="app" /> {(plan.categoryTeams[team.categoryId] ?? []).find((option) => option.id === team.teamId)?.displayName}
                         <span className="text-slate-400"> · {MATCHED_BY[team.matchedBy].label.toLowerCase()}</span>
                       </li>
                     ))}
