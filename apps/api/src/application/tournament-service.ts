@@ -14,9 +14,14 @@ import type {
 } from '@tournament/contracts';
 import {
   auditLog,
+  bracketSlots,
+  brackets,
   courts,
   externalLinks,
+  groupMemberships,
+  groups,
   matches,
+  registrations,
   standingsSnapshots,
   stages,
   teams,
@@ -337,6 +342,48 @@ export function createTournamentService(context: ApplicationContext) {
       const row = await loadTournament(id);
       if (row.status !== 'DRAFT') fail('INVALID_STATE_TRANSITION', 'Hanya turnamen berstatus draf yang bisa dihapus');
       await context.db.delete(tournaments).where(eq(tournaments.id, id));
+      await context.realtime.tournamentChanged(id);
+    },
+
+    /**
+     * "Hapus permanen": a CANCELLED tournament and everything in it. Cancelling first
+     * is the deliberate step; this is the second. The matches go first, explicitly, so
+     * their references to courts, teams and bracket slots never block the cascade.
+     */
+    async purgeTournament(id: string, reason: string, actor: Principal, requestId?: string) {
+      await loadTournament(id);
+      await context.db.transaction(async (transaction) => {
+        const [locked] = await transaction.select().from(tournaments).where(eq(tournaments.id, id)).for('update');
+        if (locked === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
+        if (locked.status !== 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'Hanya turnamen yang sudah dibatalkan yang bisa dihapus permanen. Batalkan turnamennya dulu.');
+        const [categoryCount, teamCount, matchCount] = await Promise.all([
+          transaction.select({ value: count() }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, id)),
+          transaction.select({ value: count() }).from(teams).innerJoin(tournamentCategories, eq(tournamentCategories.id, teams.categoryId)).where(eq(tournamentCategories.tournamentId, id)),
+          transaction.select({ value: count() }).from(matches).where(eq(matches.tournamentId, id)),
+        ]);
+        await writeAudit(context, transaction, actor, {
+          action: 'PURGE',
+          entityType: 'TOURNAMENT',
+          entityId: id,
+          tournamentId: id,
+          beforeState: { name: locked.name, slug: locked.slug, status: locked.status, categories: categoryCount[0]?.value ?? 0, teams: teamCount[0]?.value ?? 0, matches: matchCount[0]?.value ?? 0 },
+          reason,
+          requestId,
+        });
+        // Rows that point at teams, courts or each other with RESTRICT would block the
+        // cascade depending on the order the database visits them: clear them first.
+        const categoryIds = (await transaction.select({ id: tournamentCategories.id }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, id))).map((category) => category.id);
+        await transaction.delete(matches).where(eq(matches.tournamentId, id));
+        if (categoryIds.length > 0) {
+          await transaction.update(bracketSlots).set({ feedsIntoSlotId: null }).where(inArray(bracketSlots.categoryId, categoryIds));
+          await transaction.delete(bracketSlots).where(inArray(bracketSlots.categoryId, categoryIds));
+          await transaction.delete(brackets).where(inArray(brackets.categoryId, categoryIds));
+          await transaction.delete(groupMemberships).where(inArray(groupMemberships.categoryId, categoryIds));
+          await transaction.delete(groups).where(inArray(groups.categoryId, categoryIds));
+          await transaction.delete(registrations).where(inArray(registrations.categoryId, categoryIds));
+        }
+        await transaction.delete(tournaments).where(eq(tournaments.id, id));
+      });
       await context.realtime.tournamentChanged(id);
     },
 

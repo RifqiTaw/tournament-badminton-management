@@ -3198,6 +3198,107 @@ describe('imported matches follow the category rules', () => {
   });
 });
 
+describe('permanent tournament deletion', () => {
+  async function tournamentWithPlay(communityId: string) {
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const bracketId = randomUUID();
+    const teamA = randomUUID();
+    const teamB = randomUUID();
+    const courtId = randomUUID();
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId, slug: `purge-${tournamentId.slice(0, 8)}`, name: 'Turnamen Tes', drawSeed: 1, status: 'IN_PROGRESS' });
+    await connection.db.insert(courts).values({ id: courtId, tournamentId, name: 'Lapangan 1', displayOrder: 0 });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'SINGLE_ELIMINATION' });
+    await connection.db.insert(teams).values([{ id: teamA, categoryId, displayName: 'A' }, { id: teamB, categoryId, displayName: 'B' }]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Knockout', type: 'KNOCKOUT' });
+    await connection.db.insert(brackets).values({ id: bracketId, stageId, categoryId, size: 2, roundCount: 1, seedingStrategy: 'STANDARD_SEEDED' });
+    const roundOneId = randomUUID();
+    const championRoundId = randomUUID();
+    await connection.db.insert(bracketRounds).values([
+      { id: roundOneId, bracketId, categoryId, roundNumber: 1, name: 'Final', section: 'MAIN', slotCount: 2, hasMatches: true },
+      { id: championRoundId, bracketId, categoryId, roundNumber: 2, name: 'Champion', section: 'MAIN', slotCount: 1, hasMatches: false },
+    ]);
+    const sourceA = randomUUID();
+    const championSlot = randomUUID();
+    await connection.db.insert(bracketSlots).values([
+      { id: championSlot, bracketId, roundId: championRoundId, categoryId, structuralKey: 'r2s1', slotIndex: 1, sourceType: 'WINNER_OF' },
+      { id: sourceA, bracketId, roundId: roundOneId, categoryId, structuralKey: 'r1s1', slotIndex: 1, teamId: teamA, sourceType: 'QUALIFIER', feedsIntoSlotId: championSlot, seedNumber: 1 },
+    ]);
+    const matchId = randomUUID();
+    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, bracketId, bracketSlotId: sourceA, courtId, roundNumber: 1, roundLabel: 'Final', matchNumber: 1, homeTeamId: teamA, awayTeamId: teamB, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: teamA, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+    // What a real event also has: a registered player on a team, and a group with members.
+    const playerId = randomUUID();
+    await connection.db.insert(players).values({ id: playerId, fullName: `Pemain ${tournamentId.slice(0, 6)}` });
+    await connection.db.insert(teamMembers).values({ id: randomUUID(), teamId: teamA, categoryId, playerId, position: 1 });
+    await connection.db.insert(registrations).values({ id: randomUUID(), categoryId, status: 'CONFIRMED', playerOneId: playerId, teamId: teamA });
+    const groupStageId = randomUUID();
+    const groupId = randomUUID();
+    await connection.db.insert(stages).values({ id: groupStageId, categoryId, sequence: 2, name: 'Grup', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId: groupStageId, categoryId, name: 'Grup A', displayOrder: 1 });
+    await connection.db.insert(groupMemberships).values({ id: randomUUID(), groupId, teamId: teamA, stageId: groupStageId, categoryId, position: 1, assignmentMethod: 'MANUAL' });
+    return { tournamentId, categoryId, courtId, matchId, teamA, playerId };
+  }
+
+  it('deletes a cancelled tournament with everything in it, and nothing of another one', async () => {
+    const admin = await seedMember('ADMIN', `purge-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const doomed = await tournamentWithPlay(admin.communityId);
+    const kept = await tournamentWithPlay(admin.communityId);
+    const purge = (id: string, body: Record<string, unknown> = { reason: 'Turnamen uji coba' }) =>
+      request(app).post(`/api/v1/admin/tournaments/${id}/purge`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+
+    // Only after it has been cancelled, and with a reason.
+    const early = await purge(doomed.tournamentId);
+    expect(early.status).toBe(409);
+    expect(early.body.error.code).toBe('INVALID_STATE_TRANSITION');
+    const cancelled = await request(app).post(`/api/v1/admin/tournaments/${doomed.tournamentId}/cancel`).set(headers).send({ reason: 'Uji coba selesai' });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    expect((await purge(doomed.tournamentId, {})).status).toBe(400);
+    expect((await connection.db.select().from(tournaments).where(eq(tournaments.id, doomed.tournamentId))).length).toBe(1);
+
+    const done = await purge(doomed.tournamentId);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.data).toEqual({ deleted: true });
+    const left = async (tournamentId: string, categoryId: string) => ({
+      tournaments: (await connection.db.select().from(tournaments).where(eq(tournaments.id, tournamentId))).length,
+      categories: (await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId))).length,
+      teams: (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).length,
+      matches: (await connection.db.select().from(matches).where(eq(matches.tournamentId, tournamentId))).length,
+      courts: (await connection.db.select().from(courts).where(eq(courts.tournamentId, tournamentId))).length,
+      brackets: (await connection.db.select().from(brackets).where(eq(brackets.categoryId, categoryId))).length,
+      registrations: (await connection.db.select().from(registrations).where(eq(registrations.categoryId, categoryId))).length,
+      groups: (await connection.db.select().from(groups).where(eq(groups.categoryId, categoryId))).length,
+    });
+    expect(await left(doomed.tournamentId, doomed.categoryId)).toEqual({ tournaments: 0, categories: 0, teams: 0, matches: 0, courts: 0, brackets: 0, registrations: 0, groups: 0 });
+    expect(await left(kept.tournamentId, kept.categoryId)).toEqual({ tournaments: 1, categories: 1, teams: 2, matches: 1, courts: 1, brackets: 1, registrations: 1, groups: 1 });
+    // The players themselves are not the tournament's: they stay in the directory.
+    expect((await connection.db.select().from(players).where(eq(players.id, doomed.playerId))).length).toBe(1);
+
+    // The record of the deletion outlives the tournament.
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, doomed.tournamentId), eq(auditLog.action, 'PURGE')));
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ reason: 'Turnamen uji coba', beforeState: { name: 'Turnamen Tes', status: 'CANCELLED', categories: 1, teams: 2, matches: 1 } });
+    expect((await purge(doomed.tournamentId)).status).toBe(404);
+  });
+
+  it('is refused for an admin of another community, and for a tournament still running', async () => {
+    const owner = await seedMember('ADMIN', `own-${randomUUID()}@example.test`);
+    const outsider = await seedMember('ADMIN', `out-${randomUUID()}@example.test`);
+    const mine = bearer((await login(owner.email, owner.password)).token);
+    const theirs = bearer((await login(outsider.email, outsider.password)).token);
+    const running = await tournamentWithPlay(owner.communityId);
+    await connection.db.update(tournaments).set({ status: 'CANCELLED' }).where(eq(tournaments.id, running.tournamentId));
+    const foreign = await request(app).post(`/api/v1/admin/tournaments/${running.tournamentId}/purge`).set({ ...theirs, 'Idempotency-Key': randomUUID() }).send({ reason: 'Bukan milik saya' });
+    expect([403, 404]).toContain(foreign.status);
+    expect((await connection.db.select().from(tournaments).where(eq(tournaments.id, running.tournamentId))).length).toBe(1);
+    const active = await tournamentWithPlay(owner.communityId);
+    const refused = await request(app).post(`/api/v1/admin/tournaments/${active.tournamentId}/purge`).set({ ...mine, 'Idempotency-Key': randomUUID() }).send({ reason: 'Masih berjalan' });
+    expect(refused.status).toBe(409);
+    expect((await connection.db.select().from(matches).where(eq(matches.tournamentId, active.tournamentId))).length).toBe(1);
+  });
+});
+
 describe('public live emergency switch', () => {
   async function fixture() {
     const admin = await seedMember('ADMIN', `live-${randomUUID()}@example.test`);

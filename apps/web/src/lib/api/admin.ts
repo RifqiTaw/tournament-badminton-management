@@ -133,6 +133,14 @@ export const adminApi = {
         method: "DELETE",
         auth: true,
       }),
+    /** "Hapus permanen": a cancelled tournament with everything in it. */
+    purge: (api: ApiClient, id: string, reason: string) =>
+      api.request(`/admin/tournaments/${id}/purge`, deletedSchema, {
+        method: "POST",
+        body: { reason },
+        headers: idempotentHeaders(),
+        auth: true,
+      }),
     transition: async (
       api: ApiClient,
       id: string,

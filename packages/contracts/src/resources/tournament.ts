@@ -194,6 +194,14 @@ export type UpdateTournamentRequest = z.infer<typeof updateTournamentRequestSche
 export const cancelTournamentRequestSchema = z.object({ reason: reasonSchema });
 export type CancelTournamentRequest = z.infer<typeof cancelTournamentRequestSchema>;
 
+/**
+ * `POST /admin/tournaments/:id/purge` — permanently deletes a CANCELLED tournament with
+ * everything in it (categories, teams, matches, scores). Audited; the record of the
+ * deletion outlives the tournament.
+ */
+export const purgeTournamentRequestSchema = z.object({ reason: reasonSchema });
+export type PurgeTournamentRequest = z.infer<typeof purgeTournamentRequestSchema>;
+
 export const reopenTournamentRequestSchema = z.object({ reason: reasonSchema });
 export type ReopenTournamentRequest = z.infer<typeof reopenTournamentRequestSchema>;
 

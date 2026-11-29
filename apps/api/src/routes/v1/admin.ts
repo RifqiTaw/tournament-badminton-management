@@ -37,6 +37,7 @@ import {
   rejectRegistrationRequestSchema,
   removeMatchRequestSchema,
   removeUnplayedMatchesRequestSchema,
+  purgeTournamentRequestSchema,
   reopenMatchRequestSchema,
   resetCategoryResultsRequestSchema,
   resetMatchResultRequestSchema,
@@ -125,6 +126,7 @@ export function adminRoutes(
   router.get('/tournaments/:id', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await tournaments.getTournamentById(String(request.params.id), true)));
   router.patch('/tournaments/:id', validate('params', idParams), validate('body', updateTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.updateTournament(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.delete('/tournaments/:id', validate('params', idParams), tenant('tournament'), async (request, response) => { await tournaments.deleteTournament(String(request.params.id)); success(response, { deleted: true }); });
+  router.post('/tournaments/:id/purge', validate('params', idParams), validate('body', purgeTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => { await tournaments.purgeTournament(String(request.params.id), request.body.reason, request.principal!, request.requestId); success(response, { deleted: true }); });
   for (const action of ['publish', 'close-registration', 'start', 'complete'] as const) {
     router.post(`/tournaments/:id/${action}`, validate('params', idParams), tenant('tournament'), idem, async (request, response) => success(response, await tournaments.transitionTournament(String(request.params.id), action, undefined, request.principal!, request.requestId)));
   }
