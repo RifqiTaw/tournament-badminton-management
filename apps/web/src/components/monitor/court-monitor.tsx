@@ -643,6 +643,20 @@ export function Scoreboard({
                       ) : null}
                     </p>
                   ))}
+                  {/* The club, small: it identifies the side without competing with the score. */}
+                  {shown.context.clubs?.[row.side]?.length ? (
+                    <p
+                      data-club={row.side}
+                      title={shown.context.clubs[row.side].join(" · ")}
+                      className={
+                        embedded
+                          ? "truncate text-[clamp(0.6rem,1.6cqw,1rem)] font-medium leading-tight text-slate-400"
+                          : "truncate text-sm font-medium leading-tight text-slate-400 sm:text-2xl"
+                      }
+                    >
+                      {shown.context.clubs[row.side].join(" · ")}
+                    </p>
+                  ) : null}
                 </div>
                 <div
                   className={

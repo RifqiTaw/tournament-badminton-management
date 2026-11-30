@@ -146,6 +146,8 @@ export const scorerMatchContextSchema = z.object({
   lineup: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).nullable(),
   /** On-court names in stable service order, including ordinary singles and doubles. */
   players: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).optional(),
+  /** The clubs of each side's players (as at the event), one entry per club, for the scoreboard. */
+  clubs: z.object({ home: z.array(nonEmptyTextSchema), away: z.array(nonEmptyTextSchema) }).optional(),
 });
 export type ScorerMatchContext = z.infer<typeof scorerMatchContextSchema>;
 

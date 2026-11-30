@@ -112,6 +112,23 @@ describe('scorer workflow', () => {
     await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 0, away: 1, serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 0 } }, expect.anything()));
   });
 
+  it('keeps a very long player name inside its service court, whole in the tooltip', async () => {
+    const long = 'Muhammad Ridho Kurniawan Prasetyo Wibisono';
+    const doubles = {
+      ...liveMatch,
+      context: { ...liveMatch.context, players: { home: [long, 'Anya'], away: ['Bob', 'Bima'] } },
+      sets: [{ ...liveMatch.sets[0]!, homeScore: 2, awayScore: 0, serviceState: { side: 'HOME' as const, playerIndex: 0, homeRight: 0 as const, awayRight: 0 as const } }],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(doubles);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const card = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    const name = within(card).getByTitle(long);
+    expect(name).toHaveTextContent(long);
+    // The box clips what does not fit, and the name wraps (at most three lines) instead of widening it.
+    expect(name.className).toMatch(/line-clamp-3/);
+    expect(name.closest('[data-court]')!.className).toMatch(/overflow-hidden/);
+  });
+
   it('swaps the teams left and right when they change ends, and remembers it for this match', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
     const order = () => screen.getAllByRole('button', { name: /^Poin untuk / }).map((card) => card.getAttribute('aria-label'));

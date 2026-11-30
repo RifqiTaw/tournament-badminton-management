@@ -53,9 +53,13 @@ interface Box {
   tracked: boolean;
 }
 
+/** Court surface and lines, drawn as cells over a line-coloured background (the gaps are the lines). */
+const SURFACE = "bg-slate-800 group-data-[scored=true]:bg-brand-900";
+
 function ScoreCard({
   info,
   boxes,
+  onLeft,
   scored,
   badge,
   dimmed,
@@ -65,6 +69,8 @@ function ScoreCard({
   info: SideInfo;
   /** Upper box first. Null when where the players stand is not known yet. */
   boxes: [Box, Box] | null;
+  /** This half is on the left of the screen (its back line on the left, the net on its right). */
+  onLeft: boolean;
   /** This side won the last rally. */
   scored: boolean;
   badge: "GP" | "MP" | null;
@@ -86,6 +92,56 @@ function ScoreCard({
     return () => clearTimeout(timer);
   }, [info.score]);
 
+  // Half a doubles court, to scale-ish: back tramline, the service courts, then the front
+  // zone up to the net; side tramlines above and below. Mirrored for the right half.
+  const columns = onLeft ? "grid-cols-[10%_minmax(0,1fr)_28%]" : "grid-cols-[28%_minmax(0,1fr)_10%]";
+  const serviceColumn = "col-start-2";
+  const backColumn = onLeft ? "col-start-1" : "col-start-3";
+  const frontColumn = onLeft ? "col-start-3" : "col-start-1";
+  const cell = (box: Box | null) =>
+    cn(
+      "relative flex min-h-0 min-w-0 flex-col overflow-hidden px-1 text-[clamp(0.7rem,3.1vw,1rem)] font-bold leading-tight text-white",
+      box?.role === "server" ? "bg-red-500 text-white" : SURFACE,
+      box?.role === "receiver" && "outline-2 -outline-offset-4 outline-dashed outline-white/70",
+    );
+  const [upper, lower] = boxes ?? [null, null];
+  /**
+   * What a service court shows, kept at its outer end (away from the score on the centre
+   * line, which would cover it): the player's name and, with it, which court this is from
+   * the players' own point of view. The upper box stacks name over label, the lower box
+   * label over name, so both stay clear of the score.
+   */
+  const stack = (court: Court, edge: "top" | "bottom", box: Box | null, text: string | null) => {
+    const label = (
+      <span
+        className={cn(
+          "rounded px-1 text-[clamp(0.5rem,2.2vw,0.65rem)] font-extrabold uppercase leading-4 tracking-wide",
+          box?.role === "server" ? "bg-black/25 text-white" : "bg-white/15 text-white/80",
+        )}
+      >
+        {court === "right" ? "kanan" : "kiri"}
+      </span>
+    );
+    const who = (text ?? box?.name) ? (
+      <span className="flex max-w-full items-center justify-center gap-1">
+        <span title={text ?? box?.name ?? undefined} className="line-clamp-3 min-w-0 [overflow-wrap:anywhere]">{text ?? box?.name}</span>
+        {box?.role === "server" ? (
+          <span role="img" aria-label={box.court === "right" ? "Servis dari kotak kanan" : "Servis dari kotak kiri"} className="shrink-0">
+            <Shuttlecock className="size-3.5 text-amber-200 sm:size-4" />
+          </span>
+        ) : null}
+      </span>
+    ) : null;
+    return (
+      <span className={cn("flex min-w-0 max-w-full flex-col items-center gap-0.5 py-1 text-center", edge === "bottom" && "mt-auto")}>
+        {edge === "bottom" ? label : who}
+        {edge === "bottom" ? who : label}
+      </span>
+    );
+  };
+  const upperCourt = upper?.court ?? (onLeft ? "left" : "right");
+  const lowerCourt = lower?.court ?? (onLeft ? "right" : "left");
+
   return (
     <button
       type="button"
@@ -95,53 +151,47 @@ function ScoreCard({
       disabled={disabled}
       onClick={onTap}
       className={cn(
-        "relative flex w-full min-w-0 select-none flex-col items-stretch gap-2 overflow-hidden rounded-3xl border-2 p-2 text-center",
-        "transition-[background-color,border-color,box-shadow,transform,opacity] duration-200 active:scale-[0.97] motion-reduce:transition-none",
-        "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed",
+        "group relative grid w-full min-w-0 select-none grid-rows-[7%_minmax(0,1fr)_minmax(0,1fr)_7%] gap-[2px] overflow-hidden border-2 p-0 text-left",
+        columns,
+        onLeft ? "rounded-l-2xl" : "rounded-r-2xl",
+        "transition-[background-color,border-color,transform,opacity] duration-200 active:scale-[0.98] motion-reduce:transition-none",
+        "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500 disabled:cursor-not-allowed",
         CARD_HEIGHT,
-        scored ? CARD.scored : CARD.idle,
-        badge && "motion-safe:animate-ring-pulse",
+        scored ? "border-brand-400 bg-brand-700 shadow-xl shadow-brand-900/30" : "border-slate-300 bg-slate-300",
         dimmed && "opacity-60",
       )}
     >
-      {badge ? (
-        <span className={cn("absolute right-2 top-2 rounded-full px-2.5 py-0.5 text-xs font-black tracking-wide", badge === "MP" ? "bg-red-600 text-white" : "bg-amber-300 text-slate-950")}>{badge}</span>
-      ) : null}
-      <span key={`score-${info.score}`} className="block text-[4.5rem] font-black leading-none tracking-tight tabular-nums motion-safe:animate-score-bump sm:text-8xl">
-        {info.score}
+      {/* Side tramlines and the back tramline. */}
+      <span aria-hidden="true" className={cn("col-span-3 col-start-1 row-start-1", SURFACE)} />
+      <span aria-hidden="true" className={cn("col-span-3 col-start-1 row-start-4", SURFACE)} />
+      <span aria-hidden="true" className={cn("row-span-2 row-start-2", backColumn, SURFACE)} />
+      {/* The front zone, up to the net: no centre line there. */}
+      <span aria-hidden="true" className={cn("row-span-2 row-start-2", frontColumn, SURFACE)} />
+      {/* The two service courts, who stands where. */}
+      <span data-court={upperCourt} data-role={upper?.role ?? undefined} className={cn("row-start-2", serviceColumn, cell(upper))}>
+        {stack(upperCourt, "top", upper, boxes ? null : info.players.join(" / "))}
       </span>
-      {boxes ? (
-        // The half court: two service courts, the server's lit, the receiver's outlined.
-        <span className="grid min-h-0 flex-1 grid-rows-2 overflow-hidden rounded-xl border-2 border-current/40">
-          {boxes.map((box, index) => (
-            <span
-              key={box.court}
-              data-court={box.court}
-              data-role={box.role ?? undefined}
-              className={cn(
-                "relative flex min-h-0 items-center justify-center gap-1 px-1 text-sm font-bold leading-tight sm:text-lg",
-                index === 0 && "border-b-2 border-current/40",
-                box.role === "server" && "bg-amber-300 text-slate-950",
-                box.role === "receiver" && "outline-2 -outline-offset-4 outline-dashed outline-current/60",
-              )}
-            >
-              <span className="min-w-0 break-words">{box.name ?? ""}</span>
-              {box.role === "server" ? (
-                <span role="img" aria-label={box.court === "right" ? "Servis dari kotak kanan" : "Servis dari kotak kiri"} className="shrink-0">
-                  <Shuttlecock className={cn("size-4 sm:size-5", box.tracked ? "text-amber-700" : "text-slate-700")} />
-                </span>
-              ) : null}
-              <span aria-hidden="true" className="absolute bottom-0.5 left-1 text-[9px] font-semibold uppercase opacity-50">{box.court === "right" ? "kanan" : "kiri"}</span>
-            </span>
-          ))}
+      <span data-court={lowerCourt} data-role={lower?.role ?? undefined} className={cn("row-start-3", serviceColumn, cell(lower))}>
+        {stack(lowerCourt, "bottom", lower, null)}
+      </span>
+
+      {/* The score sits on the centre line, between the two service courts. */}
+      <span className={cn("pointer-events-none absolute top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1", onLeft ? "left-[51%]" : "left-[49%]")}>
+        <span
+          key={`score-${info.score}`}
+          className={cn(
+            "min-w-[2.2ch] rounded-2xl border-2 px-2 text-center text-5xl font-black leading-tight tabular-nums shadow-lg motion-safe:animate-score-bump sm:text-7xl",
+            scored ? "border-white bg-brand-600 text-white" : "border-white bg-slate-950 text-white",
+          )}
+        >
+          {info.score}
         </span>
-      ) : (
-        <span className="flex flex-1 flex-col justify-center gap-0.5 text-base font-bold leading-tight sm:text-xl">
-          {info.players.map((name, index) => <span key={index} className="break-words">{name}</span>)}
-        </span>
-      )}
+        {badge ? (
+          <span className={cn("rounded-full px-2 py-0.5 text-xs font-black tracking-wide shadow", badge === "MP" ? "bg-red-600 text-white" : "bg-amber-300 text-slate-950", "motion-safe:animate-ring-pulse")}>{badge}</span>
+        ) : null}
+      </span>
       {flash !== null ? (
-        <span key={`flash-${flash}`} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/4 text-3xl font-black motion-safe:animate-plus-one">
+        <span key={`flash-${flash}`} aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-[18%] text-center text-3xl font-black text-white motion-safe:animate-plus-one">
           +1
         </span>
       ) : null}
@@ -298,11 +348,12 @@ export function LiveSet({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-2 sm:gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-0 gap-y-2">
         {order.flatMap((side, index) => [
           index === 1 ? (
-            <span key="net" aria-hidden="true" className={cn("flex w-2 flex-col items-center justify-center rounded-full bg-slate-800 text-[8px] font-black leading-none text-white", CARD_HEIGHT)}>
-              N<br />E<br />T
+            <span key="net" aria-hidden="true" className={cn("relative w-2.5 border-y-2 border-slate-300 bg-white [background-image:repeating-linear-gradient(0deg,#94a3b8_0_1px,transparent_1px_5px)]", CARD_HEIGHT)}>
+              <span className="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
+              <span className="absolute -bottom-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
             </span>
           ) : null,
           picking ? (
@@ -319,6 +370,7 @@ export function LiveSet({
               <ScoreCard
                 info={info[side]}
                 boxes={boxesOf(side, index === 0)}
+                onLeft={index === 0}
                 scored={lastPoint === side}
                 badge={status[side === "HOME" ? "home" : "away"]}
                 dimmed={won !== null && won !== side}
@@ -331,7 +383,7 @@ export function LiveSet({
                 aria-label={`Kurangi satu poin ${info[side].label}`}
                 disabled={info[side].score === 0}
                 onClick={() => onMinus(side)}
-                className="flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white text-lg font-bold text-slate-700 active:scale-[0.97] disabled:opacity-40"
+                className={cn("flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white text-lg font-bold text-slate-700 active:scale-[0.97] disabled:opacity-40", index === 0 ? "mr-1.5" : "ml-1.5")}
               >
                 <Minus aria-hidden="true" className="size-5" />1
               </button>

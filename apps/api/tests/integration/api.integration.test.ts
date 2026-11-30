@@ -2967,6 +2967,11 @@ describe('order of play import and match desk', () => {
     // The court's phone lists the called match first.
     const phone = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[0]}/queue`).set(headers);
     expect(phone.body.data[0]).toMatchObject({ id: second!.id, calledAt: expect.any(String) });
+    // The scoreboard also gets each side's club(s): the team's own club when its players carry none.
+    await connection.db.update(teams).set({ clubName: 'PB HAPPY' }).where(eq(teams.id, teamIds.happy!));
+    const withClubs = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[0]}/queue`).set(headers);
+    expect(withClubs.body.data[0].context.clubs).toEqual({ home: ['PB HAPPY'], away: expect.any(Array) });
+    expect(withClubs.body.data[0].context.homeTeam).toEqual({ id: teamIds.happy, displayName: expect.any(String) });
 
     const busy = await call(third!.id, courtIds[1]!);
     expect(busy.status).toBe(409);

@@ -230,32 +230,39 @@ export function createMatchService(context: ApplicationContext) {
       context.db.select({ id: tournaments.id, name: tournaments.name, slug: tournaments.slug }).from(tournaments).where(eq(tournaments.id, row.tournamentId)).limit(1),
       context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, code: tournamentCategories.code }).from(tournamentCategories).where(eq(tournamentCategories.id, row.categoryId)).limit(1),
       row.courtId === null ? Promise.resolve([]) : context.db.select({ id: courts.id, name: courts.name }).from(courts).where(eq(courts.id, row.courtId)).limit(1),
-      row.homeTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName }).from(teams).where(eq(teams.id, row.homeTeamId)).limit(1),
-      row.awayTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName }).from(teams).where(eq(teams.id, row.awayTeamId)).limit(1),
+      row.homeTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName, clubName: teams.clubName }).from(teams).where(eq(teams.id, row.homeTeamId)).limit(1),
+      row.awayTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName, clubName: teams.clubName }).from(teams).where(eq(teams.id, row.awayTeamId)).limit(1),
     ]);
     const tournament = tournamentRows[0];
     const category = categoryRows[0];
     if (tournament === undefined || category === undefined) fail('INTERNAL_ERROR', 'Data tampilan pertandingan tidak lengkap');
-    const rubber = await rubberContext(row);
-    const namesFor = async (teamId: string | null) => {
-      if (!teamId) return [];
+    const { lineupClubs, ...rubber } = await rubberContext(row);
+    const namesFor = async (teamId: string | null, teamClub: string | null | undefined) => {
+      if (!teamId) return { names: [] as string[], clubs: [] as string[] };
       const members = await context.db.select({ snapshot: teamMembers.snapshot, name: players.fullName, position: teamMembers.position })
         .from(teamMembers).innerJoin(players, eq(players.id, teamMembers.playerId))
         .where(eq(teamMembers.teamId, teamId)).orderBy(asc(teamMembers.position));
-      return members.map((member) => {
-        const snapshot = readSnapshot(member.snapshot);
-        return snapshot?.displayName ?? snapshot?.fullName ?? member.name;
-      });
+      const snapshots = members.map((member) => readSnapshot(member.snapshot));
+      // One entry per club, in player order; the team's own club when no snapshot names one.
+      const clubs = [...new Set(snapshots.flatMap((snapshot) => (snapshot?.club?.name ? [snapshot.club.name] : [])))];
+      return {
+        names: members.map((member, index) => snapshots[index]?.displayName ?? snapshots[index]?.fullName ?? member.name),
+        clubs: clubs.length > 0 ? clubs : teamClub ? [teamClub] : [],
+      };
     };
-    const [homePlayers, awayPlayers] = rubber.lineup ? [rubber.lineup.home, rubber.lineup.away] : await Promise.all([namesFor(row.homeTeamId), namesFor(row.awayTeamId)]);
+    const [home, away] = await Promise.all([namesFor(row.homeTeamId, homeRows[0]?.clubName), namesFor(row.awayTeamId, awayRows[0]?.clubName)]);
+    const [homePlayers, awayPlayers] = rubber.lineup ? [rubber.lineup.home, rubber.lineup.away] : [home.names, away.names];
+    const clubs = lineupClubs ?? { home: home.clubs, away: away.clubs };
+    const teamOf = (found: { id: string; displayName: string } | undefined) => (found === undefined ? null : { id: found.id, displayName: found.displayName });
     return {
       tournament,
       category,
       court: courtRows[0] ?? null,
-      homeTeam: homeRows[0] ?? null,
-      awayTeam: awayRows[0] ?? null,
+      homeTeam: teamOf(homeRows[0]),
+      awayTeam: teamOf(awayRows[0]),
       ...rubber,
       players: { home: homePlayers, away: awayPlayers },
+      clubs,
     };
   }
 
@@ -265,13 +272,14 @@ export function createMatchService(context: ApplicationContext) {
    * snapshot, since scorers cannot read rosters). Both null for any other match.
    */
   async function rubberContext(row: typeof matches.$inferSelect) {
-    const empty = { tie: null, lineup: null };
+    const empty = { tie: null, lineup: null, lineupClubs: null as { home: string[]; away: string[] } | null };
     if (row.kind !== 'RUBBER' || row.parentMatchId === null) return empty;
     const parent = (await context.db.select().from(matches).where(eq(matches.id, row.parentMatchId)).limit(1))[0];
     if (parent === undefined) return empty;
     const home = lineupOf(row.homeLineup);
     const away = lineupOf(row.awayLineup);
     let lineup: { home: string[]; away: string[] } | null = null;
+    let lineupClubs: { home: string[]; away: string[] } | null = null;
     if (home !== null && away !== null && row.homeTeamId !== null && row.awayTeamId !== null) {
       const roster = await context.db.select({ playerId: teamRosterMembers.playerId, snapshot: teamRosterMembers.snapshot, fullName: players.fullName })
         .from(teamRosterMembers).innerJoin(players, eq(players.id, teamRosterMembers.playerId))
@@ -280,12 +288,16 @@ export function createMatchService(context: ApplicationContext) {
         const snapshot = readSnapshot(entry.snapshot);
         return [entry.playerId, snapshot?.displayName ?? snapshot?.fullName ?? entry.fullName] as const;
       }));
+      const clubOf = new Map(roster.map((entry) => [entry.playerId, readSnapshot(entry.snapshot)?.club?.name ?? null] as const));
       const named = (ids: string[]) => ids.map((id) => names.get(id) ?? 'Pemain');
+      const clubsOf = (ids: string[]) => [...new Set(ids.flatMap((id) => { const club = clubOf.get(id); return club ? [club] : []; }))];
       lineup = { home: named(home), away: named(away) };
+      lineupClubs = { home: clubsOf(home), away: clubsOf(away) };
     }
     return {
       tie: { id: parent.id, roundLabel: parent.roundLabel, status: parent.status, homeRubbersWon: parent.homeRubbersWon, awayRubbersWon: parent.awayRubbersWon },
       lineup,
+      lineupClubs,
     };
   }
 

@@ -133,6 +133,24 @@ describe('court monitor', () => {
     expect(screen.getByText(/Berikutnya · #8/)).toBeInTheDocument();
   });
 
+  it('names each side\'s club(s) in small type under the players, and nothing when there is none', async () => {
+    const withClubs = { ...playing, context: { ...playing.context, clubs: { home: ['PB Bedahulu'], away: ['Happy BC', 'WBH'] } } };
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([withClubs, nextUp]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    renderBoard();
+    await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
+    const clubs = [...document.querySelectorAll('[data-club]')].map((node) => [node.getAttribute('data-club'), node.textContent]);
+    expect(clubs).toEqual([['home', 'PB Bedahulu'], ['away', 'Happy BC · WBH']]);
+  });
+
+  it('shows no club line when the match carries no club names', async () => {
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    renderBoard();
+    await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
+    expect(document.querySelector('[data-club]')).toBeNull();
+  });
+
   it('takes the score straight from the scorer screen on the same device', async () => {
     vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
