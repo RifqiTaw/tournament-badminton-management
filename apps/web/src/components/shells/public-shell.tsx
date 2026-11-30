@@ -24,12 +24,15 @@ export function PublicShell({ children }: { children: ReactNode }) {
               </Link>
             )}
 
+            {/* A round icon on phones (the words would crowd the logo), the full button from sm up. */}
             <Link
               href="/login"
-              className="inline-flex items-center gap-2 rounded-full bg-slate-950 px-4 py-2 text-white transition-colors hover:bg-brand-800"
+              aria-label="Masuk sebagai admin"
+              title="Masuk sebagai admin"
+              className="inline-flex size-10 items-center justify-center gap-2 rounded-full bg-slate-950 text-white transition-colors hover:bg-brand-800 sm:size-auto sm:px-4 sm:py-2"
             >
-              <LogIn className="size-4" />
-              Masuk sebagai admin
+              <LogIn aria-hidden="true" className="size-4" />
+              <span className="hidden sm:inline">Masuk sebagai admin</span>
             </Link>
           </nav>
         </div>
