@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CourtQueueView } from '@/components/scorer/court-queue-view';
@@ -423,6 +423,34 @@ describe('scorer workflow', () => {
       // Undoing lights whoever won the rally before.
       fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
       expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['false', 'true']);
+    });
+
+    it('opened mid-game (scored elsewhere), still lights the last rally winner and keeps undo working after the server answers', async () => {
+      // 13-15 with Alpha serving: Alpha won the last rally, but this phone tapped none of it.
+      const midGame = {
+        ...liveMatch,
+        context: { ...liveMatch.context, players: { home: ['Alice', 'Anya'], away: ['Bob', 'Bima'] } },
+        sets: [{ ...running(1, 13, 15), serviceState: { side: 'HOME' as const, playerIndex: 0, homeRight: 1 as const, awayRight: 0 as const } }],
+      };
+      vi.spyOn(scorerApi, 'get').mockResolvedValue(midGame);
+      const syncScore = sync(midGame);
+      const tap = tapClock();
+      renderAsScorer(<ScorerMatchView matchId="match-1" />);
+      const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+      const bravo = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['true', 'false']);
+      expect(screen.getByRole('button', { name: 'Batalkan poin terakhir' })).toBeDisabled();
+
+      tap(bravo);
+      expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['false', 'true']);
+      await waitFor(() => expect(syncScore).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, expect.objectContaining({ home: 13, away: 16 }), { home: 13, away: 15 }));
+      // The server's answer used to wipe the history here (it did not add up from 0-0).
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('16');
+      expect(screen.getByRole('button', { name: 'Poin untuk Bravo' }).dataset.scored).toBe('true');
+      expect(screen.getByRole('button', { name: 'Batalkan poin terakhir' })).toBeEnabled();
+      fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
+      expect(screen.getByRole('button', { name: 'Poin untuk Bravo' })).toHaveTextContent('15');
     });
 
     it('shows which service box the server uses from the server\'s own score', async () => {

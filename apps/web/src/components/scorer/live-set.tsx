@@ -278,6 +278,9 @@ export function LiveSet({
 
   // Who serves: the tracked server, else whoever won the last rally (rally-point scoring).
   const serving: Side | null = set.serviceState?.side ?? lastPoint;
+  // Who won the last rally: this phone's last tap, else (no history on this phone, e.g. the
+  // game was scored elsewhere) the tracked server, who by the rules won the rally before.
+  const lastWinner: Side | null = lastPoint ?? (set.serviceState && set.homeScore + set.awayScore > 0 ? set.serviceState.side : null);
   // Server and receiver stand in the court of the same name: right while the server's score is even.
   const live: Court | null = serving === null ? null : serveFromRight(info[serving].score) ? "right" : "left";
 
@@ -371,7 +374,7 @@ export function LiveSet({
                 info={info[side]}
                 boxes={boxesOf(side, index === 0)}
                 onLeft={index === 0}
-                scored={lastPoint === side}
+                scored={lastWinner === side}
                 badge={status[side === "HOME" ? "home" : "away"]}
                 dimmed={won !== null && won !== side}
                 disabled={won !== null}

@@ -45,6 +45,12 @@ interface SyncRecord {
   readonly serviceBefore?: Readonly<Record<number, readonly (ServiceState | null)[]>>;
   /** Per set, how many points there were when service was last chosen by hand. */
   readonly serviceFrom?: Readonly<Record<number, number>>;
+  /**
+   * Per set, the score when this phone's tap history began: 0-0 when it scored the game
+   * from the start, otherwise the score it joined at (a reload, a correction, another phone).
+   * Absent means 0-0.
+   */
+  readonly tapBase?: Readonly<Record<number, { home: number; away: number }>>;
 }
 
 export type SyncState = 'synced' | 'syncing' | 'offline' | 'retrying';
@@ -80,16 +86,33 @@ function confirmedFrom(match: ScorerMatch): Record<number, { home: number; away:
   return Object.fromEntries(match.sets.map((set) => [set.setNumber, { home: set.homeScore, away: set.awayScore }]));
 }
 
-function fromServer(match: ScorerMatch, previous: Pick<SyncRecord, 'taps' | 'serviceBefore' | 'serviceFrom'> = { taps: {} }): SyncRecord {
+function fromServer(match: ScorerMatch, previous: Pick<SyncRecord, 'taps' | 'serviceBefore' | 'serviceFrom' | 'tapBase'> = { taps: {} }): SyncRecord {
   const taps = previous.taps;
-  // Undo history only makes sense while it still adds up to the score on screen.
   const active = match.sets.find((set) => set.status === 'IN_PROGRESS');
-  const history = active ? taps[active.setNumber] ?? [] : [];
-  const consistent = active !== undefined &&
-    history.filter((side) => side === 'HOME').length === active.homeScore &&
-    history.filter((side) => side === 'AWAY').length === active.awayScore;
-  if (!consistent || !active) return { version: 1, view: match, ops: [], confirmed: confirmedFrom(match), taps: {} };
+  if (!active) return { version: 1, view: match, ops: [], confirmed: confirmedFrom(match), taps: {} };
   const n = active.setNumber;
+  // Undo history only makes sense while it still adds up to the score on screen, counted
+  // from where it began.
+  const history = taps[n] ?? [];
+  const base = previous.tapBase?.[n] ?? { home: 0, away: 0 };
+  const consistent =
+    base.home + history.filter((side) => side === 'HOME').length === active.homeScore &&
+    base.away + history.filter((side) => side === 'AWAY').length === active.awayScore;
+  if (!consistent) {
+    // The game was (partly) scored elsewhere: a new history starts at the score as it is,
+    // so the next taps can be undone and still show who won the last rally. Dropping it
+    // instead would leave every later tap "inconsistent" too, for the rest of the game.
+    return {
+      version: 1,
+      view: match,
+      ops: [],
+      confirmed: confirmedFrom(match),
+      taps: { [n]: [] },
+      serviceBefore: { [n]: [] },
+      serviceFrom: { [n]: 0 },
+      tapBase: { [n]: { home: active.homeScore, away: active.awayScore } },
+    };
+  }
   return {
     version: 1,
     view: match,
@@ -98,6 +121,7 @@ function fromServer(match: ScorerMatch, previous: Pick<SyncRecord, 'taps' | 'ser
     taps: { [n]: history },
     serviceBefore: previous.serviceBefore?.[n] ? { [n]: previous.serviceBefore[n]! } : {},
     serviceFrom: previous.serviceFrom?.[n] !== undefined ? { [n]: previous.serviceFrom[n]! } : {},
+    tapBase: { [n]: base },
   };
 }
 
@@ -319,15 +343,21 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     const away = set.awayScore - (side === 'AWAY' ? 1 : 0);
     const players = current.view.context.players;
     const doubles = { home: (players?.home.length ?? 0) > 1, away: (players?.away.length ?? 0) > 1 };
+    const base = current.tapBase?.[set.setNumber] ?? { home: 0, away: 0 };
     const rewound = set.serviceState && index >= (current.serviceFrom?.[set.setNumber] ?? 0)
-      ? withoutPoint(taps, before, index, doubles)
+      ? withoutPoint(taps, before, index, doubles, base)
       : null;
     if (rewound) return withScore(current, set.setNumber, home, away, rewound.taps, rewound.serviceState, rewound.before);
     if (index >= 0) {
       taps.splice(index, 1);
       before.splice(index, 1);
+      return withScore(current, set.setNumber, home, away, taps, set.serviceState, before);
     }
-    return withScore(current, set.setNumber, home, away, taps, set.serviceState, before);
+    // A point from before this phone's history (scored elsewhere): it comes off the score
+    // the history started from, so the history still adds up.
+    const next = withScore(current, set.setNumber, home, away, taps, set.serviceState, before);
+    const lowered = { home: Math.max(0, base.home - (side === 'HOME' ? 1 : 0)), away: Math.max(0, base.away - (side === 'AWAY' ? 1 : 0)) };
+    return { ...next, tapBase: { ...current.tapBase, [set.setNumber]: lowered } };
   };
 
   const activeSet = (current: SyncRecord) => current.view.sets.find((set) => set.status === 'IN_PROGRESS');
@@ -367,7 +397,9 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     if (!set || home < 0 || away < 0) return null;
     const cap = scoreCap(set.setNumber, current.view.scoringRules);
     if (cap !== null && Math.max(home, away) > cap) return null;
-    return withScore(current, set.setNumber, home, away, [], set.serviceState === undefined ? undefined : null);
+    // A correction starts the history again, at the corrected score.
+    const next = withScore(current, set.setNumber, home, away, [], set.serviceState === undefined ? undefined : null);
+    return { ...next, tapBase: { ...current.tapBase, [set.setNumber]: { home, away } } };
   }), [change]);
 
   const setService = useCallback((serviceState: ServiceState) => change((current) => {
@@ -408,7 +440,7 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     if (current.view.sets.length >= current.view.scoringRules.bestOf) return null;
     const setNumber = Math.max(0, ...current.view.sets.map((set) => set.setNumber)) + 1;
     const view: ScorerMatch = { ...current.view, sets: [...current.view.sets, { setNumber, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS', winner: null }] };
-    return { ...current, view, ops: [...current.ops, { id: newId(), kind: 'startSet', setNumber }], taps: { ...current.taps, [setNumber]: [] } };
+    return { ...current, view, ops: [...current.ops, { id: newId(), kind: 'startSet', setNumber }], taps: { ...current.taps, [setNumber]: [] }, tapBase: { ...current.tapBase, [setNumber]: { home: 0, away: 0 } } };
   }), [change]);
 
   const completeMatch = useCallback(() => change((current) => {

@@ -41,13 +41,16 @@ export function withoutPoint(
   before: readonly (ServiceState | null)[],
   index: number,
   doubles: { home: boolean; away: boolean },
+  /** The score when this history began (0-0 unless the phone joined mid-game). */
+  base: { home: number; away: number } = { home: 0, away: 0 },
 ): { taps: Side[]; before: (ServiceState | null)[]; serviceState: ServiceState } | null {
   const start = before[index];
   if (before.length !== taps.length || index < 0 || index >= taps.length || !start) return null;
   const rest = taps.filter((_, at) => at !== index);
   const kept = before.slice(0, index);
-  let home = rest.slice(0, index).filter((side) => side === 'HOME').length;
-  let away = index - home;
+  const prefixHome = rest.slice(0, index).filter((side) => side === 'HOME').length;
+  let home = base.home + prefixHome;
+  let away = base.away + index - prefixHome;
   let state = start;
   for (const side of rest.slice(index)) {
     kept.push(state);

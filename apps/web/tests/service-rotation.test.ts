@@ -55,6 +55,29 @@ describe('taking a point back', () => {
     expect(withoutPoint(rallies, before, rallies.length - 1, doubles)?.serviceState).toEqual(before[rallies.length - 1]);
   });
 
+  it('counts from the score the history began at, when the phone joined mid-game', () => {
+    // The phone joined at 13-15 and tapped from there: the replay must use the real score
+    // (doubles court positions depend on its parity), not count from 0-0.
+    const base = { home: 13, away: 15 };
+    const opening = chooseService('HOME', 0, 1, base);
+    const taps: ('HOME' | 'AWAY')[] = ['AWAY', 'HOME', 'HOME'];
+    const before: ServiceState[] = [];
+    let state = opening;
+    let home = base.home;
+    let away = base.away;
+    for (const side of taps) {
+      before.push(state);
+      if (side === 'HOME') home += 1;
+      else away += 1;
+      state = afterRally(state, side, { home, away }, doubles);
+    }
+    // Take the first one back: as if 13-15 had gone straight to HOME, HOME.
+    let expected = opening;
+    expected = afterRally(expected, 'HOME', { home: 14, away: 15 }, doubles);
+    expected = afterRally(expected, 'HOME', { home: 15, away: 15 }, doubles);
+    expect(withoutPoint(taps, before, 0, doubles, base)?.serviceState).toEqual(expected);
+  });
+
   it('gives up (keeps the service as it is) when who served then is not known', () => {
     const { before } = play(opening, rallies);
     expect(withoutPoint(rallies, before.slice(1), 2, doubles)).toBeNull();
