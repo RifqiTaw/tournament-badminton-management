@@ -324,14 +324,18 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   return (
     <div className="min-w-0 space-y-5">
       {focus ? (
-        <header className="flex items-center justify-between gap-2">
-          <Link
-            href="/scorer"
-            aria-label="Antrean lapangan"
-            className="grid size-12 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm active:scale-95"
-          >
-            <ArrowLeft aria-hidden="true" className="size-5" />
-          </Link>
+        // Three equal columns keep the swap-sides button in the exact middle of the header.
+        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
+            <Link
+              href="/scorer"
+              aria-label="Antrean lapangan"
+              className="grid size-12 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm active:scale-95"
+            >
+              <ArrowLeft aria-hidden="true" className="size-5" />
+            </Link>
+            <SetTracker match={match} />
+          </div>
           <button
             type="button"
             aria-label="Tukar sisi lapangan"
@@ -342,8 +346,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           >
             <ArrowLeftRight aria-hidden="true" className="size-5" />
           </button>
-          <SetTracker match={match} />
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center justify-self-end gap-1">
             {realtime.status === "connected" ? (
               <span title="Live tersambung" className="grid size-9 place-items-center rounded-full text-emerald-600">
                 <Wifi aria-hidden="true" className="size-4" />

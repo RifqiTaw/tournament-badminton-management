@@ -417,8 +417,8 @@ describe('scorer workflow', () => {
       tap(alpha);
       expect([alpha.dataset.scored, bravo.dataset.scored]).toEqual(['true', 'false']);
       // One colour for whoever scored, whichever side it is.
-      expect(alpha.className).toContain('bg-brand-700');
-      expect(bravo.className).not.toContain('bg-brand-700');
+      expect(alpha.className).toContain('border-brand-300');
+      expect(bravo.className).not.toContain('border-brand-300');
       expect(`${alpha.className} ${bravo.className}`).not.toMatch(/sky|orange/);
       // Undoing lights whoever won the rally before.
       fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));

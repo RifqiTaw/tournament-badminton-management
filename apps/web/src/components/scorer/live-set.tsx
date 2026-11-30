@@ -54,7 +54,7 @@ interface Box {
 }
 
 /** Court surface and lines, drawn as cells over a line-coloured background (the gaps are the lines). */
-const SURFACE = "bg-slate-800 group-data-[scored=true]:bg-brand-900";
+const SURFACE = "bg-brand-800 group-data-[scored=true]:bg-brand-600";
 
 function ScoreCard({
   info,
@@ -157,7 +157,7 @@ function ScoreCard({
         "transition-[background-color,border-color,transform,opacity] duration-200 active:scale-[0.98] motion-reduce:transition-none",
         "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500 disabled:cursor-not-allowed",
         CARD_HEIGHT,
-        scored ? "border-brand-400 bg-brand-700 shadow-xl shadow-brand-900/30" : "border-slate-300 bg-slate-300",
+        scored ? "border-brand-300 bg-white/80 shadow-xl shadow-brand-900/30" : "border-white/60 bg-white/70",
         dimmed && "opacity-60",
       )}
     >
@@ -175,13 +175,16 @@ function ScoreCard({
         {stack(lowerCourt, "bottom", lower, null)}
       </span>
 
+      {/* A soft wash, darker at the back line and lighter towards the net, so the flat colour has some depth. */}
+      <span aria-hidden="true" className={cn("pointer-events-none absolute inset-0 from-black/20 to-white/10", onLeft ? "bg-gradient-to-r" : "bg-gradient-to-l")} />
+
       {/* The score sits on the centre line, between the two service courts. */}
       <span className={cn("pointer-events-none absolute top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1", onLeft ? "left-[51%]" : "left-[49%]")}>
         <span
           key={`score-${info.score}`}
           className={cn(
             "min-w-[2.2ch] rounded-2xl border-2 px-2 text-center text-5xl font-black leading-tight tabular-nums shadow-lg motion-safe:animate-score-bump sm:text-7xl",
-            scored ? "border-white bg-brand-600 text-white" : "border-white bg-slate-950 text-white",
+            scored ? "border-white bg-brand-900 text-white" : "border-white bg-brand-950 text-white",
           )}
         >
           {info.score}
