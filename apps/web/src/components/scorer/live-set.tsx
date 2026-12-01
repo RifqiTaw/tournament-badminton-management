@@ -408,7 +408,8 @@ export function LiveSet({
           className="flex min-h-16 w-full items-center justify-center gap-3 rounded-2xl bg-brand-700 px-4 text-xl font-black text-white shadow-lg shadow-brand-900/25 active:scale-[0.98] motion-safe:animate-scale-in"
         >
           <CheckCircle2 aria-hidden="true" className="size-7" />
-          Gim selesai · {set.homeScore}–{set.awayScore}
+          {/* In screen order (left–right), so it reads like the court above it after a swap. */}
+          Gim selesai · {info[order[0]!].score}–{info[order[1]!].score}
         </button>
       ) : null}
 

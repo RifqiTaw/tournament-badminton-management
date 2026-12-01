@@ -12,6 +12,9 @@ export interface LiveScoreFields {
   winner: 'home' | 'away' | null;
   /** When the score last changed on the server. */
   updatedAt: string | null;
+  /** The match clock: when the match started, and when it finished. */
+  startedAt: string | null;
+  completedAt: string | null;
 }
 
 /** List cards print a score once there is one: results, and every match while it is live. */
@@ -34,6 +37,8 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
         : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
     serviceState: match.status === 'IN_PROGRESS' ? match.sets?.find((set) => set.status === 'IN_PROGRESS')?.serviceState ?? null : null,
     updatedAt: match.updatedAt ?? null,
+    startedAt: match.startedAt ?? null,
+    completedAt: match.completedAt ?? null,
     winner:
       match.winnerTeamId && match.winnerTeamId === match.homeTeamId
         ? 'home'

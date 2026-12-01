@@ -101,6 +101,8 @@ export function matchSummary(row: typeof matches.$inferSelect) {
     externalRef: row.externalRef,
     playOrder: row.playOrder,
     calledAt: toIsoStringOrNull(row.calledAt),
+    startedAt: toIsoStringOrNull(row.startedAt),
+    completedAt: toIsoStringOrNull(row.completedAt),
   };
 }
 

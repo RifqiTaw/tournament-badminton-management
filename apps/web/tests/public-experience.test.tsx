@@ -38,6 +38,19 @@ describe('public tournament experience', () => {
     expect(screen.queryByText('Poin diperbarui otomatis')).not.toBeInTheDocument();
   });
 
+  it('shows how long a live match has been going, and its final length once it is over', () => {
+    const startedAt = new Date(Date.now() - (25 * 60 + 3) * 1000).toISOString();
+    const live: MatchDetail = {
+      ...matchDetail, status: 'IN_PROGRESS', winnerTeamId: null, homeSetsWon: 0, awaySetsWon: 0, startedAt, completedAt: null,
+      sets: [{ setNumber: 1, homeScore: 8, awayScore: 6, status: 'IN_PROGRESS', winner: null }],
+    };
+    const { rerender } = render(<MatchDetailView match={live} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByRole('timer')).toHaveAccessibleName(/^Durasi pertandingan 25:0[3-4]$/);
+    const completedAt = new Date(Date.parse(startedAt) + (41 * 60 + 9) * 1000).toISOString();
+    rerender(<MatchDetailView match={{ ...live, status: 'COMPLETED', completedAt, sets: [{ ...live.sets[0]!, homeScore: 21, status: 'COMPLETED', winner: 'HOME' }] }} category={category} tournament={tournament} teams={teams} />);
+    expect(screen.getByRole('timer')).toHaveAccessibleName('Durasi pertandingan 41:09');
+  });
+
   it('shows the serving player on a live public match and follows service changes in doubles', () => {
     const doublesTeams: Team[] = [
       { ...teams[0], displayName: 'Alice / Ada', members: [...teams[0].members, { position: 2, player: player('player-c', 'Ada') }] },

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { CourtQueueView } from '@/components/scorer/court-queue-view';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
+import { formatDuration } from '@/components/match-clock';
 import { ApiClientError, ApiNetworkError } from '@/lib/api/client';
 import { scorerApi } from '@/lib/api/scorer';
 
@@ -127,6 +128,25 @@ describe('scorer workflow', () => {
     // The box clips what does not fit, and the name wraps (at most three lines) instead of widening it.
     expect(name.className).toMatch(/line-clamp-3/);
     expect(name.closest('[data-court]')!.className).toMatch(/overflow-hidden/);
+  });
+
+  it('writes "game over" in the order the teams stand on screen, also after swapping sides', async () => {
+    window.localStorage.removeItem('scorer-sides.v1.match-1');
+    vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, sets: [{ ...liveMatch.sets[0]!, homeScore: 23, awayScore: 25 }] });
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByRole('button', { name: 'Konfirmasi hasil gim' })).toHaveTextContent('Gim selesai · 23–25');
+    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
+    // Bravo (25) is now on the left: the button reads left to right, like the court.
+    expect(screen.getByRole('button', { name: 'Konfirmasi hasil gim' })).toHaveTextContent('Gim selesai · 25–23');
+    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
+  });
+
+  it('runs a match clock from the start of the match, like the BWF scoreboard', async () => {
+    const startedAt = new Date(Date.now() - (12 * 60 + 5) * 1000).toISOString();
+    vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, startedAt });
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const clock = await screen.findByRole('timer');
+    expect(clock).toHaveAccessibleName(/^Durasi pertandingan 12:0[5-6]$/);
   });
 
   it('swaps the teams left and right when they change ends, and remembers it for this match', async () => {
@@ -593,5 +613,15 @@ describe('scorer workflow', () => {
     expect(await screen.findByText('Hasil akhir')).toBeInTheDocument();
     expect(screen.getByText(/Pemenang: Alpha/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
+  });
+});
+
+describe('match clock', () => {
+  it('shows minutes and seconds, and hours once past one', () => {
+    expect(formatDuration(0)).toBe('0:00');
+    expect(formatDuration(65_000)).toBe('1:05');
+    expect(formatDuration((59 * 60 + 59) * 1000)).toBe('59:59');
+    expect(formatDuration((62 * 60 + 10) * 1000)).toBe('1:02:10');
+    expect(formatDuration(-5_000)).toBe('0:00');
   });
 });

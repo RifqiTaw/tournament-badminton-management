@@ -4,6 +4,7 @@ import { useDeferredValue, useId, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
 import { ScoreAge } from "@/components/realtime/score-age";
+import { MatchClock } from "@/components/match-clock";
 import { useLiveMatches } from "@/hooks/use-live-matches";
 import { matchStatusLabel } from "@/lib/labels";
 import { liveScoreFields } from "@/lib/live-score";
@@ -108,6 +109,8 @@ export function PublicMatchFilters({
     serviceState?: ServiceState | null;
     revision?: number;
     updatedAt?: string | null;
+    startedAt?: string | null;
+    completedAt?: string | null;
   }[];
   categories?: { id: string; name: string }[];
   timezone?: string;
@@ -565,7 +568,12 @@ export function PublicMatchFilters({
                                     )}
                                   </div>
                                   <div className="min-h-12 px-4 py-2 text-xs text-slate-500">
-                                    {entry.status === "IN_PROGRESS" ? <ScoreAge updatedAt={entry.updatedAt} /> : null}
+                                    {entry.status === "IN_PROGRESS" ? (
+                                      <>
+                                        <MatchClock startedAt={entry.startedAt} className="text-brand-800" />
+                                        <ScoreAge updatedAt={entry.updatedAt} />
+                                      </>
+                                    ) : null}
                                     {entry.tieLabel && <p>{entry.tieLabel}</p>}
                                     {entry.result && (
                                       <p className="text-brand-800">
@@ -638,6 +646,7 @@ export function PublicMatchFilters({
                                         </p>
                                       )}
                                       {statusBadge}
+                                      {entry.status === "IN_PROGRESS" ? <MatchClock startedAt={entry.startedAt} className="text-xs text-brand-800" /> : null}
                                     </div>
                                     <div
                                       className={

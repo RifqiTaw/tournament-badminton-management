@@ -1,5 +1,6 @@
 import { resolveTimeZone } from "@tournament/contracts";
 import { RelayPanel } from "@/components/relay-panel";
+import { MatchClock } from "@/components/match-clock";
 import type {
   BracketView,
   CategoryDetail,
@@ -1909,6 +1910,8 @@ export function MatchDetailView({
           awaySetsWon={match.awaySetsWon}
           service={service}
           servingName={servingName ?? servingTeam}
+          startedAt={match.startedAt}
+          completedAt={match.completedAt}
         />
       ) : (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
@@ -1939,8 +1942,12 @@ export function MatchDetailView({
       {historySets.length > 0 || match.status === "COMPLETED" ? (
         <Card className="overflow-hidden rounded-3xl border-white shadow-lg shadow-slate-900/5">
           <CardHeader className="border-b border-slate-100 bg-gradient-to-r from-brand-50/70 to-white sm:px-8">
-            <CardTitle>
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2">
               {match.status === "COMPLETED" ? "Hasil" : "Riwayat gim"}
+              {/* How long it took, from start to result, as on a BWF results sheet. */}
+              {match.status === "COMPLETED" ? (
+                <MatchClock startedAt={match.startedAt} endedAt={match.completedAt} className="text-sm font-semibold text-slate-600" />
+              ) : null}
             </CardTitle>
             <CardDescription>
               {match.status === "COMPLETED"
@@ -2015,6 +2022,8 @@ function LiveMatchScoreCard({
   awaySetsWon,
   service,
   servingName,
+  startedAt,
+  completedAt,
 }: {
   set: MatchSet;
   active: boolean;
@@ -2026,6 +2035,8 @@ function LiveMatchScoreCard({
   awaySetsWon: number;
   service: ServiceState | null | undefined;
   servingName: string;
+  startedAt: string | null;
+  completedAt: string | null;
 }) {
   const sides = [
     { side: "HOME", label: home, players: homePlayers, setsWon: homeSetsWon, points: set.homeScore },
@@ -2037,6 +2048,7 @@ function LiveMatchScoreCard({
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-brand-100 bg-brand-50/70 px-4 py-3 sm:px-7">
           <div className="flex items-center gap-2.5">
             <span className="font-bold text-brand-950">Gim {set.setNumber}</span>
+            <MatchClock startedAt={startedAt} endedAt={completedAt} className="text-sm text-brand-900" />
             {active ? (
               <Badge className="gap-1.5 bg-brand-700 text-white">
                 <span aria-hidden="true" className="size-1.5 rounded-full bg-white motion-safe:animate-pulse" />

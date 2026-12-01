@@ -15,6 +15,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
 import { LiveSet } from "@/components/scorer/live-set";
+import { MatchClock, formatDuration } from "@/components/match-clock";
 import { ShuttleCounter } from "@/components/scorer/shuttle-counter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -334,7 +335,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
             >
               <ArrowLeft aria-hidden="true" className="size-5" />
             </Link>
-            <SetTracker match={match} />
+            <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5">
+              <SetTracker match={match} />
+              <MatchClock startedAt={match.startedAt} className="text-xs text-slate-500" />
+            </div>
           </div>
           <button
             type="button"
@@ -635,9 +639,12 @@ function BetweenGames({ match, home, away, last, pending, onStart }: {
       aria-label="Jeda antar gim"
       className="space-y-3 rounded-3xl border border-white bg-white p-4 shadow-lg shadow-slate-900/5"
     >
-      <p className="break-words text-xs font-semibold text-slate-500">
-        {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="min-w-0 break-words text-xs font-semibold text-slate-500">
+          {match.context.category.name} · {match.roundLabel} · {match.context.court?.name ?? "Lapangan belum ditentukan"}
+        </p>
+        <MatchClock startedAt={match.startedAt} className="text-xs text-slate-600" />
+      </div>
       {last ? (
         <p className="text-sm text-slate-700">
           <span className="font-bold text-slate-900">Gim {last.setNumber} selesai</span>
@@ -697,6 +704,9 @@ function FinishedSummary({ match, home, away, unplayed }: { match: ScorerMatch; 
                 </span>
               ))}
             </p>
+          ) : null}
+          {match.startedAt && match.completedAt ? (
+            <p className="text-xs text-slate-500">Durasi {formatDuration(Date.parse(match.completedAt) - Date.parse(match.startedAt))}</p>
           ) : null}
           <p className="text-xs text-slate-500">
             Pemenang: {teamName(match, match.winnerTeamId)} ·{" "}

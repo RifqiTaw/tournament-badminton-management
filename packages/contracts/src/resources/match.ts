@@ -100,6 +100,9 @@ export const matchSummarySchema = z.object({
   playOrder: z.number().int().nullable().optional(),
   /** When the match desk called it to its court; null while it waits for a call. */
   calledAt: isoDateTimeSchema.nullable().optional(),
+  /** When it was started and finished: the match clock on scoreboards and live pages. */
+  startedAt: isoDateTimeSchema.nullable().optional(),
+  completedAt: isoDateTimeSchema.nullable().optional(),
 });
 export type MatchSummary = z.infer<typeof matchSummarySchema>;
 

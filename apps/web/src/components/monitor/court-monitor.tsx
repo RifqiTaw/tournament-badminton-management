@@ -28,6 +28,7 @@ import { useWakeLock } from "@/hooks/use-wake-lock";
 import { savedScorerCourt, scorerApi } from "@/lib/api/scorer";
 import { subscribeLocalScore } from "@/lib/scorer/local-channel";
 import { Shuttlecock } from "@/components/public/court-art";
+import { MatchClock } from "@/components/match-clock";
 
 /** What the board needs of a match's score, from whichever source is newest. */
 export interface BoardScore {
@@ -36,6 +37,9 @@ export interface BoardScore {
   homeSetsWon: number;
   awaySetsWon: number;
   winnerTeamId: string | null;
+  /** For the match clock; events do not carry it, so it is kept from the last full read. */
+  startedAt?: string | null;
+  completedAt?: string | null;
   sets: {
     setNumber: number;
     homeScore: number;
@@ -66,6 +70,8 @@ const fromMatch = (
   homeSetsWon: match.homeSetsWon,
   awaySetsWon: match.awaySetsWon,
   winnerTeamId: match.winnerTeamId,
+  startedAt: (match as { startedAt?: string | null }).startedAt ?? null,
+  completedAt: (match as { completedAt?: string | null }).completedAt ?? null,
   sets: match.sets.map(
     ({ setNumber, homeScore, awayScore, status, serviceState }) => ({
       setNumber,
@@ -133,9 +139,11 @@ export function useCourtMonitor(tournamentId: string, courtId: string) {
   const keep = useCallback((matchId: string, score: BoardScore) => {
     setScores((current) => {
       const known = current[matchId];
-      return known && known.revision > score.revision
-        ? current
-        : { ...current, [matchId]: score };
+      if (known && known.revision > score.revision) return current;
+      // A realtime event has no start time: keep the one already known.
+      const startedAt = score.startedAt ?? known?.startedAt ?? null;
+      const completedAt = score.completedAt ?? (score.status === "COMPLETED" ? known?.completedAt ?? new Date().toISOString() : null);
+      return { ...current, [matchId]: { ...score, startedAt, completedAt } };
     });
     setLastUpdate(Date.now());
   }, []);
@@ -526,6 +534,7 @@ export function Scoreboard({
             ? `${shown.context.category.name} · ${shown.roundLabel}${shown.matchNumber ? ` · #${shown.matchNumber}` : ""}`
             : ""}
         </p>
+        {shown && score ? <MatchClock startedAt={score.startedAt} endedAt={score.completedAt} className={embedded ? "text-xs text-slate-300" : "text-base text-slate-200 sm:text-2xl"} /> : null}
         <div className="flex items-center gap-3">
           {!embedded ? (
             <Link
