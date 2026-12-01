@@ -1854,6 +1854,26 @@ export function MatchDetailView({
   };
   const homePlayers = playersFor(match.homeTeamId, match.homeLineup);
   const awayPlayers = playersFor(match.awayTeamId, match.awayLineup);
+  /** The club(s) a side plays for: its players' clubs (a doubles pair may differ), else the team's club. */
+  const clubFor = (teamId: string | null, lineup: string[] | null) => {
+    const team = teams.find((item) => item.id === teamId);
+    if (!team) return null;
+    const players =
+      lineup !== null
+        ? lineup.flatMap((id) =>
+            (team.roster ?? []).filter(({ player }) => player.id === id),
+          )
+        : team.members;
+    const clubs = [
+      ...new Set(
+        players.flatMap(({ player }) => (player.club ? [player.club] : [])),
+      ),
+    ];
+    if (clubs.length > 0) return clubs.join(" / ");
+    return team.clubName ?? null;
+  };
+  const homeClub = clubFor(match.homeTeamId, match.homeLineup);
+  const awayClub = clubFor(match.awayTeamId, match.awayLineup);
   const service = activeSet?.serviceState;
   const servingPlayers = service?.side === "HOME" ? homePlayers : awayPlayers;
   const servingName = service ? servingPlayers[service.playerIndex] : null;
@@ -1906,6 +1926,8 @@ export function MatchDetailView({
           away={away}
           homePlayers={homePlayers}
           awayPlayers={awayPlayers}
+          homeClub={homeClub}
+          awayClub={awayClub}
           homeSetsWon={match.homeSetsWon}
           awaySetsWon={match.awaySetsWon}
           service={service}
@@ -1923,6 +1945,11 @@ export function MatchDetailView({
               <p className="break-words text-sm font-bold text-slate-800 sm:text-lg">
                 {home}
               </p>
+              {homeClub ? (
+                <p className="mt-0.5 break-words text-xs text-slate-500">
+                  {homeClub}
+                </p>
+              ) : null}
               <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
                 {match.resultType === "WALKOVER" ? "—" : match.homeSetsWon}
               </p>
@@ -1932,6 +1959,11 @@ export function MatchDetailView({
               <p className="break-words text-sm font-bold text-slate-800 sm:text-lg">
                 {away}
               </p>
+              {awayClub ? (
+                <p className="mt-0.5 break-words text-xs text-slate-500">
+                  {awayClub}
+                </p>
+              ) : null}
               <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
                 {match.resultType === "WALKOVER" ? "—" : match.awaySetsWon}
               </p>
@@ -2018,6 +2050,8 @@ function LiveMatchScoreCard({
   away,
   homePlayers,
   awayPlayers,
+  homeClub,
+  awayClub,
   homeSetsWon,
   awaySetsWon,
   service,
@@ -2031,6 +2065,8 @@ function LiveMatchScoreCard({
   away: string;
   homePlayers: string[];
   awayPlayers: string[];
+  homeClub: string | null;
+  awayClub: string | null;
   homeSetsWon: number;
   awaySetsWon: number;
   service: ServiceState | null | undefined;
@@ -2039,8 +2075,8 @@ function LiveMatchScoreCard({
   completedAt: string | null;
 }) {
   const sides = [
-    { side: "HOME", label: home, players: homePlayers, setsWon: homeSetsWon, points: set.homeScore },
-    { side: "AWAY", label: away, players: awayPlayers, setsWon: awaySetsWon, points: set.awayScore },
+    { side: "HOME", label: home, club: homeClub, players: homePlayers, setsWon: homeSetsWon, points: set.homeScore },
+    { side: "AWAY", label: away, club: awayClub, players: awayPlayers, setsWon: awaySetsWon, points: set.awayScore },
   ] as const;
   return (
     <Card className="overflow-hidden rounded-3xl border-brand-200 bg-white shadow-xl shadow-brand-950/10">
@@ -2084,6 +2120,9 @@ function LiveMatchScoreCard({
                 </div>
                 {entry.players.length > 0 && entry.label !== entry.players.join(" / ") ? (
                   <p className="mt-1 truncate text-xs text-slate-500">{entry.label}</p>
+                ) : null}
+                {entry.club ? (
+                  <p className="mt-0.5 break-words text-xs font-semibold text-brand-800">{entry.club}</p>
                 ) : null}
               </div>
               <div className="text-center">
