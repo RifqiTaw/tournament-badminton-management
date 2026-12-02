@@ -93,6 +93,24 @@ describe('shuttle recap', () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
+  it('finds a team by name (any case, any accent) in both tables, and says when nothing matches', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
+    renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
+    await screen.findByRole('button', { name: 'Andi / Budi' });
+    const teamRows = () => screen.queryAllByRole('button', { name: /^(Andi \/ Budi|Cahya \/ Dodi)$/ }).map((button) => button.textContent);
+
+    fireEvent.change(screen.getByLabelText('Cari nama'), { target: { value: 'cahyá' } });
+    await waitFor(() => expect(teamRows()).toEqual(['Cahya / Dodi']));
+
+    fireEvent.change(screen.getByLabelText('Cari nama'), { target: { value: 'tidak ada' } });
+    expect(await screen.findByText('Tidak ada tim atau pasangan dengan nama itu.')).toBeInTheDocument();
+    expect(screen.getByText('Tidak ada partai dengan nama atau nomor itu.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus pencarian' }));
+    await waitFor(() => expect(teamRows()).toHaveLength(2));
+  });
+
   it('lets the desk validate a match as the referee counted it, or correct it first', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
