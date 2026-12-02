@@ -874,6 +874,14 @@ export const adminApi = {
           auth: true,
         })
       ).data,
+    reset: async (api: ApiClient, tournamentId: string, reason: string) =>
+      (
+        await api.request(`/admin/tournaments/${tournamentId}/shuttles/reset`, z.object({ matches: z.number(), paymentsDeleted: z.number() }), {
+          method: "POST",
+          body: { reason },
+          auth: true,
+        })
+      ).data,
     deletePayment: async (api: ApiClient, tournamentId: string, paymentId: string) =>
       (
         await api.request(`/admin/tournaments/${tournamentId}/shuttles/payments/${paymentId}`, z.unknown(), {

@@ -36,6 +36,7 @@ import {
   recordTieBreakRequestSchema,
   rejectRegistrationRequestSchema,
   removeMatchRequestSchema,
+  resetShuttlesRequestSchema,
   removeUnplayedMatchesRequestSchema,
   purgeTournamentRequestSchema,
   reopenMatchRequestSchema,
@@ -265,6 +266,7 @@ export function adminRoutes(
   router.put('/categories/:id/shuttles/rules', validate('params', idParams), validate('body', updateCategoryShuttleRequestSchema), tenant('category'), async (request, response) => success(response, await shuttles.updateCategoryOverride(String(request.params.id), request.body.override, request.principal!, request.requestId)));
   router.put('/matches/:id/shuttles', validate('params', idParams), validate('body', setShuttlesRequestSchema), tenant('match'), async (request, response) => success(response, await shuttles.verify(String(request.params.id), request.body.count, request.principal!, request.requestId)));
   router.post('/tournaments/:id/shuttles/payments', validate('params', idParams), validate('body', recordShuttlePaymentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await shuttles.recordPayment(String(request.params.id), request.body, request.principal!, request.requestId), 201));
+  router.post('/tournaments/:id/shuttles/reset', validate('params', idParams), validate('body', resetShuttlesRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await shuttles.resetTournament(String(request.params.id), request.body.reason, request.principal!, request.requestId)));
   router.delete('/tournaments/:id/shuttles/payments/:paymentId', validate('params', paymentParams), tenant('tournament'), async (request, response) => success(response, await shuttles.deletePayment(String(request.params.id), String(request.params.paymentId), request.principal!, request.requestId)));
 
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));

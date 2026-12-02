@@ -111,6 +111,23 @@ describe('shuttle recap', () => {
     await waitFor(() => expect(teamRows()).toHaveLength(2));
   });
 
+  it('empties the recap only after a reason and the tournament name are given', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    const load = vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
+    const reset = vi.spyOn(adminApi.shuttles, 'reset').mockResolvedValue({ matches: 2, paymentsDeleted: 1 });
+    renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Kosongkan rekap kok' }));
+    const dialog = await screen.findByRole('dialog');
+    const go = within(dialog).getByRole('button', { name: 'Ya, lanjutkan' });
+    fireEvent.change(within(dialog).getByLabelText('Alasan'), { target: { value: 'Selesai uji coba' } });
+    expect(go).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText('Ketik untuk memastikan'), { target: { value: tournament.name } });
+    expect(go).toBeEnabled();
+    fireEvent.click(go);
+    await waitFor(() => expect(reset).toHaveBeenCalledWith(expect.anything(), tournament.id, 'Selesai uji coba'));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  });
+
   it('lets the desk validate a match as the referee counted it, or correct it first', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());

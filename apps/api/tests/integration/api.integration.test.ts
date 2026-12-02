@@ -3557,4 +3557,57 @@ describe('shuttles', () => {
     expect(report.teams.every((row: { charge: number; paid: number }) => row.charge === 0 && row.paid === 0)).toBe(true);
     expect(report.payments).toEqual([]);
   });
+
+  it('empties the recap after a test run (counts, validations, payments), and "Kosongkan hasil" takes a match\'s shuttles with it', async () => {
+    const owner = await seedMember('OWNER', `shuttle-reset-${randomUUID()}@example.test`);
+    const headers = bearer((await login(owner.email, owner.password)).token);
+    const tournamentId = randomUUID();
+    const categoryId = randomUUID();
+    const stageId = randomUUID();
+    const groupId = randomUUID();
+    const [teamA, teamB] = [randomUUID(), randomUUID()];
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: owner.communityId, slug: `shuttle-reset-${tournamentId.slice(0, 8)}`, name: 'Reset Test', drawSeed: 1, shuttleRules: { freePerMatch: 2, pricePerShuttle: 10_000, billing: 'SPLIT' } });
+    await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: 'Singles', code: 'S', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', scheduleSource: 'IMPORT' });
+    await connection.db.insert(tournamentConfigurations).values({
+      id: randomUUID(), tournamentId, categoryId, version: 1,
+      format: DEFAULT_EXAMPLE_CONFIGURATION.format,
+      groupStage: DEFAULT_EXAMPLE_CONFIGURATION.groupStage,
+      qualification: DEFAULT_EXAMPLE_CONFIGURATION.qualification,
+      knockout: DEFAULT_EXAMPLE_CONFIGURATION.knockout,
+      scoring: DEFAULT_EXAMPLE_CONFIGURATION.scoring,
+      standings: DEFAULT_EXAMPLE_CONFIGURATION.standings,
+      draw: DEFAULT_EXAMPLE_CONFIGURATION.draw,
+    });
+    await connection.db.insert(teams).values([{ id: teamA, categoryId, displayName: 'A' }, { id: teamB, categoryId, displayName: 'B' }]);
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Jadwal impor', type: 'GROUP' });
+    await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
+    const [first, second] = [randomUUID(), randomUUID()];
+    const base = { tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring, homeTeamId: teamA, awayTeamId: teamB, status: 'COMPLETED' as const, resultType: 'NORMAL' as const, winnerTeamId: teamA, homeSetsWon: 2, startedAt: '2026-10-01T08:30:00.000Z', completedAt: '2026-10-01T09:00:00.000Z' };
+    await connection.db.insert(matches).values([
+      { ...base, id: first, matchNumber: 1, externalRef: 'S#1', shuttlesUsed: 4, shuttlesVerifiedAt: '2026-10-01T09:05:00.000Z' },
+      { ...base, id: second, matchNumber: 2, externalRef: 'S#2', shuttlesUsed: 5 },
+    ]);
+    const admin = (path: string) => `/api/v1/admin${path}`;
+    expect((await request(app).post(admin(`/tournaments/${tournamentId}/shuttles/payments`)).set(headers).send({ teamId: teamA, amount: 20_000 })).status).toBe(201);
+
+    // "Kosongkan hasil" on one match: back to not played, and its shuttles with it.
+    const cleared = await request(app).post(admin(`/matches/${first}/reset-result`)).set(headers).send({ reason: 'Uji coba' });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(200);
+    const [afterReset] = await connection.db.select().from(matches).where(eq(matches.id, first));
+    expect(afterReset).toMatchObject({ status: 'SCHEDULED', shuttlesUsed: 0, shuttlesVerifiedAt: null, shuttlesVerifiedBy: null });
+
+    // "Kosongkan rekap kok": every count and payment gone; results and rules stay.
+    const reset = await request(app).post(admin(`/tournaments/${tournamentId}/shuttles/reset`)).set(headers).send({ reason: 'Selesai uji coba' });
+    expect(reset.status, JSON.stringify(reset.body)).toBe(200);
+    expect(reset.body.data).toEqual({ matches: 2, paymentsDeleted: 1 });
+    const [kept] = await connection.db.select().from(matches).where(eq(matches.id, second));
+    expect(kept).toMatchObject({ status: 'COMPLETED', winnerTeamId: teamA, shuttlesUsed: 0, shuttlesVerifiedAt: null });
+    const report = (await request(app).get(admin(`/tournaments/${tournamentId}/shuttles`)).set(headers)).body.data;
+    expect(report.rules).toEqual({ freePerMatch: 2, pricePerShuttle: 10_000, billing: 'SPLIT' });
+    expect(report.payments).toEqual([]);
+    const audit = await connection.db.execute(sql`select reason from audit_log where entity_id = ${tournamentId} and action = 'SHUTTLE_RESET'`);
+    expect(audit.map((row) => row.reason)).toEqual(['Selesai uji coba']);
+    // A reason is required, as for every other erase.
+    expect((await request(app).post(admin(`/tournaments/${tournamentId}/shuttles/reset`)).set(headers).send({})).status).toBe(400);
+  });
 });

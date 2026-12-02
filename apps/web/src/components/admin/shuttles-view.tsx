@@ -20,7 +20,7 @@ import {
 import { useSearchParams } from "next/navigation";
 import { useDeferredValue, useMemo, useState, type FormEvent } from "react";
 
-import { ConfirmAction } from "@/components/admin/confirm-action";
+import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { errorMessage } from "@/components/admin/feedback";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -159,6 +159,14 @@ export function Shuttles({ tournamentId }: { tournamentId: string }) {
         <p className="text-sm text-slate-600">{tournament.data.name}</p>
       ) : null}
       <RulesCard tournamentId={tournamentId} report={data} onSaved={reload} />
+      {data.rules !== null ? (
+        <ResetRecap
+          tournamentId={tournamentId}
+          tournamentName={tournament.data?.name ?? null}
+          report={data}
+          onDone={reload}
+        />
+      ) : null}
       {data.rules === null ? null : (
         <>
           <Summary report={data} />
@@ -236,6 +244,50 @@ export function Shuttles({ tournamentId }: { tournamentId: string }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Empties the recap after a test run on the real tournament: counts, validations and
+ * payments. Scores, results and the rules stay. Asks for a reason and the tournament's name.
+ */
+function ResetRecap({
+  tournamentId,
+  tournamentName,
+  report,
+  onDone,
+}: {
+  tournamentId: string;
+  tournamentName: string | null;
+  report: ShuttleReport;
+  onDone: () => void;
+}) {
+  const { api } = useAuth();
+  const mutation = useAdminMutation();
+  const counted = report.matches.filter((match) => match.used > 0 || match.verified).length;
+  if (tournamentName === null) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-red-200 bg-red-50/60 px-4 py-3">
+      <p className="text-sm text-red-950">
+        <span className="font-semibold">Kosongkan rekap kok</span> · {counted} partai berisi hitungan kok, {report.payments.length} pembayaran.
+        <span className="block text-xs text-red-900/80">Untuk membersihkan sisa uji coba. Skor, hasil pertandingan, dan aturan kok tidak berubah.</span>
+      </p>
+      <ReasonAction
+        label="Kosongkan rekap kok"
+        title="Kosongkan rekap kok turnamen ini?"
+        description={`Semua hitungan dan validasi kok di setiap partai kembali kosong, dan ${report.payments.length} pembayaran dihapus permanen. Skor, hasil, dan aturan kok tidak berubah. Alasannya dicatat di log.`}
+        variant="destructive"
+        confirmText={tournamentName}
+        pending={mutation.pending}
+        onConfirm={async (reason) => {
+          const result = await mutation.run(
+            () => adminApi.shuttles.reset(api, tournamentId, reason),
+            "Rekap kok dikosongkan.",
+          );
+          if (result) onDone();
+        }}
+      />
     </div>
   );
 }

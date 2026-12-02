@@ -563,6 +563,10 @@ export function createMatchService(context: ApplicationContext) {
         courtId: null,
         calledAt: null,
         scorerDeviceId: null,
+        // Its shuttles go too: a replay counts from the first shuttle again, unvalidated.
+        shuttlesUsed: 0,
+        shuttlesVerifiedAt: null,
+        shuttlesVerifiedBy: null,
         // A phone still holding this match sees a new revision and reloads it.
         revision: sql`${matches.revision} + 1`,
         updatedAt: now,

@@ -123,6 +123,10 @@ export const shuttleReportSchema = z.object({
   teams: z.array(shuttleTeamRowSchema),
   payments: z.array(shuttlePaymentSchema),
 });
+/** `POST /admin/tournaments/:id/shuttles/reset`: empties the shuttle recap (counts, validations, payments). */
+export const resetShuttlesRequestSchema = z.object({ reason: z.string().trim().min(3).max(500) });
+export type ResetShuttlesRequest = z.infer<typeof resetShuttlesRequestSchema>;
+
 export type ShuttleReport = z.infer<typeof shuttleReportSchema>;
 
 /** The free shuttles and price that apply in a category. */

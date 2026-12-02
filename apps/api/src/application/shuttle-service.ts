@@ -148,6 +148,33 @@ export function createShuttleService(context: ApplicationContext) {
       return { deleted: true };
     },
 
+    /**
+     * Empties the tournament's shuttle recap after a test run: every match's count and
+     * validation back to nothing, every payment deleted. Scores, results and the rules stay.
+     */
+    async resetTournament(tournamentId: string, reason: string, actor: Principal, requestId?: string) {
+      const tournament = (await context.db.select({ id: tournaments.id }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
+      if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
+      return context.db.transaction(async (transaction) => {
+        const counted = await transaction.update(matches)
+          .set({ shuttlesUsed: 0, shuttlesVerifiedAt: null, shuttlesVerifiedBy: null })
+          .where(eq(matches.tournamentId, tournamentId))
+          .returning({ id: matches.id });
+        const payments = await transaction.delete(shuttlePayments).where(eq(shuttlePayments.tournamentId, tournamentId)).returning({ id: shuttlePayments.id, teamId: shuttlePayments.teamId, amount: shuttlePayments.amount, note: shuttlePayments.note });
+        await writeAudit(context, transaction, actor, {
+          action: 'SHUTTLE_RESET',
+          entityType: 'TOURNAMENT',
+          entityId: tournamentId,
+          tournamentId,
+          beforeState: { payments },
+          afterState: { matches: counted.length, paymentsDeleted: payments.length },
+          reason,
+          requestId,
+        });
+        return { matches: counted.length, paymentsDeleted: payments.length };
+      });
+    },
+
     /** Every counted match and what each team owes and has paid. */
     async report(tournamentId: string): Promise<ShuttleReport> {
       const tournament = (await context.db.select({ rules: tournaments.shuttleRules }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
