@@ -40,7 +40,9 @@ export default async function TournamentPage({
     const categories = categoriesResponse.data;
     const [schedule, teamResponses] = await Promise.all([
       publicApi.schedule(api, slug),
-      Promise.all(categories.map((category) => publicApi.teams(api, category.id))),
+      Promise.all(
+        categories.map((category) => publicApi.teams(api, category.id)),
+      ),
     ]);
     return (
       <RealtimeRefreshBoundary
@@ -48,7 +50,14 @@ export default async function TournamentPage({
         throttleMs={SCHEDULE_REFRESH_GAP_MS}
       >
         <TournamentHero tournament={tournament} categories={categories} />
-        <PublicMatches matches={schedule.data} teams={teamResponses.flatMap((response) => response.data)} courts={tournament.courts} slug={slug} timezone={resolveTimeZone(tournament.timezone)} categories={categories} />
+        <PublicMatches
+          matches={schedule.data}
+          teams={teamResponses.flatMap((response) => response.data)}
+          courts={tournament.courts}
+          slug={slug}
+          timezone={resolveTimeZone(tournament.timezone)}
+          categories={categories}
+        />
       </RealtimeRefreshBoundary>
     );
   } catch (error) {

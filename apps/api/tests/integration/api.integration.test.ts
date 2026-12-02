@@ -2967,8 +2967,15 @@ describe('order of play import and match desk', () => {
     // The court's phone lists the called match first.
     const phone = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[0]}/queue`).set(headers);
     expect(phone.body.data[0]).toMatchObject({ id: second!.id, calledAt: expect.any(String) });
-    // The scoreboard also gets each side's club(s): the team's own club when its players carry none.
+    // The scoreboard also gets each side's club: the community that registered the team,
+    // even when its players come from another club.
     await connection.db.update(teams).set({ clubName: 'PB HAPPY' }).where(eq(teams.id, teamIds.happy!));
+    const ownClub = await connection.db.execute(sql`update team_members set snapshot = jsonb_build_object(
+      'schemaVersion', 1, 'source', 'REGISTRATION', 'capturedAt', '2026-10-01T08:00:00.000Z', 'playerId', player_id::text,
+      'fullName', 'Pemain', 'displayName', null, 'gradeLabel', null, 'gradeScheme', null,
+      'club', jsonb_build_object('id', null, 'name', 'Independent'), 'city', null, 'country', null)
+      where team_id = ${teamIds.happy!} returning id`);
+    expect(ownClub.length).toBeGreaterThan(0);
     const withClubs = await request(app).get(`/api/v1/scorer/tournaments/${tournamentId}/courts/${courtIds[0]}/queue`).set(headers);
     expect(withClubs.body.data[0].context.clubs).toEqual({ home: ['PB HAPPY'], away: expect.any(Array) });
     expect(withClubs.body.data[0].context.homeTeam).toEqual({ id: teamIds.happy, displayName: expect.any(String) });

@@ -32,10 +32,10 @@ describe('public tournament experience', () => {
     expect(screen.getByRole('status', { name: 'Poin gim 2' })).toHaveTextContent('Bravo: 11');
     expect(screen.getByLabelText('Alpha: 21 poin')).toBeInTheDocument();
     expect(screen.queryByText('Gim 3')).not.toBeInTheDocument();
-    expect(screen.getByText('Poin diperbarui otomatis')).toBeInTheDocument();
+    expect(screen.getAllByText('Berlangsung').length).toBeGreaterThan(0);
     rerender(<MatchDetailView match={{ ...live, status: 'CANCELLED' }} category={category} tournament={tournament} teams={teams} />);
     expect(screen.getByText('Skor yang tercatat sebelum pertandingan dibatalkan.')).toBeInTheDocument();
-    expect(screen.queryByText('Poin diperbarui otomatis')).not.toBeInTheDocument();
+    expect(screen.queryByText('Berlangsung')).not.toBeInTheDocument();
   });
 
   it('shows how long a live match has been going, and its final length once it is over', () => {
@@ -84,6 +84,24 @@ describe('public tournament experience', () => {
     if (scrollIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scrollIntoView);
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
   });
+  it('names a side by the community that registered it, once, not by its players\' own clubs', () => {
+    const pair = {
+      ...teams[0]!,
+      clubName: 'PB SONIC',
+      members: [
+        { position: 1 as const, player: { ...player('player-a', 'Darmana'), club: 'Independent' } },
+        { position: 2 as const, player: { ...player('player-c', 'GUSTI SUPARDANA'), club: 'HAPPY BC' } },
+      ],
+    };
+    const unregistered = { ...teams[1]!, clubName: null, members: [{ position: 1 as const, player: { ...player('player-b', 'Bob'), club: 'PB Asal' } }] };
+    render(<PublicMatches matches={[scheduled]} teams={[pair, unregistered]} courts={tournament.courts} slug={tournament.slug} categories={[category]} />);
+    expect(screen.getAllByText('PB SONIC')).toHaveLength(1);
+    expect(screen.queryByText('Independent')).not.toBeInTheDocument();
+    expect(screen.queryByText('HAPPY BC')).not.toBeInTheDocument();
+    // A team registered without a community still shows its player's own club.
+    expect(screen.getByText('PB Asal')).toBeInTheDocument();
+  });
+
   it('searches players, teams and clubs without a court filter, and displays category links', () => {
     render(<PublicMatches matches={[scheduled, { ...scheduled, id: 'unassigned', courtId: null }]} teams={teams} courts={tournament.courts} slug={tournament.slug} categories={[category]} />);
     expect(screen.getAllByRole('link', { name: 'Open Singles' })[0]).toHaveAttribute('href', '/tournaments/city-open/category/category-1');

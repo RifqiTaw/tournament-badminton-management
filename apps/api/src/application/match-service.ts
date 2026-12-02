@@ -245,16 +245,20 @@ export function createMatchService(context: ApplicationContext) {
         .from(teamMembers).innerJoin(players, eq(players.id, teamMembers.playerId))
         .where(eq(teamMembers.teamId, teamId)).orderBy(asc(teamMembers.position));
       const snapshots = members.map((member) => readSnapshot(member.snapshot));
-      // One entry per club, in player order; the team's own club when no snapshot names one.
+      // The players' own clubs, one entry each in player order: only used when the team has no club.
       const clubs = [...new Set(snapshots.flatMap((snapshot) => (snapshot?.club?.name ? [snapshot.club.name] : [])))];
       return {
         names: members.map((member, index) => snapshots[index]?.displayName ?? snapshots[index]?.fullName ?? member.name),
-        clubs: clubs.length > 0 ? clubs : teamClub ? [teamClub] : [],
+        clubs: teamClub ? [teamClub] : clubs,
       };
     };
     const [home, away] = await Promise.all([namesFor(row.homeTeamId, homeRows[0]?.clubName), namesFor(row.awayTeamId, awayRows[0]?.clubName)]);
     const [homePlayers, awayPlayers] = rubber.lineup ? [rubber.lineup.home, rubber.lineup.away] : [home.names, away.names];
-    const clubs = lineupClubs ?? { home: home.clubs, away: away.clubs };
+    // A side shows the community that registered it; a team without one, its players' own clubs.
+    const sideClubs = (teamClub: string | null | undefined, players: string[]) => (teamClub ? [teamClub] : players);
+    const clubs = lineupClubs
+      ? { home: sideClubs(homeRows[0]?.clubName, lineupClubs.home), away: sideClubs(awayRows[0]?.clubName, lineupClubs.away) }
+      : { home: home.clubs, away: away.clubs };
     const teamOf = (found: { id: string; displayName: string } | undefined) => (found === undefined ? null : { id: found.id, displayName: found.displayName });
     return {
       tournament,

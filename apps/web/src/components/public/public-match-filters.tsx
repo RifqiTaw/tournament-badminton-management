@@ -274,7 +274,7 @@ export function PublicMatchFilters({
             ) : (
               <>
                 Menampilkan {visible.length} dari {entries.length} pertandingan{" "}
-                <span className="hidden sm:inline"> / {timezone}</span>
+                <span className="hidden sm:inline"></span>
               </>
             )}
           </p>

@@ -320,7 +320,7 @@ export function TournamentHero({
     <header className="mb-5 grid overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <div className="bg-gradient-to-br from-brand-50/70 via-white to-slate-50 p-5 sm:p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <Button asChild variant="outline" size="sm" className="min-h-11 gap-2 rounded-xl border-brand-200 bg-white text-brand-800 shadow-sm hover:bg-brand-50">
+          <Button asChild size="sm" className="min-h-11 gap-2 rounded-xl  bg-white text-brand-800 hover:bg-brand-50">
             <Link href="/tournaments">
               <ArrowLeft aria-hidden="true" className="size-4" />
               Kembali
@@ -1246,6 +1246,18 @@ export function StandingsView({
   );
 }
 
+/**
+ * The club (PB) shown for a side: the community that registered the team. Only a team
+ * registered without one falls back to its players' own clubs.
+ */
+function sideClub(
+  team: Pick<Team, "clubName">,
+  players: { player: { club?: string | null } }[],
+): string | null {
+  if (team.clubName) return team.clubName;
+  const own = [...new Set(players.flatMap(({ player }) => (player.club ? [player.club] : [])))];
+  return own.length > 0 ? own.join(" / ") : null;
+}
 
 export function PublicMatches({
   matches,
@@ -1274,12 +1286,12 @@ export function PublicMatches({
   const memberDetails = (teamId: string | null, lineup?: string[] | null) => {
     const team = teams.find((item) => item.id === teamId);
     const members = lineup ? lineup.flatMap((id) => [...(team?.roster ?? [])].filter(({ player }) => player.id === id)) : team?.members ?? [];
-    return (
-      members.map(({ player }) => ({
-        name: player.displayName || player.fullName,
-        club: player.club || team?.clubName || null,
-      })) ?? []
-    );
+    // The side's club is shown once, under its last player.
+    const club = team ? sideClub(team, members) : null;
+    return members.map(({ player }, index) => ({
+      name: player.displayName || player.fullName,
+      club: index === members.length - 1 ? club : null,
+    }));
   };
   const searchableTeams = new Map(
     teams.map((team) => [
@@ -1336,9 +1348,6 @@ export function PublicMatches({
                 ? "Hasil pertandingan"
                 : "Jadwal pertandingan"}
             </h2>
-            <p className="text-xs text-slate-500">
-              Skor diperbarui otomatis.
-            </p>
           </div>
         </div>
       ) : null}
@@ -1854,7 +1863,7 @@ export function MatchDetailView({
   };
   const homePlayers = playersFor(match.homeTeamId, match.homeLineup);
   const awayPlayers = playersFor(match.awayTeamId, match.awayLineup);
-  /** The club(s) a side plays for: its players' clubs (a doubles pair may differ), else the team's club. */
+  /** The club a side plays for: the community that registered it (see `sideClub`). */
   const clubFor = (teamId: string | null, lineup: string[] | null) => {
     const team = teams.find((item) => item.id === teamId);
     if (!team) return null;
@@ -1864,13 +1873,7 @@ export function MatchDetailView({
             (team.roster ?? []).filter(({ player }) => player.id === id),
           )
         : team.members;
-    const clubs = [
-      ...new Set(
-        players.flatMap(({ player }) => (player.club ? [player.club] : [])),
-      ),
-    ];
-    if (clubs.length > 0) return clubs.join(" / ");
-    return team.clubName ?? null;
+    return sideClub(team, players);
   };
   const homeClub = clubFor(match.homeTeamId, match.homeLineup);
   const awayClub = clubFor(match.awayTeamId, match.awayLineup);
@@ -2139,7 +2142,7 @@ function LiveMatchScoreCard({
           ))}
         </div>
         <p className="border-t border-slate-100 bg-slate-50/70 px-4 py-2.5 text-center text-xs text-slate-500">
-          {active ? "Poin diperbarui otomatis" : "Gim selesai"}
+          {active ? "Berlangsung" : "Gim selesai"}
         </p>
       </CardContent>
     </Card>
