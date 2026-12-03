@@ -193,15 +193,16 @@ export function createScheduleImportService(context: ApplicationContext) {
     });
 
     // One player twice at the same time, across every category: a clash in the file itself.
-    const atTime = new Map<string, string>();
+    const atTime = new Map<string, { ref: string; label: string }>();
     for (const { row } of planned) {
       if (row.scheduledAt === null) continue;
+      const label = `${row.event} #${row.nr}`;
       for (const side of [row.home, row.away]) {
         for (const name of side?.names ?? []) {
           const key = `${row.scheduledAt}|${normaliseName(name)}`;
           const other = atTime.get(key);
-          if (other !== undefined && other !== row.externalRef) warnings.push(`${name} dijadwalkan di dua partai pada jam yang sama (${other} dan ${row.externalRef}).`);
-          else atTime.set(key, row.externalRef);
+          if (other !== undefined && other.ref !== row.externalRef) warnings.push(`${name} dijadwalkan di dua partai pada jam yang sama (${other.label} dan ${label}).`);
+          else atTime.set(key, { ref: row.externalRef, label });
         }
       }
     }
@@ -221,7 +222,8 @@ export function createScheduleImportService(context: ApplicationContext) {
       .map((match) => ({
         id: match.id,
         categoryId: match.categoryId,
-        event: match.externalRef!.replace(/#\d+$/, '').trim(),
+        // "EVENT#12", or "EVENT#RR1:pairs" from a file without an Nr column.
+        event: match.externalRef!.replace(/#[^#]*$/, '').trim(),
         nr: match.matchNumber,
         roundLabel: match.roundLabel,
         scheduledAt: match.scheduledAt === null ? null : new Date(match.scheduledAt).toISOString(),

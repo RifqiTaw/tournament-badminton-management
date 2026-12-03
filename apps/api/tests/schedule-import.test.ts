@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { OrderOfPlayError, parseOrderOfPlay, parseSide, roundOf, splitEvent } from '../src/application/schedule-import/order-of-play.js';
+import { OrderOfPlayError, parseOrderOfPlay, parseSide, roundOf, splitEvent, WITHOUT_NR_NOTICE } from '../src/application/schedule-import/order-of-play.js';
 import { matchTeam, sideKey } from '../src/application/schedule-import/team-matching.js';
 import { readXlsx } from '../src/application/schedule-import/xlsx-reader.js';
 import { buildXlsx, ORDER_OF_PLAY_HEADER } from './support/xlsx-fixture.js';
@@ -82,6 +82,67 @@ describe('order of play parsing', () => {
     expect(splitEvent('KELAS B - Group 01')).toEqual({ baseEvent: 'KELAS B', group: 'Grup 01' });
     expect(splitEvent('GVETERAN')).toEqual({ baseEvent: 'GVETERAN', group: null });
     expect(parseSide('Name [WC]')).toMatchObject({ names: ['Name'], seed: null });
+  });
+
+  describe('a file without an Nr column', () => {
+    const header = ['Time', 'Event', 'Round', 'Team 1', 'Team 2'];
+    const wbh = (rows: (string | number)[][]) => buildXlsx([{
+      name: 'Thursday 03 Dec 2026',
+      rows: [['WBH Smash Battle Championship 2026'], ['Thursday 03 Dec 2026'], ['Badminton Tournament Planner - www.tournamentsoftware.com'], header, ...rows],
+    }]);
+    const g1a = ['Thu 03/12/2026 18:00', 'GRADE C - Group 01', 'RR1', 'DARMANA+GUSTI SUPARDANA (HAPPY BC)', 'HERMAWAN TIRTA PUTRA+SAMBADA (PB BEDAHULU)'];
+    const g1b = ['Thu 03/12/2026 18:00', 'GRADE C - Group 01', 'RR1', 'I MADE SURA PRATAMA+TRI YASMIN AMELIA (SHUTTLE X)', 'LUCAS TANTRANATA+NAIM MAHMUD (PB BALI NET NINJAS)'];
+    const g2a = ['Thu 03/12/2026 18:15', 'GRADE C - Group 02', 'RR1', 'BARRY ROMANO+TIMOTHY HARTANTO (MT CLUB)', 'I WAYAN BUDIARTA+MADE TRISANTA (PB THE ONE)'];
+    const g1c = ['Thu 03/12/2026 19:00', 'GRADE C - Group 01', 'RR2', 'DARMANA+GUSTI SUPARDANA (HAPPY BC)', 'I MADE SURA PRATAMA+TRI YASMIN AMELIA (SHUTTLE X)'];
+
+    it('is read, numbered by place in each event, and said so in the warnings', () => {
+      const result = parseOrderOfPlay(readXlsx(wbh([g1a, g1b, g2a, g1c])), WITA);
+      expect(result.rows.map((row) => [row.event, row.nr])).toEqual([
+        ['GRADE C - Group 01', 1], ['GRADE C - Group 01', 2], ['GRADE C - Group 02', 1], ['GRADE C - Group 01', 3],
+      ]);
+      expect(result.rows[0]).toMatchObject({
+        baseEvent: 'GRADE C', group: 'Grup 01', roundLabel: 'Grup 01 · Putaran 1', scheduledAt: '2026-12-03T10:00:00.000Z',
+        externalRef: 'GRADE C - Group 01#RR1:darmana|gusti supardana~hermawan tirta putra|sambada',
+      });
+      expect(result.warnings).toEqual([WITHOUT_NR_NOTICE]);
+    });
+
+    it('knows the same match again when a later file moves it, swaps its sides or reorders the day', () => {
+      const first = parseOrderOfPlay(readXlsx(wbh([g1a, g1b, g1c])), WITA).rows;
+      const moved = [g1c, [...g1b.slice(0, 3), g1b[4]!, g1b[3]!], ['Thu 03/12/2026 21:00', ...g1a.slice(1)]];
+      const second = parseOrderOfPlay(readXlsx(wbh(moved)), WITA).rows;
+      expect(new Set(second.map((row) => row.externalRef))).toEqual(new Set(first.map((row) => row.externalRef)));
+      expect(second.find((row) => row.externalRef === first[0]!.externalRef)!.scheduledAt).toBe('2026-12-03T13:00:00.000Z');
+    });
+
+    it('tells the same pairs apart by round, keeps the first of a repeated line, and places knockout matches whose pairs are not known yet', () => {
+      const result = parseOrderOfPlay(readXlsx(wbh([
+        g1a,
+        ['Thu 03/12/2026 20:00', 'GRADE C - Group 01', 'RR3', g1a[3]!, g1a[4]!],
+        g1a,
+        ['Sat 05/12/2026 12:00', 'GRADE C', 'QF', '', ''],
+        ['Sat 05/12/2026 12:15', 'GRADE C', 'QF', '', ''],
+      ])), WITA);
+      expect(result.rows.map((row) => row.externalRef)).toEqual([
+        'GRADE C - Group 01#RR1:darmana|gusti supardana~hermawan tirta putra|sambada',
+        'GRADE C - Group 01#RR3:darmana|gusti supardana~hermawan tirta putra|sambada',
+        'GRADE C#QF@1',
+        'GRADE C#QF@2',
+      ]);
+      expect(result.rows.slice(2).map((row) => row.nr)).toEqual([1, 2]);
+      expect(result.warnings).toHaveLength(2);
+      expect(result.warnings[1]).toContain('muncul lebih dari sekali');
+    });
+
+    it('leaves files with an Nr column exactly as before', () => {
+      expect(parseOrderOfPlay(readXlsx(brosist), WITA).warnings).not.toContain(WITHOUT_NR_NOTICE);
+      expect(parseOrderOfPlay(readXlsx(brosist), WITA).rows[0]!.externalRef).toBe('KELAS B - Group 01#1');
+    });
+
+    it('still says which required column is missing, without asking for Nr', () => {
+      const file = buildXlsx([{ name: 'Sheet1', rows: [['Time', 'Event', 'Team 1', 'Team 2'], ['18:00', 'X', 'A (C)', 'B (D)']] }]);
+      expect(() => parseOrderOfPlay(readXlsx(file), WITA)).toThrow(/yang kurang: Round \(Babak\)\./);
+    });
   });
 
   it('explains a file without the expected columns', () => {

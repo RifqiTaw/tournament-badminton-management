@@ -2947,6 +2947,37 @@ describe('order of play import and match desk', () => {
     expect(new Date(after[2]!.scheduledAt!).toISOString()).toBe('2026-11-12T23:30:00.000Z');
   });
 
+  it('imports a file without an Nr column and re-imports it by the pairs playing, not by place', async () => {
+    const { teamIds, preview, commit, imported } = await fixture();
+    // The same matches, exported without the Nr column.
+    const withoutNr = (rows: (string | number | null)[][]) => buildXlsx([{
+      name: 'Matches',
+      rows: [ROW_TITLE[0]!, ROW_TITLE[1]!, ['Time', 'Event', 'Round', 'Team 1', 'Team 2'], ...rows.map((row) => [row[0]!, row[1]!, ...row.slice(3)])],
+    }]).toString('base64');
+    const fileBase64 = withoutNr(ROWS);
+
+    const first = await preview({ fileBase64 });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data.warnings[0]).toContain('tidak punya kolom Nr');
+    const changed = first.body.data.teams.find((team: { teamId: string | null }) => team.teamId === null);
+    const saved = await commit({ fileBase64, teamMappings: { [changed.key]: teamIds.demak } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.data.summary).toMatchObject({ create: 3, blocked: 0 });
+    const rows = await imported();
+    expect(rows.map((row) => [row.matchNumber, row.roundLabel])).toEqual([[1, 'Grup 07 · Putaran 1'], [2, 'Grup 07 · Putaran 1'], [3, 'Grup 07 · Putaran 2']]);
+    expect(rows[0]!.externalRef).toBe('KELAS B - Group 07#RR1:eko julian danang setiawan|i made sura pratama~kadek aurelia erna|komang wijaya');
+
+    // A later file lists the day in another order with new times: the same three matches
+    // are found by their pairs, two are moved, none is created and none goes stale.
+    const reordered = [ROWS[2]!, ['08:00', ...ROWS[0]!.slice(1)], ['08:00', ...ROWS[1]!.slice(1)]];
+    const again = await preview({ fileBase64: withoutNr(reordered) });
+    expect(again.body.data).toMatchObject({ ready: true, summary: { create: 0, update: 2, unchanged: 1 }, stale: [] });
+    expect((await commit({ fileBase64: withoutNr(reordered) })).status).toBe(200);
+    const after = await imported();
+    expect(after).toHaveLength(3);
+    expect(new Date(after.find((row) => row.id === rows[0]!.id)!.scheduledAt!).toISOString()).toBe('2026-11-13T00:00:00.000Z');
+  });
+
   it("calls matches to courts, keeps players off two courts, and shows the call on that court's phone", async () => {
     const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
     const fileBase64 = fileOf(ROWS);

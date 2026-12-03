@@ -1,5 +1,6 @@
 import { IMPORTED_KNOCKOUT_ROUND_BASE } from '@tournament/contracts';
 
+import { sideKey } from './team-matching.js';
 import type { XlsxCell, XlsxSheet } from './xlsx-reader.js';
 
 /**
@@ -10,6 +11,9 @@ import type { XlsxCell, XlsxSheet } from './xlsx-reader.js';
  * Team 2 — and one row per match, in order of play. Columns are found by their header,
  * not their position. Nothing here depends on how rounds are named: known codes get an
  * Indonesian label, anything else is kept as written.
+ *
+ * The Nr column is optional. Without it a match is known by its event, its round and the
+ * two pairs playing it (see `pairingRef`), and is numbered by its place in its event.
  */
 
 export interface OrderOfPlaySide {
@@ -38,7 +42,10 @@ export interface OrderOfPlayRow {
   readonly scheduledAt: string | null;
   readonly home: OrderOfPlaySide | null;
   readonly away: OrderOfPlaySide | null;
-  /** Identity across imports: the event and its match number. */
+  /**
+   * Identity across imports: the event and its match number ("KELAS B - Group 01#2"), or,
+   * in a file without an Nr column, the event, round and both pairs (see `pairingRef`).
+   */
   readonly externalRef: string;
 }
 
@@ -59,6 +66,24 @@ const HEADERS = {
   team2: /^(team ?2|tim ?2|player ?2|pemain ?2)$/,
 } as const;
 type Column = keyof typeof HEADERS;
+/** Every column must be found except Nr, which some exports leave out. */
+type Columns = Omit<Record<Column, number>, 'nr'> & { nr?: number };
+const REQUIRED = (Object.keys(HEADERS) as Column[]).filter((column) => column !== 'nr');
+
+/**
+ * A match's identity in a file without match numbers: its event, its round and the two
+ * pairs, in either order. Two pairs meet once per round, so this is unique, and it stays
+ * the same when a later file moves the match to another time or court.
+ */
+export function pairingRef(event: string, round: string, home: OrderOfPlaySide, away: OrderOfPlaySide): string {
+  const pairs = [sideKey(home.names), sideKey(away.names)].sort();
+  return `${event}#${round.trim().toUpperCase().replace(/\s+/g, '')}:${pairs.join('~')}`;
+}
+
+/** Shown on every preview of a file without an Nr column. */
+export const WITHOUT_NR_NOTICE =
+  'File ini tidak punya kolom Nr. Partai dikenali dari event, babak, dan kedua pasangan yang bertanding, lalu diberi nomor sesuai urutannya di file. ' +
+  'Pakai format yang sama (tanpa Nr) untuk impor ulang berikutnya; pasangan yang ejaan atau partnernya berubah akan terbaca sebagai partai baru.';
 
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, mei: 5, jun: 6, jul: 7, aug: 8, agu: 8, agt: 8,
@@ -217,9 +242,9 @@ function headerMatch(cells: ReadonlyMap<number, XlsxCell>): Partial<Record<Colum
   return found;
 }
 
-function headerColumns(cells: ReadonlyMap<number, XlsxCell>): Record<Column, number> | null {
+function headerColumns(cells: ReadonlyMap<number, XlsxCell>): Columns | null {
   const found = headerMatch(cells);
-  return Object.keys(HEADERS).every((column) => found[column as Column] !== undefined) ? found as Record<Column, number> : null;
+  return REQUIRED.every((column) => found[column] !== undefined) ? found as Columns : null;
 }
 
 const listOf = (items: readonly string[]) => (items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} dan ${items.at(-1)}`);
@@ -237,9 +262,15 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
   const skipped: string[] = [];
   let headerAt: string | null = null;
 
+  // Without an Nr column: the running number of each event, and each round's matches whose
+  // pairs are not known yet (a later knockout round), which can only be told apart by place.
+  const numberInEvent = new Map<string, number>();
+  const unknownInRound = new Map<string, number>();
+  let withoutNr = false;
+
   for (const sheet of sheets) {
     const lines = [...sheet.rows.keys()].sort((a, b) => a - b);
-    let columns: Record<Column, number> | null = null;
+    let columns: Columns | null = null;
     // The title block above the header usually names the day ("Saturday 28 Feb 2026").
     let dayOfSheet = findDate(sheet.name)?.date ?? null;
     for (const line of lines) {
@@ -255,9 +286,13 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         }
         continue;
       }
-      const cell = (column: Column) => cells.get(columns![column]);
+      const hasNr = columns.nr !== undefined;
+      const cell = (column: Column) => {
+        const index = columns![column];
+        return index === undefined ? undefined : cells.get(index);
+      };
       const event = cell('event')?.text ?? '';
-      const nr = Number(/\d+/.exec(cell('nr')?.text ?? '')?.[0] ?? NaN);
+      const nr = hasNr ? Number(/\d+/.exec(cell('nr')?.text ?? '')?.[0] ?? NaN) : 1;
       if (event === '' || !Number.isInteger(nr) || nr < 1) {
         // A repeated header (each printed page has one) or a footer line.
         if (headerColumns(cells) === null && [...cells.values()].some((value) => value.text !== '')) {
@@ -273,8 +308,26 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
       const { baseEvent, group } = splitEvent(event);
       const round = cell('round')?.text ?? '';
       const { label, number } = roundOf(round, group);
-      const externalRef = `${event.replace(/\s+/g, ' ').trim()}#${nr}`;
-      if (seen.has(externalRef.toLowerCase())) {
+      const eventName = event.replace(/\s+/g, ' ').trim();
+      let matchNr = nr;
+      let externalRef = `${eventName}#${nr}`;
+      if (!hasNr) {
+        withoutNr = true;
+        if (home !== null && away !== null) {
+          externalRef = pairingRef(eventName, round, home, away);
+        } else {
+          const roundKey = `${eventName}#${round.trim().toUpperCase().replace(/\s+/g, '')}`.toLowerCase();
+          const place = (unknownInRound.get(roundKey) ?? 0) + 1;
+          unknownInRound.set(roundKey, place);
+          externalRef = `${eventName}#${round.trim().toUpperCase().replace(/\s+/g, '')}@${place}`;
+        }
+        if (seen.has(externalRef.toLowerCase())) {
+          warnings.push(`${eventName} ${label}: ${home?.raw ?? '?'} lawan ${away?.raw ?? '?'} muncul lebih dari sekali; yang pertama dipakai.`);
+          continue;
+        }
+        matchNr = (numberInEvent.get(eventName.toLowerCase()) ?? 0) + 1;
+        numberInEvent.set(eventName.toLowerCase(), matchNr);
+      } else if (seen.has(externalRef.toLowerCase())) {
         warnings.push(`${event} #${nr} muncul lebih dari sekali; yang pertama dipakai.`);
         continue;
       }
@@ -282,8 +335,8 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
       const time = scheduledAt(cell('time'), dayOfSheet, timeZone);
       if (time === null) {
         warnings.push(cell('time') === undefined
-          ? `${event} #${nr}: kolom Time kosong, pertandingan diimpor tanpa jam.`
-          : `${event} #${nr}: jam "${cell('time')!.text}" tidak terbaca (contoh yang benar: "Sat 28/02/2026 09:00", atau "09:00" dengan tanggal di judul sheet), pertandingan diimpor tanpa jam.`);
+          ? `${event} #${matchNr}: kolom Time kosong, pertandingan diimpor tanpa jam.`
+          : `${event} #${matchNr}: jam "${cell('time')!.text}" tidak terbaca (contoh yang benar: "Sat 28/02/2026 09:00", atau "09:00" dengan tanggal di judul sheet), pertandingan diimpor tanpa jam.`);
       }
       rows.push({
         sheet: sheet.name,
@@ -292,7 +345,7 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         event: event.replace(/\s+/g, ' ').trim(),
         baseEvent,
         group,
-        nr,
+        nr: matchNr,
         round,
         roundLabel: label,
         roundNumber: number,
@@ -306,7 +359,7 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
   }
 
   if (usedSheets.length === 0) {
-    const all = Object.keys(HEADERS) as Column[];
+    const all = REQUIRED;
     if (closest !== null && closest.found.length >= 2) {
       const missing = all.filter((column) => !closest!.found.includes(column));
       throw new OrderOfPlayError(
@@ -315,7 +368,7 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
       );
     }
     throw new OrderOfPlayError(
-      `Baris judul kolom tidak ditemukan. File perlu punya kolom ${listOf(all.map((column) => COLUMN_LABEL[column]))}, seperti ekspor "Matches" dari Tournament Planner. ` +
+      `Baris judul kolom tidak ditemukan. File perlu punya kolom ${listOf(all.map((column) => COLUMN_LABEL[column]))} (kolom ${COLUMN_LABEL.nr} boleh ada), seperti ekspor "Matches" dari Tournament Planner. ` +
       (opening.length > 0 ? `Isi awal file: ${opening.join('; ')}.` : 'File tidak berisi teks yang bisa dibaca.'),
     );
   }
@@ -325,5 +378,5 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
       (skipped.length > 0 ? `; baris yang dilewati: ${skipped.slice(0, 5).join(', ')}${skipped.length > 5 ? `, dan ${skipped.length - 5} lainnya` : ''}.` : '.'),
     );
   }
-  return { sheets: usedSheets, rows, warnings };
+  return { sheets: usedSheets, rows, warnings: withoutNr ? [WITHOUT_NR_NOTICE, ...warnings] : warnings };
 }

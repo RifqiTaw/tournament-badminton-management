@@ -14,11 +14,18 @@ interface Lookups {
   readonly categories: ReadonlyMap<string, string>;
 }
 
-/** "KELAS B - Group 01#3" → event and number, as Tournament Planner names them. */
+/**
+ * "KELAS B - Group 01#3" → event and number, as Tournament Planner names them. A match
+ * imported from a file without an Nr column ("…#RR1:pairs") keeps its event and shows the
+ * number it was given here.
+ */
 function sourceOf(match: MatchSummary, categories: Lookups["categories"]): { event: string; nr: number | string } {
   const ref = match.externalRef ?? null;
   const split = ref?.lastIndexOf("#") ?? -1;
-  if (ref && split > 0) return { event: ref.slice(0, split), nr: Number(ref.slice(split + 1)) || ref.slice(split + 1) };
+  if (ref && split > 0) {
+    const tail = ref.slice(split + 1);
+    return { event: ref.slice(0, split), nr: /^\d+$/.test(tail) ? Number(tail) : match.matchNumber ?? "" };
+  }
   return { event: categories.get(match.categoryId) ?? "", nr: match.matchNumber ?? "" };
 }
 
