@@ -17,6 +17,7 @@ import { loadConfig } from './config.js';
 import { createPublicCache, invalidatingPublisher } from './middleware/public-cache.js';
 import { createRealtimeFeed } from './realtime/feed.js';
 import { createRealtimeServer, createSocketRealtimePublisher } from './realtime/server.js';
+import { createViewerCounter } from './realtime/viewers.js';
 
 // Socket.IO's long-polling transport has known request/response races (e.g. a poll
 // timing out the same tick a message flushes to it) that throw from deep inside
@@ -35,14 +36,16 @@ const config = loadConfig();
 const connection = createDatabase(config.DATABASE_URL);
 const httpServer = createServer();
 const baseContext = createApplicationContext(config, connection.db, connection);
-const io = createRealtimeServer(baseContext, createAuthService(baseContext));
+// Who has each tournament's public pages open: counted by the socket server, read by admins.
+const viewers = createViewerCounter();
+const io = createRealtimeServer(baseContext, createAuthService(baseContext), viewers);
 // Public GETs are answered from a 3-second memory; every realtime publication empties it first.
 const publicCache = createPublicCache();
 // Signed-in screens that follow changes by asking (not by holding a connection) read this.
 const realtimeFeed = createRealtimeFeed();
 const realtime = invalidatingPublisher(createSocketRealtimePublisher(io, baseContext, realtimeFeed), publicCache.invalidate);
 const context = createApplicationContext(config, connection.db, connection, realtime);
-const app = createApp(context, { publicCache, realtimeFeed });
+const app = createApp(context, { publicCache, realtimeFeed, viewers });
 // Express must be attached before Socket.IO attaches, so engine.io captures it as the
 // fallback handler for every path that isn't its own (see realtime/server.ts).
 httpServer.on('request', app);

@@ -22,6 +22,7 @@ import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
 import { requestContext } from './middleware/request-context.js';
 import { createPublicLiveService } from './application/public-live-service.js';
 import { createRealtimeFeed, type RealtimeFeed } from './realtime/feed.js';
+import { createViewerCounter, type ViewerCounter } from './realtime/viewers.js';
 import { realtimeRoutes } from './routes/v1/realtime.js';
 import { publicCacheControl } from './middleware/public-cache-control.js';
 import { rateLimit } from './middleware/rate-limit.js';
@@ -41,6 +42,8 @@ export interface AppOptions {
   readonly publicCache?: PublicCache;
   /** Recent change events; the realtime publisher fills it (see `server.ts`). */
   readonly realtimeFeed?: RealtimeFeed;
+  /** Who has each tournament's public pages open; the realtime server fills it (see `server.ts`). */
+  readonly viewers?: ViewerCounter;
 }
 
 export function createApp(context: ApplicationContext, options: AppOptions = {}) {
@@ -90,7 +93,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   // a blanket role gate: there is no global ADMIN or SCORER role any more (MC-6/MC-7),
   // only a caller's membership role in the specific community that owns whatever
   // resource the route names.
-  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive));
+  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive, options.viewers ?? createViewerCounter()));
   app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches, createShuttleService(context)));
   app.use('/api/v1/realtime', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), realtimeRoutes(context, options.realtimeFeed ?? createRealtimeFeed()));
   app.use('/api/v1/communities', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), communityRoutes(context, communities));

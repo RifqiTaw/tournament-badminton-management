@@ -11,6 +11,7 @@ import { createTournamentService } from '../src/application/tournament-service.j
 import type { ApiConfig } from '../src/config.js';
 import { createRealtimeFeed } from '../src/realtime/feed.js';
 import { createRealtimeServer, createSocketRealtimePublisher, type RealtimeServer } from '../src/realtime/server.js';
+import { createViewerCounter } from '../src/realtime/viewers.js';
 
 const config: ApiConfig = {
   NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
@@ -92,7 +93,7 @@ let httpServer: HttpServer | undefined;
 let ioServer: RealtimeServer | undefined;
 const clients: Socket[] = [];
 
-async function runtime() {
+async function runtime(viewers = createViewerCounter()) {
   const application = context();
   const auth = {
     authenticate: vi.fn(async (token: string) => {
@@ -101,7 +102,7 @@ async function runtime() {
     }),
   } as unknown as AuthService;
   httpServer = createServer();
-  ioServer = createRealtimeServer(application, auth);
+  ioServer = createRealtimeServer(application, auth, viewers);
   ioServer.attach(httpServer);
   await new Promise<void>((resolve) => httpServer!.listen(0, '127.0.0.1', resolve));
   const address = httpServer.address();
@@ -183,6 +184,48 @@ describe('realtime server', () => {
     });
     expect(isolated).not.toHaveBeenCalled();
   });
+});
+
+describe('viewer count', () => {
+  it('counts each open public tab once per tournament, leaves signed-in screens out, and tells everyone following it', async () => {
+    const viewers = createViewerCounter();
+    const { url } = await runtime(viewers);
+    const counts = (client: Socket) => {
+      const seen: number[] = [];
+      client.on('viewers:count', (update: { tournamentId: string; count: number }) => { if (update.tournamentId === 'published') seen.push(update.count); });
+      return seen;
+    };
+    const first = await connect(url);
+    const firstSeen = counts(first);
+    currentLookupId = 'published';
+    await subscribe(first, { scope: 'TOURNAMENT', id: 'published' });
+    // The same tab on a match page of that tournament is still one viewer.
+    currentLookupId = 'match-1';
+    await subscribe(first, { scope: 'MATCH', id: 'match-1' });
+    await vi.waitFor(() => expect(firstSeen.at(-1)).toBe(1));
+
+    const second = await connect(url);
+    currentLookupId = 'category-1';
+    await subscribe(second, { scope: 'CATEGORY', id: 'category-1' });
+    expect(viewers.count('published')).toBe(2);
+    // An admin follows the tournament and sees the count, without being in it.
+    const admin = await connect(url, 'admin-token');
+    const adminSeen = counts(admin);
+    currentLookupId = 'published';
+    await subscribe(admin, { scope: 'TOURNAMENT', id: 'published' });
+    expect(viewers.count('published')).toBe(2);
+    await vi.waitFor(() => expect(adminSeen.at(-1)).toBe(2));
+    await vi.waitFor(() => expect(firstSeen.at(-1)).toBe(2), { timeout: 5_000 });
+
+    second.disconnect();
+    await vi.waitFor(() => expect(viewers.count('published')).toBe(1));
+    first.emit('room:unsubscribe', { scope: 'TOURNAMENT', id: 'published' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(viewers.count('published')).toBe(1);
+    first.emit('room:unsubscribe', { scope: 'MATCH', id: 'match-1' });
+    await vi.waitFor(() => expect(viewers.count('published')).toBe(0));
+    await vi.waitFor(() => expect(adminSeen.at(-1)).toBe(0), { timeout: 5_000 });
+  }, 15_000);
 });
 
 describe('post-commit publication', () => {

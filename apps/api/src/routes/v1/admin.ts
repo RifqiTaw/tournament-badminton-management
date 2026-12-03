@@ -72,6 +72,7 @@ import { z } from 'zod';
 import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
 import type { PublicLiveService } from '../../application/public-live-service.js';
+import type { ViewerCounter } from '../../realtime/viewers.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import { createScheduleImportService } from '../../application/schedule-import/schedule-import-service.js';
@@ -112,6 +113,7 @@ export function adminRoutes(
   directory: PlayerDirectoryService,
   tms: TmsSyncService,
   publicLive: PublicLiveService,
+  viewers: ViewerCounter,
 ) {
   const router = Router();
   const idem = idempotent(context);
@@ -125,6 +127,8 @@ export function adminRoutes(
   router.get('/tournaments', validate('query', listTournamentsQuerySchema), community({ in: 'query', field: 'communityId' }), async (request, response) => collection(response, await tournaments.listTournaments(request.query)));
   router.post('/tournaments', validate('body', createTournamentRequestSchema), community({ in: 'body', field: 'communityId' }), async (request, response) => success(response, await tournaments.createTournament(request.body, request.principal!, request.requestId), 201));
   router.get('/tournaments/:id', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await tournaments.getTournamentById(String(request.params.id), true)));
+  // People with the tournament's public pages open right now (anonymous realtime connections).
+  router.get('/tournaments/:id/viewers', validate('params', idParams), tenant('tournament'), (request, response) => success(response, { count: viewers.count(String(request.params.id)) }));
   router.patch('/tournaments/:id', validate('params', idParams), validate('body', updateTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.updateTournament(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.delete('/tournaments/:id', validate('params', idParams), tenant('tournament'), async (request, response) => { await tournaments.deleteTournament(String(request.params.id)); success(response, { deleted: true }); });
   router.post('/tournaments/:id/purge', validate('params', idParams), validate('body', purgeTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => { await tournaments.purgeTournament(String(request.params.id), request.body.reason, request.principal!, request.requestId); success(response, { deleted: true }); });

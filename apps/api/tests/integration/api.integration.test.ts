@@ -3616,5 +3616,9 @@ describe('shuttles', () => {
     expect(audit.map((row) => row.reason)).toEqual(['Selesai uji coba']);
     // A reason is required, as for every other erase.
     expect((await request(app).post(admin(`/tournaments/${tournamentId}/shuttles/reset`)).set(headers).send({})).status).toBe(400);
+    // How many people have the public pages open (none here: no realtime server in this app).
+    const viewers = await request(app).get(admin(`/tournaments/${tournamentId}/viewers`)).set(headers);
+    expect([viewers.status, viewers.body.data]).toEqual([200, { count: 0 }]);
+    expect((await request(app).get(admin(`/tournaments/${tournamentId}/viewers`))).status).toBe(401);
   });
 });

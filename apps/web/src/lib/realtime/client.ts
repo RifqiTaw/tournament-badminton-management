@@ -2,7 +2,9 @@ import {
   REALTIME_CHANGE_EVENT,
   REALTIME_SUBSCRIBE_EVENT,
   REALTIME_UNSUBSCRIBE_EVENT,
+  REALTIME_VIEWERS_EVENT,
   realtimeChangeEventSchema,
+  realtimeViewersSchema,
   realtimeRoomName,
   type RealtimeChangeEvent,
   type RealtimePulse,
@@ -13,6 +15,7 @@ import { io, type Socket } from 'socket.io-client';
 
 interface ServerEvents {
   [REALTIME_CHANGE_EVENT]: (event: unknown) => void;
+  [REALTIME_VIEWERS_EVENT]: (viewers: unknown) => void;
 }
 
 interface ClientEvents {
@@ -52,6 +55,9 @@ export class RealtimeClient {
   private readonly reconnectListeners = new Set<() => void>();
   private readonly statusListeners = new Set<(status: Status) => void>();
   private connectedBefore = false;
+  /** The latest viewer count per tournament; forgotten while disconnected (it would go stale). */
+  private readonly viewerCounts = new Map<string, number>();
+  private readonly viewerListeners = new Map<string, Set<(count: number | null) => void>>();
   private token: string | null = null;
 
   constructor(origin: string, path: string, socketFactory: typeof io = io) {
@@ -66,7 +72,17 @@ export class RealtimeClient {
       if (this.connectedBefore) for (const listener of this.reconnectListeners) listener();
       this.connectedBefore = true;
     });
-    this.socket.on('disconnect', () => this.emitStatus('disconnected'));
+    this.socket.on(REALTIME_VIEWERS_EVENT, (candidate) => {
+      const parsed = realtimeViewersSchema.safeParse(candidate);
+      if (!parsed.success) return;
+      this.viewerCounts.set(parsed.data.tournamentId, parsed.data.count);
+      for (const listener of this.viewerListeners.get(parsed.data.tournamentId) ?? []) listener(parsed.data.count);
+    });
+    this.socket.on('disconnect', () => {
+      this.viewerCounts.clear();
+      for (const listeners of this.viewerListeners.values()) for (const listener of listeners) listener(null);
+      this.emitStatus('disconnected');
+    });
     this.socket.on('connect_error', () => this.emitStatus('disconnected'));
   }
 
@@ -168,6 +184,21 @@ export class RealtimeClient {
         this.subscriptions.delete(key);
         if (this.socket.connected) this.socket.emit(REALTIME_UNSUBSCRIBE_EVENT, subscription);
       }
+    };
+  }
+
+  /**
+   * How many people have this tournament's public pages open, as the server pushes it to
+   * a connection following the tournament (null: not known, e.g. while disconnected).
+   */
+  onViewers(tournamentId: string, listener: (count: number | null) => void): () => void {
+    const listeners = this.viewerListeners.get(tournamentId) ?? new Set();
+    listeners.add(listener);
+    this.viewerListeners.set(tournamentId, listeners);
+    listener(this.viewerCounts.get(tournamentId) ?? null);
+    return () => {
+      listeners.delete(listener);
+      if (listeners.size === 0) this.viewerListeners.delete(tournamentId);
     };
   }
 

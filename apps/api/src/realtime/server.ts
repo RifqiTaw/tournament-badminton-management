@@ -2,12 +2,15 @@ import {
   REALTIME_CHANGE_EVENT,
   REALTIME_SUBSCRIBE_EVENT,
   REALTIME_UNSUBSCRIBE_EVENT,
+  REALTIME_VIEWERS_EVENT,
   realtimeRoomName,
+  realtimeViewersRoomName,
   serviceStateSchema,
   realtimeSubscriptionSchema,
   type RealtimeChangeEvent,
   type RealtimeSubscription,
   type RealtimeSubscriptionAck,
+  type RealtimeViewers,
 } from '@tournament/contracts';
 import { matches, matchSets } from '@tournament/database';
 import { asc, eq } from 'drizzle-orm';
@@ -18,6 +21,10 @@ import type { ApplicationContext, Principal } from '../application/context.js';
 import type { RealtimePublisher } from '../application/realtime-publisher.js';
 import type { RealtimeFeed } from './feed.js';
 import { getMembershipRole, resolveCommunityId } from '../application/tenant-access.js';
+import { createViewerCounter, type ViewerCounter } from './viewers.js';
+
+/** Viewer counts go out at most this often per tournament: a crowd arriving is one update, not hundreds. */
+const VIEWERS_FLUSH_MS = 3_000;
 
 interface ClientToServerEvents {
   [REALTIME_SUBSCRIBE_EVENT]: (
@@ -29,6 +36,7 @@ interface ClientToServerEvents {
 
 interface ServerToClientEvents {
   [REALTIME_CHANGE_EVENT]: (event: RealtimeChangeEvent) => void;
+  [REALTIME_VIEWERS_EVENT]: (viewers: RealtimeViewers) => void;
 }
 
 interface SocketData {
@@ -67,13 +75,22 @@ async function resolveScope(
     : { tournamentId: match.tournamentId, categoryId: match.categoryId, match };
 }
 
-async function canSubscribe(
+async function authorize(
   context: ApplicationContext,
   principal: Principal | null,
   subscription: RealtimeSubscription,
-): Promise<'ALLOWED' | 'FORBIDDEN' | 'NOT_FOUND'> {
+): Promise<{ permission: 'ALLOWED' | 'FORBIDDEN' | 'NOT_FOUND'; tournamentId?: string }> {
   const scope = await resolveScope(context, subscription);
-  if (scope === undefined) return 'NOT_FOUND';
+  if (scope === undefined) return { permission: 'NOT_FOUND' };
+  return { permission: await canFollow(context, principal, scope.tournamentId), tournamentId: scope.tournamentId };
+}
+
+async function canFollow(
+  context: ApplicationContext,
+  principal: Principal | null,
+  tournamentId: string,
+): Promise<'ALLOWED' | 'FORBIDDEN' | 'NOT_FOUND'> {
+  const scope = { tournamentId };
   // Any member of the owning community — admins, and the shared court-phone account —
   // follows its tournaments live, published or not.
   if (principal !== null) {
@@ -89,7 +106,7 @@ async function canSubscribe(
 
 /** Whether this person may follow a tournament's changes (a member of its community, or it is published). */
 export async function mayFollowTournament(context: ApplicationContext, principal: Principal | null, tournamentId: string): Promise<boolean> {
-  return (await canSubscribe(context, principal, { scope: 'TOURNAMENT', id: tournamentId })) === 'ALLOWED';
+  return (await authorize(context, principal, { scope: 'TOURNAMENT', id: tournamentId })).permission === 'ALLOWED';
 }
 
 function rejected(code: 'FORBIDDEN' | 'NOT_FOUND' | 'INVALID_SUBSCRIPTION', message: string): RealtimeSubscriptionAck {
@@ -109,6 +126,7 @@ function rejected(code: 'FORBIDDEN' | 'NOT_FOUND' | 'INVALID_SUBSCRIPTION', mess
 export function createRealtimeServer(
   context: ApplicationContext,
   auth: AuthService,
+  viewers: ViewerCounter = createViewerCounter(),
 ): RealtimeServer {
   const io: RealtimeServer = new Server({
     path: context.config.SOCKET_PATH,
@@ -133,7 +151,26 @@ export function createRealtimeServer(
     }
   });
 
+  // Tournaments whose viewer count changed since the last update went out.
+  const changed = new Set<string>();
+  let flush: ReturnType<typeof setTimeout> | undefined;
+  const viewersChanged = (tournamentId: string) => {
+    changed.add(tournamentId);
+    if (flush !== undefined) return;
+    flush = setTimeout(() => {
+      flush = undefined;
+      for (const id of changed) io.to(realtimeViewersRoomName(id)).emit(REALTIME_VIEWERS_EVENT, { tournamentId: id, count: viewers.count(id) });
+      changed.clear();
+    }, VIEWERS_FLUSH_MS);
+    flush.unref?.();
+  };
+
   io.on('connection', (socket) => {
+    const counted = socket.data.principal === null;
+    socket.on('disconnect', () => {
+      for (const tournamentId of viewers.drop(socket.id)) if (counted) viewersChanged(tournamentId);
+    });
+
     socket.on(REALTIME_SUBSCRIBE_EVENT, async (candidate, acknowledge = () => undefined) => {
       const parsed = realtimeSubscriptionSchema.safeParse(candidate);
       if (!parsed.success) {
@@ -141,13 +178,21 @@ export function createRealtimeServer(
         return;
       }
       try {
-        const permission = await canSubscribe(context, socket.data.principal, parsed.data);
-        if (permission !== 'ALLOWED') {
-          acknowledge(rejected(permission, permission === 'NOT_FOUND' ? 'Data yang diminta tidak ditemukan' : 'This room is not available to the current user'));
+        const { permission, tournamentId } = await authorize(context, socket.data.principal, parsed.data);
+        if (permission !== 'ALLOWED' || tournamentId === undefined) {
+          acknowledge(rejected(permission === 'ALLOWED' ? 'NOT_FOUND' : permission, permission === 'FORBIDDEN' ? 'This room is not available to the current user' : 'Data yang diminta tidak ditemukan'));
           return;
         }
-        await socket.join(realtimeRoomName(parsed.data));
+        if (!socket.connected) return;
+        const room = realtimeRoomName(parsed.data);
+        await socket.join(room);
+        if (viewers.join(socket.id, room, tournamentId, counted)) {
+          await socket.join(realtimeViewersRoomName(tournamentId));
+          if (counted) viewersChanged(tournamentId);
+        }
         acknowledge({ ok: true });
+        // The count as it stands, at once; later changes arrive with everyone else's.
+        socket.emit(REALTIME_VIEWERS_EVENT, { tournamentId, count: viewers.count(tournamentId) });
       } catch {
         acknowledge(rejected('FORBIDDEN', 'The room subscription could not be authorized'));
       }
@@ -155,7 +200,14 @@ export function createRealtimeServer(
 
     socket.on(REALTIME_UNSUBSCRIBE_EVENT, async (candidate) => {
       const parsed = realtimeSubscriptionSchema.safeParse(candidate);
-      if (parsed.success) await socket.leave(realtimeRoomName(parsed.data));
+      if (!parsed.success) return;
+      const room = realtimeRoomName(parsed.data);
+      await socket.leave(room);
+      const left = viewers.leave(socket.id, room);
+      if (left !== undefined) {
+        await socket.leave(realtimeViewersRoomName(left));
+        if (counted) viewersChanged(left);
+      }
     });
   });
 

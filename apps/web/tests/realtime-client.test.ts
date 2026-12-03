@@ -56,6 +56,28 @@ describe('RealtimeClient', () => {
     expect(shouldInvalidateRealtime(event, 2)).toBe(true);
   });
 
+  it('keeps the latest viewer count per tournament, hands it to late listeners, and forgets it while disconnected', () => {
+    const { client, socket } = setup();
+    client.connect(null);
+    const early = vi.fn();
+    client.onViewers('tournament-1', early);
+    expect(early).toHaveBeenLastCalledWith(null);
+    socket.dispatch('viewers:count', { tournamentId: 'tournament-1', count: 12 });
+    socket.dispatch('viewers:count', { tournamentId: 'tournament-2', count: 99 });
+    socket.dispatch('viewers:count', { tournamentId: 'tournament-1', count: -1 });
+    expect(early.mock.calls.map(([count]) => count)).toEqual([null, 12]);
+    const late = vi.fn();
+    const stop = client.onViewers('tournament-1', late);
+    expect(late).toHaveBeenLastCalledWith(12);
+    socket.disconnect();
+    expect(late).toHaveBeenLastCalledWith(null);
+    stop();
+    socket.connect();
+    socket.dispatch('viewers:count', { tournamentId: 'tournament-1', count: 3 });
+    expect(late).toHaveBeenCalledTimes(2);
+    expect(early).toHaveBeenLastCalledWith(3);
+  });
+
   it('shares one room subscription and cleans it up after the final listener', () => {
     const { client, socket } = setup();
     client.connect('token');

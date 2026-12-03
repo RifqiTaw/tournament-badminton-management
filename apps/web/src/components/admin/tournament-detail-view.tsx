@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminViewerCount } from "@/components/viewer-count";
 import { updateTournamentRequestSchema } from "@tournament/contracts";
 import {
   CalendarRange,
@@ -176,7 +177,12 @@ export function TournamentDetailView({
         eyebrow="Turnamen"
         title={tournament.name}
         description={`${tournament.slug} · ${tournament.timezone}`}
-        action={<Badge>{tournamentStatusLabel[tournament.status]}</Badge>}
+        action={
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminViewerCount tournamentId={tournamentId} />
+            <Badge>{tournamentStatusLabel[tournament.status]}</Badge>
+          </div>
+        }
       />
       {tournament.tms && (
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">

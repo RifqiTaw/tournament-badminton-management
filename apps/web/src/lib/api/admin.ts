@@ -4,6 +4,7 @@ import {
   adminStageSchema,
   adminTeamSchema,
   adminTournamentDetailSchema,
+  tournamentViewersSchema,
   autoSchedulePlanSchema,
   bracketPreviewSchema,
   removeMatchesResponseSchema,
@@ -112,6 +113,15 @@ export const adminApi = {
           { auth: true },
         )
       ).data,
+    /** People with the tournament's public pages open right now. */
+    viewers: async (api: ApiClient, id: string) =>
+      (
+        await api.request(
+          `/admin/tournaments/${id}/viewers`,
+          tournamentViewersSchema,
+          { auth: true },
+        )
+      ).data.count,
     create: async (api: ApiClient, body: CreateTournamentRequest) =>
       (
         await api.request("/admin/tournaments", adminTournamentDetailSchema, {

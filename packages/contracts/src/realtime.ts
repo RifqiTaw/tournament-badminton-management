@@ -74,9 +74,30 @@ export const realtimeSubscriptionAckSchema = z.discriminatedUnion('ok', [
 
 export type RealtimeSubscriptionAck = z.infer<typeof realtimeSubscriptionAckSchema>;
 
+/**
+ * How many people have a tournament's public pages open right now: anonymous realtime
+ * connections following it, one per open tab. Signed-in screens (admins, referees, court
+ * monitors) are not counted. Pushed to every connection following the tournament.
+ */
+export const realtimeViewersSchema = z.object({
+  tournamentId: entityIdSchema,
+  count: z.number().int().nonnegative(),
+});
+export type RealtimeViewers = z.infer<typeof realtimeViewersSchema>;
+
+/** `GET /admin/tournaments/:id/viewers`. */
+export const tournamentViewersSchema = z.object({ count: z.number().int().nonnegative() });
+export type TournamentViewers = z.infer<typeof tournamentViewersSchema>;
+
+export const REALTIME_VIEWERS_EVENT = 'viewers:count' as const;
 export const REALTIME_CHANGE_EVENT = 'resource:changed' as const;
 export const REALTIME_SUBSCRIBE_EVENT = 'room:subscribe' as const;
 export const REALTIME_UNSUBSCRIBE_EVENT = 'room:unsubscribe' as const;
+
+/** The room of every connection following a tournament, whatever page it is on. */
+export function realtimeViewersRoomName(tournamentId: string): string {
+  return `viewers:${tournamentId}`;
+}
 
 export function realtimeRoomName(subscription: RealtimeSubscription): string {
   return `${subscription.scope.toLowerCase()}:${subscription.id}`;

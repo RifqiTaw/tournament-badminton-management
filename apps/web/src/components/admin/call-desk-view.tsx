@@ -1,5 +1,6 @@
 "use client";
 
+import { AdminViewerCount } from "@/components/viewer-count";
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
 import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, X } from "lucide-react";
 import Link from "next/link";
@@ -71,6 +72,7 @@ export function CallDeskView() {
         eyebrow="Operasional turnamen"
         title="Meja panggil"
         description="Panggil pertandingan ke lapangan. HP wasit di lapangan itu langsung menampilkannya."
+        {...(tournamentId ? { action: <AdminViewerCount tournamentId={tournamentId} /> } : {})}
       />
       {tournamentId ? (
         <Desk tournamentId={tournamentId} />

@@ -17,6 +17,8 @@ interface RealtimeContextValue {
   mode: 'socket' | 'polling';
   subscribe: (subscription: RealtimeSubscription, listener: (event: RealtimeChangeEvent) => void) => () => void;
   onReconnect: (listener: () => void) => () => void;
+  /** People with the tournament's public pages open (null: not known). */
+  onViewers: (tournamentId: string, listener: (count: number | null) => void) => () => void;
 }
 
 const RealtimeContext = createContext<RealtimeContextValue | null>(null);
@@ -55,6 +57,7 @@ export function RealtimeProvider({ children }: { children: ReactNode }) {
     mode,
     subscribe: (subscription, listener) => client.subscribe(subscription, listener),
     onReconnect: (listener) => client.onReconnect(listener),
+    onViewers: (tournamentId, listener) => client.onViewers(tournamentId, listener),
   }), [client, mode, status]);
 
   return <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>;
@@ -64,4 +67,9 @@ export function useRealtime(): RealtimeContextValue {
   const context = useContext(RealtimeContext);
   if (context === null) throw new Error('useRealtime must be used inside RealtimeProvider');
   return context;
+}
+
+/** The realtime context when there is one (a view also rendered outside the live app, e.g. in print). */
+export function useOptionalRealtime(): RealtimeContextValue | null {
+  return useContext(RealtimeContext);
 }

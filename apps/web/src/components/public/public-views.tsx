@@ -1,6 +1,7 @@
 import { resolveTimeZone } from "@tournament/contracts";
 import { RelayPanel } from "@/components/relay-panel";
 import { MatchClock } from "@/components/match-clock";
+import { PublicViewerCount } from "@/components/viewer-count";
 import type {
   BracketView,
   CategoryDetail,
@@ -326,7 +327,10 @@ export function TournamentHero({
               Kembali
             </Link>
           </Button>
-          <StatusBadge status={tournament.status} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PublicViewerCount tournamentId={tournament.id} />
+            <StatusBadge status={tournament.status} />
+          </div>
         </div>
         <h1 className="max-w-4xl break-words text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">
           {tournament.name}
@@ -661,7 +665,10 @@ export function CategoryHeader({
               {disciplineLabel[category.discipline]} · {formatText(category)}
             </p>
           </div>
-          <StatusBadge status={category.status} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PublicViewerCount tournamentId={tournament.id} />
+            <StatusBadge status={category.status} />
+          </div>
         </div>
       </div>
       <nav
@@ -1910,7 +1917,10 @@ export function MatchDetailView({
               · {court}
             </p>
           </div>
-          <StatusBadge status={match.status} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PublicViewerCount tournamentId={tournament.id} />
+            <StatusBadge status={match.status} />
+          </div>
         </div>
       </div>
       {match.kind === "RUBBER" && tie ? (
@@ -2275,7 +2285,10 @@ function TieDetailView({
               · {court}
             </p>
           </div>
-          <StatusBadge status={match.status} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PublicViewerCount tournamentId={tournament.id} />
+            <StatusBadge status={match.status} />
+          </div>
         </div>
       </div>
       <Card>
