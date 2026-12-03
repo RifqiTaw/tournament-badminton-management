@@ -22,7 +22,7 @@ import { toIsoString } from './context.js';
 import { readSnapshot } from './player-directory-service.js';
 import { fail } from './errors.js';
 import { writeAudit } from './persistence.js';
-import type { RegistrationService } from './registration-service.js';
+import { scheduledMatchesOf, type RegistrationService } from './registration-service.js';
 import { acceptsCategories, type TournamentService } from './tournament-service.js';
 
 type Queryable = Database | Transaction;
@@ -444,11 +444,16 @@ export function createTmsSyncService(
         handled.add(row.id);
         const owner = planFor(row.categoryId);
         const status = (await db.select({ status: tournamentCategories.status }).from(tournamentCategories).where(eq(tournamentCategories.id, row.categoryId)).limit(1))[0]?.status;
-        if (status !== 'DRAFT' && status !== 'REGISTRATION') {
-          const note = `${why}: ${label} — tidak dibatalkan karena undian sudah dilakukan.`;
+        const report = (note: string) => {
           if (owner === undefined) plan.warnings.push(note);
           else owner.differences.push(note);
           return false;
+        };
+        if (status !== 'DRAFT' && status !== 'REGISTRATION') return report(`${why}: ${label} — tidak dibatalkan karena undian sudah dilakukan.`);
+        // An imported schedule still names this team: cancelling would delete it under them.
+        const scheduled = row.teamId === null ? [] : await scheduledMatchesOf(db, row.teamId);
+        if (scheduled.length > 0) {
+          return report(`${why}: ${label} — tidak dibatalkan karena timnya masih ada di ${scheduled.length} partai jadwal (${scheduled.slice(0, 3).join(', ')}${scheduled.length > 3 ? ', …' : ''}). Hapus partai itu dulu (mis. "Hapus semua partai yang belum dimulai" di halaman kategori), lalu sinkronkan lagi.`);
         }
         await registrationService.setStatusIn(db, row.id, 'CANCELLED', actor, { reason: `${why} (sinkronisasi TMS)` }, requestId);
         touchedCategories.add(row.categoryId);

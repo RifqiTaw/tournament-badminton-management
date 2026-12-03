@@ -75,6 +75,19 @@ function domainMatch(row: typeof matches.$inferSelect, setRows: readonly never[]
   };
 }
 
+/**
+ * The not-yet-played matches a team is still scheduled in, named for the organiser
+ * ("GRADE C - Group 12 #2", or the round and number for a drawn match). Deleting the
+ * team would break them, so a cancellation has to wait until they are removed.
+ */
+export async function scheduledMatchesOf(db: Queryable, teamId: string): Promise<string[]> {
+  const rows = await db.select({ externalRef: matches.externalRef, roundLabel: matches.roundLabel, matchNumber: matches.matchNumber })
+    .from(matches)
+    .where(and(or(eq(matches.homeTeamId, teamId), eq(matches.awayTeamId, teamId)), ne(matches.kind, 'RUBBER')))
+    .orderBy(asc(matches.matchNumber));
+  return rows.map((row) => `${row.externalRef?.replace(/#[^#]*$/, '') ?? row.roundLabel} #${row.matchNumber}`);
+}
+
 export function createRegistrationService(context: ApplicationContext) {
   /**
    * A player takes one place in a category: refused up front, with the player's name,
@@ -356,6 +369,11 @@ export function createRegistrationService(context: ApplicationContext) {
       if (status === 'CANCELLED' && before.teamId !== null) {
         const played = await transaction.select({ value: count() }).from(matches).where(and(or(eq(matches.homeTeamId, before.teamId), eq(matches.awayTeamId, before.teamId)), inArray(matches.status, ['IN_PROGRESS', 'COMPLETED'])));
         if ((played[0]?.value ?? 0) > 0) fail('INVALID_TEAM_STATE', 'Pendaftaran tidak bisa dibatalkan setelah timnya bertanding');
+        // Cancelling deletes the team, which the schedule may still point at.
+        const scheduled = await scheduledMatchesOf(transaction, before.teamId);
+        if (scheduled.length > 0) {
+          fail('INVALID_TEAM_STATE', `Pendaftaran tidak bisa dibatalkan karena timnya masih ada di ${scheduled.length} partai jadwal (${scheduled.slice(0, 3).join(', ')}${scheduled.length > 3 ? ', …' : ''}). Hapus partai itu dulu, lalu coba lagi.`);
+        }
       }
       const changed = await transaction.update(registrations).set({
         status,

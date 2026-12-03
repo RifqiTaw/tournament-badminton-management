@@ -2455,6 +2455,33 @@ describe('TMS sync', () => {
     expect(names).toEqual(['Gung Yoga / Dewa', 'Tamzil / Bayu', 'Wira / Ezra']);
   });
 
+  it('keeps, and explains, a swapped pair whose team an imported schedule still names, instead of failing the whole preview', async () => {
+    const fixture = event();
+    fixture.registrations.push(registration(8, GRADE_B, [player(120, 'Bayu', 'player_1'), player(121, 'Dewa', 'player_2')]));
+    const tms = fakeTms([fixture]);
+    const { call } = await organiserWith(tms.client);
+    const plan = (await call('sync')).body.data;
+    const categoryId = plan.categories[0].categoryId as string;
+    const categoryTeams = await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId));
+    const tamzil = categoryTeams.find((team) => team.displayName === 'Tamzil / Gung Yoga')!;
+    const bayu = categoryTeams.find((team) => team.displayName === 'Bayu / Dewa')!;
+    // An order of play was imported for the category: Tamzil/Gung Yoga is scheduled.
+    const stageId = randomUUID();
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Jadwal impor', type: 'GROUP' });
+    await connection.db.insert(matches).values({ id: randomUUID(), tournamentId: plan.tournamentId, categoryId, stageId, roundNumber: 1, roundLabel: 'Grup 12 · Putaran 1', matchNumber: 2, homeTeamId: tamzil.id, awayTeamId: bayu.id, externalRef: 'GRADE B - Group 12#2', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+
+    (fixture.registrations[0] as { players: unknown[] }).players = [player(101, 'Tamzil', 'player_1'), player(120, 'Bayu', 'player_2')];
+    (fixture.registrations[5] as { players: unknown[] }).players = [player(102, 'Gung Yoga', 'player_1'), player(121, 'Dewa', 'player_2')];
+    const preview = await call('preview');
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.data.categories[0].differences.join(' ')).toContain('masih ada di 1 partai jadwal (GRADE B - Group 12 #2)');
+    const synced = await call('sync');
+    expect(synced.status, JSON.stringify(synced.body)).toBe(200);
+    // Both scheduled teams are kept; nothing was deleted under the schedule.
+    const after = (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).map((team) => team.id);
+    expect(after).toEqual(expect.arrayContaining([tamzil.id, bayu.id]));
+  });
+
   it('matches players across events by TMS id only, never by name', async () => {
     const first = event();
     const second: Fixture = { ...event(), id: 8, name: 'Race to Champions 2026', registrations: [
