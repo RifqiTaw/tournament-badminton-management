@@ -131,32 +131,11 @@ export function PublicMatchFilters({
     slug: slug || undefined,
   });
   // A fetched match only wins while it is newer than what the server rendered.
+  // The court comes along too: a match called to a court moves into that court's place.
   const entries = serverEntries.map((entry) => {
     const latest = live.matches[entry.id];
-    return latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest) } : entry;
+    return latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest), courtId: latest.courtId } : entry;
   });
-  // Only worth saying while something is being played.
-  const liveNotice = serverEntries.some((entry) => entry.status === "IN_PROGRESS") ? (
-    <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
-  ) : null;
-  const [query, setQuery] = useState("");
-  const [category, setCategory] = useState("all");
-  const [status, setStatus] = useState("all");
-  const [day, setDay] = useState("all");
-  const [view, setView] = useState<"list" | "grid">("list");
-  // The controls answer at once; the list follows in the background. A long schedule
-  // can take a moment to re-render on a phone, so say so instead of looking stuck.
-  const shownQuery = useDeferredValue(query);
-  const shownCategory = useDeferredValue(category);
-  const shownStatus = useDeferredValue(status);
-  const shownDay = useDeferredValue(day);
-  const shownView = useDeferredValue(view);
-  const filtering =
-    shownQuery !== query ||
-    shownCategory !== category ||
-    shownStatus !== status ||
-    shownDay !== day ||
-    shownView !== view;
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))
       ? new Intl.DateTimeFormat("en-CA", {
@@ -171,6 +150,40 @@ export function PublicMatchFilters({
   ].sort((a, b) =>
     a === "unscheduled" ? 1 : b === "unscheduled" ? -1 : a.localeCompare(b),
   );
+  // Visitors come for today's matches: open on today (in the tournament's time zone)
+  // when it has any, otherwise on every day.
+  const today = dayKey(new Date().toISOString());
+  const defaultDay = days.includes(today) ? today : "all";
+  // Within one time, the courts in their set order (Court 1 first), as the hall reads
+  // them; matches not called to a court yet come after, in order of play.
+  const courtOrder = new Map(courts.map((court, index) => [court.id, index]));
+  const byCourt = <T extends { courtId: string | null }>(list: T[]) =>
+    list
+      .map((entry, index) => ({ entry, index, court: entry.courtId === null ? Infinity : courtOrder.get(entry.courtId) ?? Infinity }))
+      .sort((a, b) => a.court - b.court || a.index - b.index)
+      .map(({ entry }) => entry);
+  // Only worth saying while something is being played.
+  const liveNotice = serverEntries.some((entry) => entry.status === "IN_PROGRESS") ? (
+    <LiveStatusNotice problem={live.problem} lastUpdated={live.lastUpdated} />
+  ) : null;
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [day, setDay] = useState(defaultDay);
+  const [view, setView] = useState<"list" | "grid">("list");
+  // The controls answer at once; the list follows in the background. A long schedule
+  // can take a moment to re-render on a phone, so say so instead of looking stuck.
+  const shownQuery = useDeferredValue(query);
+  const shownCategory = useDeferredValue(category);
+  const shownStatus = useDeferredValue(status);
+  const shownDay = useDeferredValue(day);
+  const shownView = useDeferredValue(view);
+  const filtering =
+    shownQuery !== query ||
+    shownCategory !== category ||
+    shownStatus !== status ||
+    shownDay !== day ||
+    shownView !== view;
   const dayLabel = (key: string) =>
     key === "unscheduled"
       ? "Belum dijadwalkan"
@@ -278,7 +291,7 @@ export function PublicMatchFilters({
               </>
             )}
           </p>
-          {query || category !== "all" || status !== "all" || day !== "all" ? (
+          {query || category !== "all" || status !== "all" || day !== defaultDay ? (
             <Button
               variant="ghost"
               size="sm"
@@ -287,7 +300,7 @@ export function PublicMatchFilters({
                 setQuery("");
                 setCategory("all");
                 setStatus("all");
-                setDay("all");
+                setDay(defaultDay);
               }}
             >
               Reset filter
@@ -354,9 +367,9 @@ export function PublicMatchFilters({
               </div>
               <div className="space-y-7">
                 {times.map((time) => {
-                  const matches = rows.filter(
+                  const matches = byCourt(rows.filter(
                     (entry) => timeLabel(entry.scheduledAt) === time,
-                  );
+                  ));
                   return (
                     <section
                       key={time}

@@ -145,6 +145,50 @@ describe('public tournament experience', () => {
     expect(matches[0].id).toBe('no-time');
   });
 
+  it('opens on today in the tournament time zone, and on every day when today has no matches', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      // 1 Oct 23:30 UTC is already 2 Oct 07:30 in Makassar.
+      vi.setSystemTime(new Date('2026-10-01T23:30:00Z'));
+      const nextDay: MatchSummary = { ...scheduled, id: 'next-day', scheduledAt: '2026-10-02T01:00:00Z' };
+      const { unmount } = render(<PublicMatches matches={[scheduled, nextDay]} teams={teams} courts={tournament.courts} slug={tournament.slug} timezone="Asia/Makassar" />);
+      expect(screen.getByLabelText('Hari pertandingan')).toHaveValue('2026-10-02');
+      expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop())).toEqual(['next-day']);
+      // "Reset filter" goes back to today, and "Semua hari" stays one choice away.
+      fireEvent.change(screen.getByLabelText('Hari pertandingan'), { target: { value: 'all' } });
+      expect(screen.getAllByRole('link', { name: 'Detail pertandingan' })).toHaveLength(2);
+      fireEvent.click(screen.getByRole('button', { name: 'Reset filter' }));
+      expect(screen.getByLabelText('Hari pertandingan')).toHaveValue('2026-10-02');
+      unmount();
+
+      vi.setSystemTime(new Date('2026-12-01T03:00:00Z'));
+      render(<PublicMatches matches={[scheduled, nextDay]} teams={teams} courts={tournament.courts} slug={tournament.slug} timezone="Asia/Makassar" />);
+      expect(screen.getByLabelText('Hari pertandingan')).toHaveValue('all');
+      expect(screen.queryByRole('button', { name: 'Reset filter' })).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lists the matches of one time by court order, Court 1 first, then those still waiting for a court', () => {
+    const courts = [
+      { id: 'court-1', name: 'Court 1', displayOrder: 0, status: 'AVAILABLE' as const },
+      { id: 'court-2', name: 'Court 2', displayOrder: 1, status: 'AVAILABLE' as const },
+      { id: 'court-3', name: 'Court 3', displayOrder: 2, status: 'AVAILABLE' as const },
+    ];
+    const at = '2026-10-01T08:00:00Z';
+    const matches: MatchSummary[] = [
+      { ...scheduled, id: 'waiting-first', courtId: null, scheduledAt: at },
+      { ...scheduled, id: 'on-court-3', courtId: 'court-3', scheduledAt: at },
+      { ...scheduled, id: 'waiting-second', courtId: null, scheduledAt: at },
+      { ...scheduled, id: 'on-court-1', courtId: 'court-1', scheduledAt: at },
+      { ...scheduled, id: 'on-court-2', courtId: 'court-2', scheduledAt: at },
+    ];
+    render(<PublicMatches matches={matches} teams={teams} courts={courts} slug={tournament.slug} timezone="Asia/Makassar" />);
+    expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop()))
+      .toEqual(['on-court-1', 'on-court-2', 'on-court-3', 'waiting-first', 'waiting-second']);
+  });
+
   it('combines category, local day and status filters across grid and list while retaining filters after refresh', () => {
     const other = { ...category, id: 'category-2', name: 'Mixed Doubles' };
     const live: MatchSummary = { ...scheduled, id: 'local-next-day', status: 'IN_PROGRESS', categoryId: other.id, scheduledAt: '2026-10-01T17:00:00Z' };
