@@ -546,6 +546,16 @@ export function Scoreboard({
               <LayoutGrid className="size-5" />
             </Link>
           ) : null}
+          {!embedded ? (
+            // A plain page for TV browsers this one does not run on (LG webOS and the like).
+            <a
+              href={`/monitor/tv?tournamentId=${tournamentId}&courtId=${courtId}`}
+              title="Versi ringan untuk browser TV (LG webOS, dll.)"
+              className="rounded-lg px-2 py-1 text-sm hover:bg-white/10"
+            >
+              Versi TV
+            </a>
+          ) : null}
           <span
             className={`inline-flex items-center gap-1.5 ${monitor.connected || monitor.sameDevice ? "text-emerald-400" : "text-amber-400"}`}
           >
