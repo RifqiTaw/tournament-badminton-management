@@ -8,12 +8,13 @@ html, body {
   margin: 0;
   padding: 0;
   height: 100%;
-  background: #020617;
+  background: #000000;
   color: #ffffff;
   font-family: Arial, Helvetica, sans-serif;
   overflow: hidden;
 }
 * { box-sizing: border-box; -webkit-box-sizing: border-box; }
+#monitor-tv { height: 100%; }
 a { color: #6ee7b7; }
 
 .screen {
@@ -27,15 +28,18 @@ a { color: #6ee7b7; }
 .header {
   display: -webkit-box; display: -webkit-flex; display: flex;
   -webkit-box-align: center; -webkit-align-items: center; align-items: center;
-  font-size: 1.7vw;
-  color: #cbd5e1;
+  font-size: 1.4vw;
+  color: #9ca3af;
   white-space: nowrap;
 }
-.header .court { font-weight: bold; color: #ffffff; font-size: 2.2vw; margin-right: 2vw; }
+.header .court { font-weight: bold; color: #ffffff; font-size: 3.6vw; margin-right: 2vw; text-transform: uppercase; }
 .header .info { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.header .clock { margin: 0 2vw; color: #e2e8f0; font-weight: bold; }
+.header .clock { margin: 0 2vw; color: #ffffff; font-weight: bold; font-size: 2.6vw; }
+/* "GIM 2", or "SELESAI" once the match is over. */
+.header .game { color: #fcd34d; font-weight: bold; font-size: 2.6vw; }
 .header .conn { color: #34d399; }
-.header .conn.bad { color: #fbbf24; }
+/* A connection problem must be seen from across the hall. */
+.header .conn.bad { color: #111827; background: #fbbf24; font-weight: bold; padding: 0.4vw 1vw; }
 
 /* The two sides. */
 .board {
@@ -44,41 +48,104 @@ a { color: #6ee7b7; }
   -webkit-box-orient: vertical; -webkit-flex-direction: column; flex-direction: column;
   -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
 }
+/*
+ * Broadcast-style rows: one line of names per pair in capitals, cut with "…" when
+ * too long; the club small under it; earlier games small; the points in a big box.
+ * Each side has its own colour (team 1 orange, team 2 green): its names and points
+ * in that colour on black, and the points box filled with it for the side that won
+ * the last rally.
+ */
 .side {
   display: -webkit-box; display: -webkit-flex; display: flex;
   -webkit-box-align: center; -webkit-align-items: center; align-items: center;
-  background: #111827;
-  border-radius: 1.2vw;
-  padding: 1vw 2.4vw;
-  margin: 0.8vw 0;
+  background: #0a0a0a;
+  border-top: 0.3vw solid #1f2937;
+  padding: 1.4vw 0 1.4vw 1.6vw;
 }
-.side.won { background: #065f46; }
+.side + .side { border-bottom: 0.3vw solid #1f2937; }
 .names { -webkit-box-flex: 1; -webkit-flex: 1; flex: 1; min-width: 0; overflow: hidden; }
-.name { font-size: 3.6vw; font-weight: bold; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.serve {
-  display: inline-block;
-  width: 2.4vw; height: 2.4vw;
-  margin-left: 1vw;
-  border-radius: 50%;
-  background: #fcd34d;
-  vertical-align: middle;
+/*
+ * The names share the space there really is: each player is a flex item that may
+ * shrink (min-width: 0) and is cut with "…" only when the pair does not fit, so a short
+ * name is never cut and a long one never hides its partner. A longer name gives up
+ * more room than a short one.
+ */
+.name {
+  display: -webkit-flex; display: flex;
+  max-width: 100%;
+  font-size: 3.6vw;
+  font-weight: bold;
+  line-height: 1.25;
+  color: #86efac;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
 }
-.club { font-size: 1.6vw; color: #94a3b8; margin-top: 0.3vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.games { font-size: 2.8vw; color: #94a3b8; margin: 0 2vw; white-space: nowrap; }
-.games span { display: inline-block; min-width: 3.2vw; text-align: center; }
-.points { font-size: 11vw; font-weight: bold; line-height: 1; min-width: 14vw; text-align: right; }
+.player {
+  -webkit-flex: 0 1 auto; flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sep { -webkit-flex: none; flex: none; white-space: pre; }
+.club {
+  font-size: 2vw;
+  color: #e5e7eb;
+  text-transform: uppercase;
+  margin-top: 0.4vw;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/*
+ * The earlier games' points, small and in the side's colour, at the top beside the
+ * points box (as broadcast boards show them): no box of their own.
+ */
+.games {
+  -webkit-align-self: flex-start; align-self: flex-start;
+  font-size: 2.4vw;
+  font-weight: bold;
+  margin: 0.4vw 1vw 0;
+  white-space: nowrap;
+}
+.games span { display: inline-block; min-width: 3.4vw; text-align: right; }
+.side.home .games { color: #fb923c; }
+.side.away .games { color: #4ade80; }
+.points {
+  font-size: 10vw;
+  font-weight: bold;
+  line-height: 1;
+  min-width: 17vw;
+  padding: 0.6vw 1vw;
+  text-align: center;
+  background: #000000;
+  border: 0.3vw solid #1f2937;
+}
 
-.status { text-align: center; font-size: 2vw; color: #cbd5e1; margin-top: 0.6vw; }
+/* Team 1: orange. Team 2: green. */
+.side.home .name, .side.home .points { color: #fb923c; }
+.side.away .name, .side.away .points { color: #4ade80; }
+/*
+ * The side that won the last rally: its names (just the names, not the row) and its
+ * points box filled with its colour, white text on it.
+ */
+/* A lit line hugs its names (inline-flex), still never wider than the space there is. */
+.side.on .name { display: -webkit-inline-flex; display: inline-flex; padding: 0 1vw; color: #ffffff; vertical-align: top; }
+.side.on .points { color: #ffffff; }
+.side.home.on .name, .side.home.on .points { background: #f97316; border-color: #f97316; }
+.side.away.on .name, .side.away.on .points { background: #16a34a; border-color: #16a34a; }
+
+.status { text-align: center; font-size: 1.8vw; color: #9ca3af; margin-top: 1vw; }
 .status.done { color: #fcd34d; font-weight: bold; }
 .stale { text-align: center; font-size: 1.5vw; color: #fcd34d; margin-top: 0.4vw; }
 .empty { text-align: center; font-size: 3vw; color: #cbd5e1; }
 
 /* Footer: the next match on this court. */
 .footer {
-  background: #111827;
-  border-radius: 1.2vw;
-  padding: 1.2vw 2vw;
-  font-size: 2.2vw;
+  background: #0a0a0a;
+  padding: 0.8vw 1.6vw;
+  font-size: 1.6vw;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

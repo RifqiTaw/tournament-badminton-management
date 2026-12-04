@@ -81,9 +81,44 @@ describe('TV court monitor', () => {
     expect([duration(65_000), duration(3_725_000)]).toEqual(['1:05', '1:02:05']);
   });
 
+  it('lights the points of the side that won the last rally, the game winner between games, and the match winner at the end', () => {
+    const { markedSide } = load(true) as MonitorTv & { markedSide: (match: unknown) => string | null };
+    const game = (homeScore: number, awayScore: number, status: string, extra: Record<string, unknown> = {}) => ({ setNumber: 1, homeScore, awayScore, status, winner: null, serviceState: null, ...extra });
+    expect(markedSide(detail('m', 'IN_PROGRESS', [game(0, 0, 'IN_PROGRESS', { serviceState: { side: 'HOME', playerIndex: 0 } })]))).toBeNull();
+    expect(markedSide(detail('m', 'IN_PROGRESS', [game(5, 7, 'IN_PROGRESS', { serviceState: { side: 'AWAY', playerIndex: 1 } })]))).toBe('away');
+    expect(markedSide(detail('m', 'IN_PROGRESS', [game(25, 20, 'COMPLETED', { winner: 'HOME' })]))).toBe('home');
+    expect(markedSide(detail('m', 'COMPLETED', [game(18, 25, 'COMPLETED', { winner: 'AWAY' })], { winnerTeamId: 'a' }))).toBe('away');
+  });
+
+  it('labels the game in the header', () => {
+    const { gameLabel } = load(true) as MonitorTv & { gameLabel: (match: unknown) => string };
+    const game = (setNumber: number, status: string) => ({ setNumber, homeScore: 0, awayScore: 0, status, winner: null, serviceState: null });
+    expect(gameLabel(detail('m', 'IN_PROGRESS', [game(1, 'IN_PROGRESS')]))).toBe('GIM 1');
+    expect(gameLabel(detail('m', 'IN_PROGRESS', [game(1, 'COMPLETED')]))).toBe('GIM 1 SELESAI');
+    expect(gameLabel(detail('m', 'COMPLETED', [game(1, 'COMPLETED'), game(2, 'COMPLETED')]))).toBe('SELESAI');
+  });
+
+  it('lets the names share the space there is, so a short name is never cut', () => {
+    // A lit line hugs its names; a fixed or percentage limit per player cut "CAPLAN".
+    expect(css).toMatch(/\.player\s*\{[^}]*flex:\s*0 1 auto[^}]*min-width:\s*0/);
+    expect(css).not.toMatch(/\.player\s*\{[^}]*max-width/);
+  });
+
+  it('writes names in capitals on one line, cut with an ellipsis when too long', () => {
+    expect(css).toMatch(/\.name\s*\{[^}]*text-transform:\s*uppercase[^}]*white-space:\s*nowrap/);
+    expect(css).toMatch(/\.player\s*\{[^}]*text-overflow:\s*ellipsis/);
+    // Team 1 orange, team 2 green: only the names and the points box of the side that won
+    // the last rally are filled with its colour, never the whole row.
+    expect(css).toMatch(/\.side\.home\.on \.name, \.side\.home\.on \.points\s*\{[^}]*background:\s*#f97316/);
+    expect(css).toMatch(/\.side\.away\.on \.name, \.side\.away\.on \.points\s*\{[^}]*background:\s*#16a34a/);
+    expect(css).not.toMatch(/\.side\.(home|away)\.on\s*\{/);
+  });
+
   describe('end to end against a fake server', () => {
     type Reply = { status: number; body: unknown };
     let routes: Record<string, Reply>;
+    /** Long polling: when set, the pulse is held until the test answers it. */
+    let pulse: ((url: string, respond: (reply: Reply) => void) => void) | null = null;
     let sent: { method: string; url: string; body: string | null; auth: string | null }[];
 
     class FakeXhr {
@@ -102,19 +137,24 @@ describe('TV court monitor', () => {
       getResponseHeader() { return null; }
       send(body: string | null) {
         sent.push({ method: this.method, url: this.url, body, auth: this.headers.authorization ?? null });
-        const reply = routes[`${this.method} ${this.url}`] ?? { status: 404, body: { error: { message: 'tidak ada' } } };
-        setTimeout(() => {
+        const respond = (reply: Reply) => setTimeout(() => {
           this.readyState = 4;
           this.status = reply.status;
           this.responseText = JSON.stringify(reply.body);
           this.onreadystatechange?.();
         }, 0);
+        if (this.url.startsWith('/api/v1/realtime/pulse') && pulse) {
+          pulse(this.url, respond);
+          return;
+        }
+        respond(routes[`${this.method} ${this.url}`] ?? { status: 404, body: { error: { message: 'tidak ada' } } });
       }
     }
 
     beforeEach(() => {
       vi.useFakeTimers();
       sent = [];
+      pulse = null;
       document.body.innerHTML = '<div id="monitor-tv"></div>';
       window.history.replaceState(null, '', '/monitor/tv?tournamentId=t1&courtId=court-1');
       vi.stubGlobal('XMLHttpRequest', FakeXhr);
@@ -154,20 +194,28 @@ describe('TV court monitor', () => {
 
       expect(JSON.parse(sent.find((call) => call.url === '/api/v1/auth/login')!.body!)).toEqual({ email: 'panitia@example.test', password: 'rahasia-panitia' });
       expect(sent.filter((call) => call.url.startsWith('/api/v1/scorer/')).every((call) => call.auth === 'Bearer token-1')).toBe(true);
-      expect(text()).toContain('Court 1');
-      expect(text()).toContain('Grade C · Grup 01 · Putaran 1 · #1');
-      expect(text()).toContain('Andi');
-      expect(text()).toContain('PB BRAVO');
-      expect(text()).toContain('Gim 2 · gim 1–0');
+      expect(document.querySelector('.court')!.textContent).toBe('Court 1');
+      // No category or round on the board: the court, the clock and the connection.
+      expect(document.querySelector('.header')!.textContent).not.toContain('Grup 01');
+      expect(document.querySelector('.clock')).not.toBeNull();
+      expect(document.querySelector('.conn')!.textContent).toBe('Tersambung');
+      // One line per pair, the club under it.
+      expect([...document.querySelectorAll('.name')].map((node) => node.textContent)).toEqual(['Andi / Budi', 'Candra / Dedi']);
+      expect([...document.querySelectorAll('.club')].map((node) => node.textContent)).toEqual(['PB ALFA', 'PB BRAVO']);
+      // The game in the header; games won beside each side's points, not under the board.
+      expect(document.querySelector('.game')!.textContent).toBe('GIM 2');
+      // No box of their own: earlier games' points small beside the points.
+      expect(document.querySelector('.won')).toBeNull();
+      expect(document.querySelector('.status')).toBeNull();
       expect(text()).toContain('Dipanggil · #1: Andi / Budi vs Candra / Dedi');
       const points = [...document.querySelectorAll('.points')].map((node) => node.textContent);
       expect(points).toEqual(['12', '9']);
       const games = [...document.querySelectorAll('.games')].map((node) => node.textContent);
       expect(games).toEqual(['25', '20']);
-      // The serving player is marked: away, second player.
-      const away = document.querySelectorAll('.side')[1]!;
-      expect(away.querySelectorAll('.name')[1]!.querySelector('.serve')).not.toBeNull();
-      expect(document.querySelectorAll('.serve')).toHaveLength(1);
+      // The side that won the last rally (the side serving, away) has its whole row lit;
+      // no single player is marked.
+      expect([...document.querySelectorAll('.side')].map((node) => node.className)).toEqual(['side home', 'side away on']);
+      expect(document.querySelector('.srv')).toBeNull();
     });
 
     it('starts straight away with a saved session, follows the score, and signs in again when the session ends', async () => {
@@ -181,12 +229,60 @@ describe('TV court monitor', () => {
       await vi.advanceTimersByTimeAsync(2600);
       expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['13', '9']);
 
+      // The server stops answering: the board says so, in place of "Tersambung".
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 503, body: {} };
+      await vi.advanceTimersByTimeAsync(5100);
+      expect(document.querySelector('.conn')!.className).toBe('conn bad');
+      expect(document.querySelector('.conn')!.textContent).toBe('Gangguan koneksi, mencoba lagi…');
+
       // The session is gone for good: the TV asks to sign in instead of showing old scores.
       routes['GET /api/v1/scorer/matches/m1'] = { status: 401, body: {} };
       routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 401, body: {} };
       routes['POST /api/v1/auth/refresh'] = { status: 401, body: {} };
       await vi.advanceTimersByTimeAsync(6000);
       expect(text()).toContain('Masuk dengan akun panitia atau wasit');
+    });
+
+    it('shows a point the moment the server reports it (long polling), with no extra read, and polls only as a safety net', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-3' } } } };
+      serve();
+      let held: ((reply: Reply) => void) | null = null;
+      const asked: string[] = [];
+      pulse = (url, respond) => {
+        asked.push(url);
+        // The first ask only learns where the feed stands; later ones wait for a change.
+        if (!url.includes('after=')) respond({ status: 200, body: { data: { boot: 'b1', seq: 0, reset: false, events: [] } } });
+        else held = respond;
+      };
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['12', '9']);
+      // The waiting ask names this court and the matches to follow.
+      const waiting = asked.at(-1)!;
+      expect(waiting).toContain('wait=20');
+      expect(waiting).toContain('courtId=court-1');
+      expect(decodeURIComponent(waiting)).toContain('matchIds=m1,m2');
+      const reads = () => sent.filter((call) => call.url === '/api/v1/scorer/matches/m1').length;
+      const readsBefore = reads();
+
+      // Home wins the rally: 13–9, home serving. The board follows at once from the event.
+      held!({ status: 200, body: { data: { boot: 'b1', seq: 1, reset: false, events: [{
+        version: 1, type: 'match.changed', tournamentId: 't1', categoryId: 'c1', matchId: 'm1', revision: 9, occurredAt: '2026-12-05T10:00:00.000Z',
+        score: { status: 'IN_PROGRESS', courtId: 'court-1', homeSetsWon: 1, awaySetsWon: 0, winnerTeamId: null, updatedAt: '2026-12-05T10:00:00.000Z', sets: [
+          { setNumber: 1, homeScore: 25, awayScore: 20, status: 'COMPLETED' },
+          { setNumber: 2, homeScore: 13, awayScore: 9, status: 'IN_PROGRESS', serviceState: { side: 'HOME', playerIndex: 0 } },
+        ] },
+      }] } } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['13', '9']);
+      expect([...document.querySelectorAll('.side')].map((node) => node.className)).toEqual(['side home on', 'side away']);
+      expect(reads()).toBe(readsBefore);
+      // It asked again straight away, from the new cursor.
+      expect(asked.at(-1)).toContain('after=1');
+
+      // While live updates flow, the match is re-read only as a rare safety net.
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(reads()).toBe(readsBefore);
     });
   });
 });

@@ -3508,6 +3508,54 @@ describe('realtime pulse (screens that ask instead of holding a connection)', ()
     expect((await request(pulseApp).get('/api/v1/realtime/pulse?after=3&boot=old-run').set(mine.headers)).body.data).toMatchObject({ reset: true, events: [] });
     expect((await request(pulseApp).get('/api/v1/realtime/pulse?after=abc').set(mine.headers)).status).toBe(400);
   });
+
+  it('holds an answer until a change of the asked tournament arrives (long polling), ignoring others', async () => {
+    const feed = createRealtimeFeed();
+    const pulseApp = createApp(createApplicationContext(config, connection.db, connection), { realtimeFeed: feed });
+    const mine = await owner('wait-mine');
+    const theirs = await owner('wait-theirs');
+    const boot = (await request(pulseApp).get('/api/v1/realtime/pulse').set(mine.headers)).body.data.boot as string;
+
+    const started = Date.now();
+    const pending = request(pulseApp).get(`/api/v1/realtime/pulse?after=0&boot=${boot}&wait=10&tournamentId=${mine.tournamentId}`).set(mine.headers).then((answer) => answer);
+    // Another tournament's change does not end the wait; this one's does, at once.
+    setTimeout(() => feed.push(changed(theirs.tournamentId)), 100);
+    setTimeout(() => feed.push(changed(mine.tournamentId)), 400);
+    const answer = await pending;
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.data).toMatchObject({ seq: 2, reset: false });
+    expect(answer.body.data.events.map((event: { tournamentId: string }) => event.tournamentId)).toEqual([mine.tournamentId]);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(350);
+    expect(Date.now() - started).toBeLessThan(3_000);
+
+    // Nothing comes: it answers empty at the end of the wait.
+    const quiet = Date.now();
+    const empty = await request(pulseApp).get(`/api/v1/realtime/pulse?after=2&boot=${boot}&wait=1`).set(mine.headers);
+    expect(empty.body.data).toMatchObject({ seq: 2, reset: false, events: [] });
+    expect(Date.now() - quiet).toBeGreaterThanOrEqual(900);
+    expect((await request(pulseApp).get(`/api/v1/realtime/pulse?after=2&boot=${boot}&wait=26`).set(mine.headers)).status).toBe(400);
+  });
+
+  it('wakes a court monitor only for its court and the matches it follows', async () => {
+    const feed = createRealtimeFeed();
+    const pulseApp = createApp(createApplicationContext(config, connection.db, connection), { realtimeFeed: feed });
+    const mine = await owner('court-mine');
+    const boot = (await request(pulseApp).get('/api/v1/realtime/pulse').set(mine.headers)).body.data.boot as string;
+    const scored = (matchId: string, courtId: string) => ({
+      version: 1 as const, type: 'match.changed' as const, tournamentId: mine.tournamentId, categoryId: randomUUID(), matchId, revision: 1, occurredAt: new Date().toISOString(),
+      score: { status: 'IN_PROGRESS' as const, courtId, homeSetsWon: 0, awaySetsWon: 0, winnerTeamId: null, updatedAt: new Date().toISOString(), sets: [] },
+    });
+    const [courtOne, courtTwo, followed] = [randomUUID(), randomUUID(), randomUUID()];
+    feed.push(scored(randomUUID(), courtTwo)); // another court: skipped
+    feed.push(scored(followed, courtTwo)); // moved away, but followed: kept
+    feed.push(scored(randomUUID(), courtOne)); // this court: kept
+    feed.push(changed(mine.tournamentId)); // not a match: kept
+    const answer = await request(pulseApp).get(`/api/v1/realtime/pulse?after=0&boot=${boot}&tournamentId=${mine.tournamentId}&courtId=${courtOne}&matchIds=${followed}`).set(mine.headers);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    expect(answer.body.data.seq).toBe(4);
+    expect(answer.body.data.events.map((event: { type: string; matchId?: string; score?: { courtId: string } }) => event.type === 'match.changed' ? (event.matchId === followed ? 'followed' : event.score?.courtId === courtOne ? 'court' : 'other') : 'tournament'))
+      .toEqual(['followed', 'court', 'tournament']);
+  });
 });
 
 describe('public live list', () => {

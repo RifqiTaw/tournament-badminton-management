@@ -13,8 +13,15 @@
   'use strict';
 
   var API = '/api/v1';
+  // Live updates: the server holds each ask until this court changes (long polling),
+  // so a point shows within a moment and a quiet court costs about three asks a minute.
+  var PULSE_WAIT_S = 20;
+  var PULSE_TIMEOUT_MS = 30000;
+  // Polling, as a safety net: rare while live updates flow, quick while they do not.
   var QUEUE_EVERY_MS = 5000;
   var SCORE_EVERY_MS = 2500;
+  var QUEUE_SAFETY_MS = 30000;
+  var SCORE_SAFETY_MS = 15000;
   var MAX_BACKOFF_MS = 15000;
   var STALE_MS = 60000;
 
@@ -86,13 +93,31 @@
     return live || sets[sets.length - 1];
   }
 
-  function statusLine(match) {
+  /**
+   * The side whose points box lights up: the side that won the last rally (in
+   * badminton, the side now serving); between games the game's winner; once the
+   * match is over, the match's winner. Null before the first rally.
+   */
+  function markedSide(match) {
+    if (match.status === 'COMPLETED') {
+      if (match.winnerTeamId && match.winnerTeamId === match.homeTeamId) return 'home';
+      if (match.winnerTeamId && match.winnerTeamId === match.awayTeamId) return 'away';
+      return null;
+    }
     var active = activeGame(match.sets);
-    var games = 'gim ' + match.homeSetsWon + '–' + match.awaySetsWon;
-    if (match.status === 'COMPLETED') return { text: 'Pertandingan selesai · ' + games, done: true };
-    if (active && active.status === 'COMPLETED') return { text: 'Gim ' + active.setNumber + ' selesai · ' + games, done: true };
-    if (active) return { text: 'Gim ' + active.setNumber + ' · ' + games, done: false };
-    return { text: 'Menunggu gim dimulai', done: false };
+    if (!active) return null;
+    if (active.status === 'COMPLETED') return active.winner === 'HOME' ? 'home' : active.winner === 'AWAY' ? 'away' : null;
+    if (active.homeScore + active.awayScore === 0) return null;
+    var service = active.serviceState;
+    return service && service.side === 'HOME' ? 'home' : service && service.side === 'AWAY' ? 'away' : null;
+  }
+
+  /** The header's game label: "GIM 2", "GIM 2 SELESAI" between games, "SELESAI" at the end. */
+  function gameLabel(match) {
+    if (match.status === 'COMPLETED') return 'SELESAI';
+    var active = activeGame(match.sets);
+    if (!active) return '';
+    return 'GIM ' + active.setNumber + (active.status === 'COMPLETED' ? ' SELESAI' : '');
   }
 
   function sideNames(match, side) {
@@ -107,14 +132,14 @@
   var refreshing = null; // callbacks waiting for one refresh in flight
   var clockSkew = 0; // server time minus TV time, from the Date header
 
-  function request(method, path, body, done) {
+  function request(method, path, body, done, timeoutMs) {
     var xhr = new XMLHttpRequest();
     xhr.open(method, API + path, true);
     xhr.setRequestHeader('Accept', 'application/json');
     if (body !== null) xhr.setRequestHeader('Content-Type', 'application/json');
     if (accessToken) xhr.setRequestHeader('Authorization', 'Bearer ' + accessToken);
     xhr.withCredentials = true;
-    xhr.timeout = 10000;
+    xhr.timeout = timeoutMs || 10000;
     xhr.onreadystatechange = function () {
       if (xhr.readyState !== 4) return;
       var server = Date.parse(xhr.getResponseHeader('Date') || '');
@@ -142,14 +167,14 @@
   }
 
   /** A signed-in GET: refreshes the token once on 401, then asks to sign in. */
-  function get(path, done) {
+  function get(path, done, timeoutMs) {
     request('GET', path, null, function (status, data) {
       if (status !== 401) { done(status, data); return; }
       refresh(function (ok) {
         if (!ok) { showLogin(null); return; }
-        request('GET', path, null, done);
+        request('GET', path, null, done, timeoutMs);
       });
-    });
+    }, timeoutMs);
   }
 
   // --------------------------------------------------------------- screens
@@ -236,29 +261,42 @@
   }
 
   // ----------------------------------------------------------- one court
-  var state = { tournamentId: null, courtId: null, courtName: null, timeZone: 'Asia/Makassar', queue: null, detail: null, shownId: null, lastUpdate: null, failures: 0 };
-  var timers = [];
+  var state = { tournamentId: null, courtId: null, courtName: null, timeZone: 'Asia/Makassar', queue: null, detail: null, shownId: null, lastUpdate: null, failures: 0, cursor: null, live: false, pulseFailures: 0 };
+  // One timer per job, so a job asked for early never runs twice in parallel.
+  var jobs = { queue: null, score: null, pulse: null, tick: null };
+  var busy = { queue: false, score: false };
+  var again = { queue: false, score: false };
   // Bumped on every (re)start, so answers to an older run's requests are dropped.
   var generation = 0;
 
   function stopPolling() {
     generation += 1;
-    for (var i = 0; i < timers.length; i += 1) clearTimeout(timers[i]);
-    timers = [];
+    for (var job in jobs) {
+      if (jobs.hasOwnProperty(job) && jobs[job]) { clearTimeout(jobs[job]); jobs[job] = null; }
+    }
+    busy.queue = busy.score = again.queue = again.score = false;
   }
 
-  function later(fn, ms) {
-    timers.push(setTimeout(fn, ms));
+  function schedule(job, fn, ms) {
+    if (jobs[job]) clearTimeout(jobs[job]);
+    jobs[job] = setTimeout(function () { jobs[job] = null; fn(); }, ms);
   }
 
   function backoff(base) {
     return Math.min(MAX_BACKOFF_MS, base * Math.pow(2, Math.min(state.failures, 3)));
   }
 
+  function queueEvery() { return state.live ? QUEUE_SAFETY_MS : backoff(QUEUE_EVERY_MS); }
+  function scoreEvery() { return state.live ? SCORE_SAFETY_MS : SCORE_EVERY_MS; }
+
+  /** Reads what plays on this court. Asked again while a read is out: once more after it. */
   function pollQueue() {
+    if (busy.queue) { again.queue = true; return; }
+    busy.queue = true;
     var run = generation;
     get('/scorer/tournaments/' + encodeURIComponent(state.tournamentId) + '/courts/' + encodeURIComponent(state.courtId) + '/queue', function (status, data) {
       if (run !== generation) return;
+      busy.queue = false;
       if (status === 200 && data && data.data) {
         state.queue = data.data;
         state.failures = 0;
@@ -269,35 +307,126 @@
         } else if (!model.shownId) {
           state.shownId = null;
         }
-        draw();
       } else {
         state.failures += 1;
-        draw();
       }
-      later(pollQueue, backoff(QUEUE_EVERY_MS));
+      draw();
+      if (again.queue) { again.queue = false; pollQueue(); return; }
+      schedule('queue', pollQueue, queueEvery());
     });
   }
 
-  var scoreTimer = null;
+  /** Reads the shown match in full (names, clubs, games). A finished one is read no more. */
   function pollScore() {
-    if (scoreTimer) { clearTimeout(scoreTimer); scoreTimer = null; }
     var id = state.shownId;
-    var run = generation;
     if (!id) return;
+    if (busy.score) { again.score = true; return; }
+    busy.score = true;
+    var run = generation;
     get('/scorer/matches/' + encodeURIComponent(id), function (status, data) {
       if (run !== generation) return;
+      busy.score = false;
       if (status === 200 && data && data.data && data.data.id === state.shownId) {
         var match = data.data;
         if (!state.detail || state.detail.id !== match.id || match.revision >= state.detail.revision) state.detail = match;
         state.lastUpdate = Date.now();
         draw();
       }
-      // A finished match keeps its result up without more reads.
+      if (again.score) { again.score = false; pollScore(); return; }
       if (state.shownId === id && !(state.detail && state.detail.id === id && state.detail.status === 'COMPLETED')) {
-        scoreTimer = setTimeout(pollScore, status === 200 ? SCORE_EVERY_MS : backoff(SCORE_EVERY_MS));
-        timers.push(scoreTimer);
+        schedule('score', pollScore, status === 200 ? scoreEvery() : backoff(SCORE_EVERY_MS));
       }
     });
+  }
+
+  /** Puts the score a change event carries straight on the board: no read needed. */
+  function applyScore(match, revision, score) {
+    match.revision = revision;
+    match.status = score.status;
+    match.homeSetsWon = score.homeSetsWon;
+    match.awaySetsWon = score.awaySetsWon;
+    match.winnerTeamId = score.winnerTeamId;
+    var sets = [];
+    for (var i = 0; i < score.sets.length; i += 1) {
+      var set = score.sets[i];
+      var winner = null;
+      if (set.status === 'COMPLETED') winner = set.homeScore > set.awayScore ? 'HOME' : set.awayScore > set.homeScore ? 'AWAY' : null;
+      sets.push({ setNumber: set.setNumber, homeScore: set.homeScore, awayScore: set.awayScore, status: set.status, winner: winner, serviceState: set.serviceState || null });
+    }
+    match.sets = sets;
+    if (score.status === 'COMPLETED' && !match.completedAt) match.completedAt = new Date(Date.now() + clockSkew).toISOString();
+  }
+
+  function inQueue(matchId) {
+    return !!(state.queue && first(state.queue, function (match) { return match.id === matchId; }));
+  }
+
+  /** Acts on the changes the server reported for this court. */
+  function onEvents(events) {
+    var redraw = false;
+    var readQueue = false;
+    var readScore = false;
+    for (var i = 0; i < events.length; i += 1) {
+      var event = events[i];
+      if (event.type !== 'match.changed') { readQueue = true; continue; }
+      var score = event.score;
+      var shown = state.detail && state.detail.id === event.matchId && event.matchId === state.shownId ? state.detail : null;
+      if (shown && score) {
+        if (event.revision > shown.revision) {
+          applyScore(shown, event.revision, score);
+          state.lastUpdate = Date.now();
+          redraw = true;
+        }
+        // Started, finished or moved: what plays on this court may change.
+        if (score.status !== 'IN_PROGRESS' || score.courtId !== state.courtId) readQueue = true;
+      } else if (event.matchId === state.shownId) {
+        readScore = true;
+      } else if ((score && score.courtId === state.courtId) || inQueue(event.matchId) || !score) {
+        readQueue = true;
+      }
+    }
+    if (redraw) draw();
+    if (readScore) pollScore();
+    if (readQueue) pollQueue();
+  }
+
+  /** The matches to hear about even once moved off this court: the one shown and the queue. */
+  function followedIds() {
+    var ids = [];
+    if (state.shownId) ids.push(state.shownId);
+    for (var i = 0; state.queue && i < state.queue.length && ids.length < 8; i += 1) {
+      if (state.queue[i].id !== state.shownId) ids.push(state.queue[i].id);
+    }
+    return ids.join(',');
+  }
+
+  /** Long polling: each answer comes when this court changes, or after PULSE_WAIT_S. */
+  function pulse() {
+    var run = generation;
+    var path = '/realtime/pulse?tournamentId=' + encodeURIComponent(state.tournamentId) + '&courtId=' + encodeURIComponent(state.courtId) + '&matchIds=' + encodeURIComponent(followedIds());
+    if (state.cursor) path += '&after=' + state.cursor.seq + '&boot=' + encodeURIComponent(state.cursor.boot) + '&wait=' + PULSE_WAIT_S;
+    get(path, function (status, data) {
+      if (run !== generation) return;
+      if (status === 200 && data && data.data) {
+        var answer = data.data;
+        var wasLive = state.live;
+        state.cursor = { boot: answer.boot, seq: answer.seq };
+        state.live = true;
+        state.pulseFailures = 0;
+        if (answer.reset) { pollQueue(); pollScore(); }
+        else onEvents(answer.events || []);
+        // Live again: the safety-net reads can slow down.
+        if (!wasLive) { schedule('queue', pollQueue, queueEvery()); if (state.shownId) schedule('score', pollScore, scoreEvery()); }
+        schedule('pulse', pulse, 0);
+        return;
+      }
+      // No live updates for now: poll quickly until they come back.
+      var wasLiveBefore = state.live;
+      state.live = false;
+      state.pulseFailures += 1;
+      if (wasLiveBefore) { pollQueue(); pollScore(); }
+      schedule('pulse', pulse, Math.min(30000, 2000 * Math.pow(2, Math.min(state.pulseFailures, 4))));
+    }, PULSE_TIMEOUT_MS);
   }
 
   function draw() {
@@ -309,8 +438,10 @@
     // Header.
     var header = el('div', 'header');
     var courtName = state.courtName || (shown && shown.context.court && shown.context.court.name) || (model.next && model.next.context.court && model.next.context.court.name) || 'Lapangan';
+    // The court, big; then only the match clock and the connection.
     header.appendChild(el('span', 'court', courtName));
-    header.appendChild(el('span', 'info', shown ? shown.context.category.name + ' · ' + shown.roundLabel + (shown.matchNumber ? ' · #' + shown.matchNumber : '') : ''));
+    header.appendChild(el('span', 'info'));
+    if (shown && shown.sets) header.appendChild(el('span', 'game', gameLabel(shown)));
     if (shown && shown.startedAt) {
       var end = shown.completedAt ? Date.parse(shown.completedAt) : Date.now() + clockSkew;
       header.appendChild(el('span', 'clock', duration(end - Date.parse(shown.startedAt))));
@@ -321,25 +452,27 @@
     // Board.
     var board = el('div', 'board');
     if (shown && model.hasScore) {
+      // Broadcast style, as on PBSI/Sirnas boards: one line per pair in capitals (each
+      // name cut when too long), the club under it, the earlier games' points small
+      // beside the points box. Each side has its own colour (team 1 orange, team 2
+      // green); the side that won the last rally has its names and points lit.
       var active = activeGame(shown.sets);
       var finished = shown.status === 'COMPLETED';
+      var marked = markedSide(shown);
       var sides = ['home', 'away'];
       for (var s = 0; s < sides.length; s += 1) {
         var side = sides[s];
-        var teamId = side === 'home' ? shown.homeTeamId : shown.awayTeamId;
-        var won = finished && shown.winnerTeamId && shown.winnerTeamId === teamId;
-        var row = el('div', won ? 'side won' : 'side');
+        var row = el('div', 'side ' + side + (marked === side ? ' on' : ''));
         var names = el('div', 'names');
         var list = sideNames(shown, side);
-        var hasPlayers = !!(shown.context.players && shown.context.players[side] && shown.context.players[side].length);
+        var line = el('div', 'name');
         for (var n = 0; n < list.length; n += 1) {
-          var line = el('div', 'name', list[n]);
-          var service = active && active.serviceState;
-          if (!finished && hasPlayers && service && service.side === side.toUpperCase() && service.playerIndex === n) line.appendChild(el('span', 'serve'));
-          names.appendChild(line);
+          if (n > 0) line.appendChild(el('span', 'sep', ' / '));
+          line.appendChild(el('span', 'player', list[n]));
         }
+        names.appendChild(line);
         var clubs = shown.context.clubs && shown.context.clubs[side];
-        if (clubs && clubs.length) names.appendChild(el('div', 'club', clubs.join(' · ')));
+        if (clubs && clubs.length) names.appendChild(el('div', 'club', clubs.join(' / ')));
         row.appendChild(names);
         var games = el('div', 'games');
         for (var g = 0; g < shown.sets.length; g += 1) {
@@ -350,8 +483,6 @@
         row.appendChild(el('div', 'points', active ? (side === 'home' ? active.homeScore : active.awayScore) : 0));
         board.appendChild(row);
       }
-      var line2 = statusLine(shown);
-      board.appendChild(el('p', line2.done ? 'status done' : 'status', line2.text));
       if (!finished && state.lastUpdate && Date.now() - state.lastUpdate > STALE_MS) {
         board.appendChild(el('p', 'stale', 'Skor terakhir masuk ' + Math.round((Date.now() - state.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'));
       }
@@ -370,7 +501,7 @@
       footer.appendChild(el('span', 'team', next.context.homeTeam ? next.context.homeTeam.displayName : 'Belum ditentukan'));
       footer.appendChild(el('span', 'muted', ' vs '));
       footer.appendChild(el('span', 'team', next.context.awayTeam ? next.context.awayTeam.displayName : 'Belum ditentukan'));
-      footer.appendChild(el('span', 'muted', ' · ' + next.context.category.name + (next.scheduledAt ? ' · ' + clockTime(next.scheduledAt, state.timeZone) : '')));
+      if (next.scheduledAt) footer.appendChild(el('span', 'muted', ' · ' + clockTime(next.scheduledAt, state.timeZone)));
     } else {
       footer.appendChild(el('span', 'muted', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
     }
@@ -397,16 +528,18 @@
     state.tournamentId = query('tournamentId');
     state.courtId = query('courtId');
     if (!state.courtId || !state.tournamentId) { showCourts(state.tournamentId); return; }
+    state.cursor = null;
+    state.live = false;
     showMessage('Menyambungkan ke lapangan…');
     loadCourtInfo();
     pollQueue();
+    pulse();
     // The match clock ticks every second.
-    var run = generation;
-    var tick = function () { if (run !== generation) return; if (state.shownId) draw(); timers.push(setTimeout(tick, 1000)); };
-    timers.push(setTimeout(tick, 1000));
+    var tick = function () { if (state.shownId) draw(); schedule('tick', tick, 1000); };
+    schedule('tick', tick, 1000);
   }
 
-  window.MonitorTv = { boardModel: boardModel, activeGame: activeGame, statusLine: statusLine, sideNames: sideNames, duration: duration };
+  window.MonitorTv = { boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
 
   if (window.MONITOR_TV_NO_START) return;
   root = document.getElementById('monitor-tv');

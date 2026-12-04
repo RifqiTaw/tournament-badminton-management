@@ -19,6 +19,27 @@ describe('realtime feed', () => {
     expect(feed.since(3, 'b1')).toMatchObject({ seq: 3, reset: false, events: [] });
   });
 
+  it('lets a screen wait for the next change, giving up at the timeout or when it goes away', async () => {
+    const feed = createRealtimeFeed({ boot: 'b1' });
+    const started = Date.now();
+    const woken = feed.waitForNext(5_000);
+    setTimeout(() => feed.push(event('t1')), 20);
+    await woken;
+    expect(Date.now() - started).toBeLessThan(1_000);
+
+    const timedOut = Date.now();
+    await feed.waitForNext(50);
+    expect(Date.now() - timedOut).toBeGreaterThanOrEqual(40);
+
+    const gone = new AbortController();
+    const aborted = feed.waitForNext(5_000, gone.signal);
+    gone.abort();
+    await aborted;
+    // Nobody is left waiting: a later push wakes no one and nothing leaks.
+    feed.push(event('t2'));
+    expect(feed.since(1, 'b1').events.map((entry) => entry.tournamentId)).toEqual(['t2']);
+  });
+
   it('tells a screen to reload when it may have missed events', () => {
     const feed = createRealtimeFeed({ boot: 'b1', capacity: 3 });
     for (const id of ['a', 'b', 'c', 'd', 'e']) feed.push(event(id));
