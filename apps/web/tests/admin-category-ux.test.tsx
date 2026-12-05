@@ -230,4 +230,37 @@ describe('imported (PBSI) categories', () => {
       knockout: expect.objectContaining({ roundOverrides: [{ roundNumber: 107, bestOf: configuration.scoring.bestOf }] }),
     })));
   });
+
+  it('flags per-round rules saved under bracket numbers (set before the import) and moves them onto the PBSI rounds', async () => {
+    // Saved as 1–5 before the import: 32 besar to final, 30 then 42 points.
+    const legacy = [1, 2, 3, 4, 5].map((roundNumber) => ({ roundNumber, bestOf: 1, pointsToWin: roundNumber <= 3 ? 30 : 42, winBy: 1, maxPoints: roundNumber <= 3 ? 30 : 42 }));
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue({ ...configuration, knockout: { ...configuration.knockout, roundOverrides: legacy } });
+    const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockImplementation(async (_api, _id, body) => body);
+    renderWithToasts(<ConfigurationEditor api={api} category={{ ...category, formatChosen: false, scheduleSource: 'IMPORT', configurationLockedSections: ['groupStage', 'qualification', 'knockout', 'draw'] }} />);
+
+    const alert = await screen.findByText('5 aturan belum berlaku untuk jadwal impor');
+    const box = alert.closest('[role="alert"]') as HTMLElement;
+    expect(box).toHaveTextContent('Babak 1 → 32 besar, Babak 2 → 16 besar, Babak 3 → Perempat final, Babak 4 → Semifinal, Babak 5 → Final & perebutan juara 3');
+    fireEvent.click(within(box).getByRole('button', { name: 'Sesuaikan ke babak impor' }));
+    expect(screen.queryByText('5 aturan belum berlaku untuk jadwal impor')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan pengaturan' }));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({
+      knockout: expect.objectContaining({ roundOverrides: legacy.map((row) => ({ ...row, roundNumber: row.roundNumber + 102 })) }),
+    })));
+  });
+});
+
+describe('moving per-round rules onto imported rounds', () => {
+  it('counts back from the final, keeps rules already on imported rounds, and drops what falls before the first', async () => {
+    const { toImportedRounds, legacyRoundOverrides } = await import('@/lib/imported-rounds');
+    // 16 besar to final (Grade E): 1–4 → 104–107.
+    expect(toImportedRounds([1, 2, 3, 4].map((roundNumber) => ({ roundNumber, pointsToWin: 30 }))).map((row) => row.roundNumber)).toEqual([104, 105, 106, 107]);
+    // A rule already on the final wins over the moved one; nothing moves below 101.
+    expect(toImportedRounds([{ roundNumber: 107, pointsToWin: 42 }, { roundNumber: 2, pointsToWin: 21 }, { roundNumber: 1, pointsToWin: 30 }])).toEqual([
+      { roundNumber: 106, pointsToWin: 30 },
+      { roundNumber: 107, pointsToWin: 42 },
+    ]);
+    expect(legacyRoundOverrides([{ roundNumber: 103 }, { roundNumber: 107 }])).toEqual([]);
+    expect(toImportedRounds([{ roundNumber: 103, pointsToWin: 30 }])).toEqual([{ roundNumber: 103, pointsToWin: 30 }]);
+  });
 });

@@ -47,6 +47,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
 import type { ApiClient } from "@/lib/api/client";
+import { importedRoundsPlan, legacyRoundOverrides, toImportedRounds } from "@/lib/imported-rounds";
 import {
   competitionFormatLabel,
   competitionFormatOf,
@@ -795,6 +796,28 @@ export function ConfigurationEditor({
               description="Babak gugur di file PBSI yang aturannya berbeda dari penilaian di atas, misalnya Semifinal dan Final best of 3. Putaran grup selalu memakai penilaian di atas."
               locked={false}
             >
+              {legacyRoundOverrides(knockout.roundOverrides).length > 0 ? (
+                // Rules saved under the app's bracket numbers (set before the import) never
+                // reach an imported round: say so, and move them in one click.
+                <div role="alert" className="space-y-2 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+                  <p className="font-semibold">
+                    {legacyRoundOverrides(knockout.roundOverrides).length} aturan belum berlaku untuk jadwal impor
+                  </p>
+                  <p>
+                    Aturan ini tersimpan dengan nomor babak bagan aplikasi (babak 1, 2, …), mungkin diisi sebelum jadwal
+                    diimpor. Babak di file PBSI tidak memakai nomor itu, jadi babak gugur masih memakai penilaian di atas.
+                    Sesuaikan dihitung dari final: {importedRoundsPlan(knockout.roundOverrides)}.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => update("knockout", { ...knockout, roundOverrides: toImportedRounds(knockout.roundOverrides) })}
+                  >
+                    Sesuaikan ke babak impor
+                  </Button>
+                  <p className="text-xs text-amber-900">Setelah disesuaikan, simpan pengaturan agar berlaku.</p>
+                </div>
+              ) : null}
               <RoundOverridesEditor
                 overrides={knockout.roundOverrides}
                 defaults={scoring}
