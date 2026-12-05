@@ -20,7 +20,7 @@ import { tmsPlayerSchema, tmsRegistrationSchema, type TmsClient, type TmsEvent, 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoString } from './context.js';
 import { readSnapshot } from './player-directory-service.js';
-import { fail } from './errors.js';
+import { ApplicationError, fail } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { scheduledMatchesOf, type RegistrationService } from './registration-service.js';
 import { acceptsCategories, type TournamentService } from './tournament-service.js';
@@ -464,6 +464,27 @@ export function createTmsSyncService(
       const samePairIn = (row: RegistrationRow, categoryId: string, playerIds: readonly string[]) =>
         row.categoryId === categoryId
         && [row.playerOneId, row.playerTwoId].filter((id): id is string => id !== null).sort().join() === [...playerIds].sort().join();
+      /**
+       * A partner changed in TMS while the team is already in the schedule (an imported
+       * order of play) and has finished no match: the new players take the team's place,
+       * so its matches stay (one being played goes on) and simply show the new pair.
+       * Otherwise (no schedule, a match finished, a new player taken elsewhere) the usual
+       * withdraw-and-add runs.
+       */
+      const replaceInPlace = async (row: RegistrationRow, desired: DesiredRegistration, categoryId: string) => {
+        if (row.teamId === null || (await scheduledMatchesOf(db, row.teamId)).length === 0) return false;
+        try {
+          const updated = await registrationService.replacePlayersIn(db, row.id, playerIdsOf(desired), { teamDisplayName: desired.teamName?.slice(0, 200) ?? null }, actor, requestId);
+          linked.set(desired.externalId, updated);
+          touchedCategories.add(categoryId);
+          planFor(categoryId)?.differences.push(`Pemain diganti di TMS: sekarang ${pairLabel(desired.players)} — tim dan jadwalnya tetap.`);
+          return true;
+        } catch (error) {
+          // Refused before any write (played already, or a player taken): fall back.
+          if (error instanceof ApplicationError) return false;
+          throw error;
+        }
+      };
       const confirm = async (registrationId: string, desired: DesiredRegistration) => {
         await registrationService.confirmIn(db, registrationId, { ...(desired.teamName === null ? {} : { teamDisplayName: desired.teamName.slice(0, 200) }), clubName: desired.clubName }, actor, requestId);
       };
@@ -477,6 +498,7 @@ export function createTmsSyncService(
         if (category === undefined || existing === undefined || !isActive(existing)) continue;
         if (samePairIn(existing, category.id, playerIdsOf(desired))) continue;
         if (planFor(category.id)?.action === 'LOCKED') continue; // reported in pass 2
+        if (await replaceInPlace(existing, desired, category.id)) continue;
         await cancel(existing, 'Diubah di TMS', pairLabel(desired.players));
       }
       for (const [externalId, row] of linked) {

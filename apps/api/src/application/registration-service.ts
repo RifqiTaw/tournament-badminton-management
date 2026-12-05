@@ -392,6 +392,48 @@ export function createRegistrationService(context: ApplicationContext) {
       return after;
     },
 
+    /**
+     * Puts other players on a pair's registration in place, keeping its team: a partner
+     * replaced while the team is named in the schedule. The team's matches stay as they
+     * are (one being played goes on with its score) and now show the new pair. Refused
+     * once the team has finished a match (that result belongs to the pair that played
+     * it), and when a new player is already registered in the category. Inside the caller's transaction; checks run
+     * before any write, so a refusal leaves the transaction usable.
+     */
+    async replacePlayersIn(transaction: Transaction, id: string, playerIds: readonly string[], options: { teamDisplayName?: string | null }, actor: Principal, requestId?: string) {
+      const locked = await transaction.select().from(registrations).where(eq(registrations.id, id)).for('update');
+      const before = locked[0];
+      if (before === undefined) fail('NOT_FOUND', 'Pendaftaran tidak ditemukan');
+      if (!['PENDING', 'CONFIRMED', 'WAITLISTED'].includes(before.status)) fail('INVALID_STATE_TRANSITION', 'Pendaftaran ini tidak aktif');
+      if (playerIds.length < 1 || playerIds.length > 2 || new Set(playerIds).size !== playerIds.length) fail('VALIDATION_FAILED', 'Pasangan harus berisi satu atau dua pemain yang berbeda');
+      if (before.teamId !== null) {
+        // A match being played now may go on: the new player is usually already on court
+        // and the names simply catch up. A finished one belongs to the pair that played it.
+        const finished = await transaction.select({ value: count() }).from(matches).where(and(or(eq(matches.homeTeamId, before.teamId), eq(matches.awayTeamId, before.teamId)), eq(matches.status, 'COMPLETED')));
+        if ((finished[0]?.value ?? 0) > 0) fail('INVALID_TEAM_STATE', 'Pemain tidak bisa diganti setelah timnya menyelesaikan pertandingan');
+      }
+      await assertPlayersFree(transaction, before.categoryId, playerIds, id);
+      const snapshots = await captureSnapshots(transaction, playerIds, 'REFRESH');
+      const changed = await transaction.update(registrations).set({
+        playerOneId: playerIds[0]!,
+        playerTwoId: playerIds[1] ?? null,
+        playerOneSnapshot: snapshots[0],
+        playerTwoSnapshot: snapshots[1] ?? null,
+      }).where(eq(registrations.id, id)).returning();
+      const after = changed[0];
+      if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui pendaftaran');
+      if (before.teamId !== null) {
+        await transaction.delete(teamMembers).where(eq(teamMembers.teamId, before.teamId));
+        await transaction.insert(teamMembers).values(playerIds.map((playerId, index) => ({ id: context.id(), teamId: before.teamId!, categoryId: before.categoryId, playerId, position: index + 1, snapshot: snapshots[index] })));
+        const displayName = options.teamDisplayName ?? snapshots.map((snapshot) => snapshot.displayName ?? snapshot.fullName).join(' / ');
+        await transaction.update(teams).set({ displayName, updatedAt: context.now().toISOString() }).where(eq(teams.id, before.teamId));
+      }
+      const category = (await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, before.categoryId)))[0];
+      if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
+      await writeAudit(context, transaction, actor, { action: 'UPDATE', entityType: 'REGISTRATION', entityId: id, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, reason: 'Pemain diganti, tim dan jadwalnya tetap', requestId });
+      return after;
+    },
+
     listTeams: teamDtos,
 
     /**

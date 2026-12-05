@@ -2482,6 +2482,57 @@ describe('TMS sync', () => {
     expect(after).toEqual(expect.arrayContaining([tamzil.id, bayu.id]));
   });
 
+  it('puts a replaced partner into the same team while it is scheduled and has finished no match, keeping its matches', async () => {
+    const fixture = event();
+    fixture.registrations.push(registration(8, GRADE_B, [player(120, 'Bayu', 'player_1'), player(121, 'Dewa', 'player_2')]));
+    const tms = fakeTms([fixture]);
+    const { call } = await organiserWith(tms.client);
+    const plan = (await call('sync')).body.data;
+    const categoryId = plan.categories[0].categoryId as string;
+    const tamzil = (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).find((team) => team.displayName === 'Tamzil / Gung Yoga')!;
+    const bayu = (await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).find((team) => team.displayName === 'Bayu / Dewa')!;
+    const stageId = randomUUID();
+    const matchId = randomUUID();
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Jadwal impor', type: 'GROUP' });
+    await connection.db.insert(matches).values({ id: matchId, tournamentId: plan.tournamentId, categoryId, stageId, roundNumber: 1, roundLabel: 'Grup 8 · Putaran 1', matchNumber: 2, homeTeamId: tamzil.id, awayTeamId: bayu.id, externalRef: 'GRADE B - Group 8#2', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+
+    // Gung Yoga is replaced by a new player in TMS.
+    (fixture.registrations[0] as { players: unknown[] }).players = [player(101, 'Tamzil', 'player_1'), player(130, 'Vivi Novianti', 'player_2')];
+    const preview = await call('preview');
+    expect(preview.status, JSON.stringify(preview.body)).toBe(200);
+    expect(preview.body.data.categories[0].differences.join(' ')).toContain('Pemain diganti di TMS: sekarang Tamzil / Vivi Novianti — tim dan jadwalnya tetap.');
+    expect(preview.body.data.skipped.map((entry: { registrationId: number }) => entry.registrationId)).not.toContain(1);
+    // The preview wrote nothing.
+    expect((await connection.db.select().from(teams).where(eq(teams.id, tamzil.id)))[0]!.displayName).toBe('Tamzil / Gung Yoga');
+
+    expect((await call('sync')).status).toBe(200);
+    const [team] = await connection.db.select().from(teams).where(eq(teams.id, tamzil.id));
+    expect(team).toMatchObject({ id: tamzil.id, displayName: 'Tamzil / Vivi Novianti', status: 'ACTIVE' });
+    const memberNames = (await connection.db.select({ name: players.fullName }).from(teamMembers).innerJoin(players, eq(players.id, teamMembers.playerId)).where(eq(teamMembers.teamId, tamzil.id))).map((row) => row.name).sort();
+    expect(memberNames).toEqual(['Tamzil', 'Vivi Novianti']);
+    // The scheduled match is untouched and now shows the new pair through the same team.
+    expect((await connection.db.select().from(matches).where(eq(matches.id, matchId)))[0]).toMatchObject({ homeTeamId: tamzil.id, awayTeamId: bayu.id });
+    // No second team: the registration itself carries the new players.
+    expect((await connection.db.select().from(teams).where(eq(teams.categoryId, categoryId))).filter((row) => row.displayName.includes('Tamzil'))).toHaveLength(1);
+    // A second sync finds nothing more to do.
+    const again = (await call('sync')).body.data.categories[0];
+    expect(again.differences.join(' ')).not.toContain('Pemain diganti');
+
+    // A match being played now goes on: the new partner (usually already on court) is
+    // put in while it runs, and the match keeps its score.
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: new Date().toISOString(), homeSetsWon: 1 }).where(eq(matches.id, matchId));
+    (fixture.registrations[0] as { players: unknown[] }).players = [player(101, 'Tamzil', 'player_1'), player(131, 'Ari', 'player_2')];
+    expect((await call('sync')).body.data.categories[0].differences.join(' ')).toContain('sekarang Tamzil / Ari — tim dan jadwalnya tetap.');
+    expect((await connection.db.select().from(matches).where(eq(matches.id, matchId)))[0]).toMatchObject({ status: 'IN_PROGRESS', homeSetsWon: 1, homeTeamId: tamzil.id });
+
+    // Once the team has finished a match, a later change is not applied in place.
+    await connection.db.update(matches).set({ status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: tamzil.id, completedAt: new Date(Date.now() + 1_000).toISOString() }).where(eq(matches.id, matchId));
+    (fixture.registrations[0] as { players: unknown[] }).players = [player(101, 'Tamzil', 'player_1'), player(132, 'Komang', 'player_2')];
+    const late = (await call('preview')).body.data.categories[0];
+    expect(late.differences.join(' ')).not.toContain('sekarang Tamzil / Komang — tim dan jadwalnya tetap');
+    expect(late.differences.join(' ')).toContain('tidak dibatalkan karena timnya masih ada di 1 partai jadwal');
+  });
+
   it('matches players across events by TMS id only, never by name', async () => {
     const first = event();
     const second: Fixture = { ...event(), id: 8, name: 'Race to Champions 2026', registrations: [
