@@ -12,7 +12,7 @@ const css = readFileSync(join(__dirname, '../public/monitor-tv/style.css'), 'utf
 const withoutComments = (source: string) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 interface MonitorTv {
-  boardModel: (queue: unknown[], detail: unknown, previousId: string | null) => { shownId: string | null; shown: { id: string } | null; next: { id: string } | null };
+  boardModel: (queue: unknown[], detail: unknown) => { shownId: string | null; shown: { id: string } | null; next: { id: string } | null };
   duration: (ms: number) => string;
 }
 
@@ -66,18 +66,20 @@ describe('TV court monitor', () => {
     expect(html).not.toContain('_next');
   });
 
-  it('shows the live match, keeps a finished result up until the next starts, and names what is next', () => {
+  it('shows the live match, turns to what is next the moment it ends (whichever news comes first), and names what is next', () => {
     const { boardModel, duration } = load(true);
     const live = summary('m1', 'IN_PROGRESS');
     const called = summary('m2', 'READY', { calledAt: '2026-12-04T08:00:00.000Z' });
-    expect(boardModel([live, called], null, null)).toMatchObject({ shownId: 'm1', shown: { id: 'm1' }, next: { id: 'm2' } });
+    expect(boardModel([live, called], null)).toMatchObject({ shownId: 'm1', shown: { id: 'm1' }, next: { id: 'm2' } });
     const finished = detail('m1', 'COMPLETED', []);
-    // The finished match left the queue: its result stays up.
-    expect(boardModel([called], finished, 'm1')).toMatchObject({ shownId: 'm1', shown: { id: 'm1' }, next: { id: 'm2' } });
+    // The final score is in while the queue still lists it as playing: it is over.
+    expect(boardModel([live, called], finished)).toMatchObject({ shownId: null, shown: null, next: { id: 'm2' } });
+    // The queue no longer lists it: the same.
+    expect(boardModel([called], finished)).toMatchObject({ shownId: null, shown: null, next: { id: 'm2' } });
     // The next one started: it takes over.
-    expect(boardModel([summary('m2', 'IN_PROGRESS')], finished, 'm1')).toMatchObject({ shownId: 'm2', next: null });
+    expect(boardModel([summary('m2', 'IN_PROGRESS')], finished)).toMatchObject({ shownId: 'm2', next: null });
     // Nothing on court.
-    expect(boardModel([], null, null)).toMatchObject({ shownId: null, shown: null, next: null });
+    expect(boardModel([], null)).toMatchObject({ shownId: null, shown: null, next: null });
     expect([duration(65_000), duration(3_725_000)]).toEqual(['1:05', '1:02:05']);
   });
 
@@ -110,10 +112,14 @@ describe('TV court monitor', () => {
     expect(height('.points')).toBe('16');
     expect(height('.names')).toBe('16');
     expect(height('.club')).toBe('4');
-    // The names fill the 12vw above the club, always on one line (never on a second line);
-    // too long, they are narrowed, then made smaller down to a floor, then cut.
-    expect(script).toContain('var NAME_SLOT_VW = 12;');
-    expect(script).toContain('var size = (NAME_SLOT_VW * vw) / NAME_LINE;');
+    // Every name the same size, on one line in the 12vw above the club, narrowed the same
+    // way, and cut by the space there is: nothing is measured or depends on its length.
+    const name = /(?:^|\n)\.name\s*\{([^}]*)\}/.exec(css)![1]!;
+    expect(name).toMatch(/font-size:\s*10\.4vw/);
+    expect(name).toMatch(/transform:\s*scaleX\(0\.6\)/);
+    expect(name).toMatch(/max-width:\s*166\.667%/);
+    expect(10.4 * 1.05 + 2 * 0.54).toBeCloseTo(12, 1);
+    expect(script).not.toContain('fitNames');
     expect(css).not.toMatch(/\.name\.two/);
     // Earlier games' points as large as the live points.
     expect(/(?:^|\n)\.games\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]).toBe(/(?:^|\n)\.points\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]);
@@ -298,6 +304,36 @@ describe('TV court monitor', () => {
       // While live updates flow, the match is re-read only as a rare safety net.
       await vi.advanceTimersByTimeAsync(10_000);
       expect(reads()).toBe(readsBefore);
+    });
+
+    it('turns to "Menunggu pertandingan selanjutnya" the moment a match ends, without waiting for the next one to start', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-4' } } } };
+      serve();
+      let held: ((reply: Reply) => void) | null = null;
+      pulse = (url, respond) => {
+        if (!url.includes('after=')) respond({ status: 200, body: { data: { boot: 'b1', seq: 0, reset: false, events: [] } } });
+        else held = respond;
+      };
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      expect(document.querySelectorAll('.points')).toHaveLength(2);
+
+      // The last rally: the match is over. The queue has not been read again yet (and
+      // still lists it as playing), and the next match has not started.
+      held!({ status: 200, body: { data: { boot: 'b1', seq: 1, reset: false, events: [{
+        version: 1, type: 'match.changed', tournamentId: 't1', categoryId: 'c1', matchId: 'm1', revision: 10, occurredAt: '2026-12-05T10:00:00.000Z',
+        score: { status: 'COMPLETED', courtId: 'court-1', homeSetsWon: 2, awaySetsWon: 0, winnerTeamId: 'h', updatedAt: '2026-12-05T10:00:00.000Z', sets: [
+          { setNumber: 1, homeScore: 25, awayScore: 20, status: 'COMPLETED' },
+          { setNumber: 2, homeScore: 25, awayScore: 9, status: 'COMPLETED' },
+        ] },
+      }] } } });
+      await vi.advanceTimersByTimeAsync(10);
+      expect(document.querySelector('.points')).toBeNull();
+      expect(document.querySelector('.waiting')!.textContent).toBe('Menunggu pertandingan selanjutnya');
+      // The match called next, large: label and both pairs.
+      expect(document.querySelector('.waiting-label')!.textContent).toBe('Dipanggil · #1');
+      expect([...document.querySelectorAll('.waiting-team')].map((node) => node.textContent)).toEqual(['Andi / Budi', 'Candra / Dedi']);
+      expect(document.querySelector('.footer')).toBeNull();
     });
   });
 });

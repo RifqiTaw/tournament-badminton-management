@@ -69,14 +69,16 @@
 
   // ------------------------------------------------------------- the board
   /**
-   * What the board shows, from the court's queue, the last match detail read, and
-   * the match shown before. The match on court stays up with its result once it is
-   * over, until the next one starts. Pure: no DOM, no network.
+   * What the board shows, from the court's queue and the last match detail read: the
+   * match being played on the court. Once it is over the board turns at once to the
+   * next match (whichever of the queue or the final score is heard of first), so it
+   * never lingers on a finished one. Pure: no DOM, no network.
    */
-  function boardModel(queue, detail, previousId) {
-    var playing = first(queue, function (match) { return match.status === 'IN_PROGRESS'; });
+  function boardModel(queue, detail) {
+    // A match the queue still lists as playing but whose final score is in is over.
+    var over = function (match) { return !!(detail && detail.id === match.id && detail.status !== 'IN_PROGRESS'); };
+    var playing = first(queue, function (match) { return match.status === 'IN_PROGRESS' && !over(match); });
     var shownId = playing ? playing.id : null;
-    if (!shownId && previousId && detail && detail.id === previousId && detail.status === 'COMPLETED') shownId = previousId;
     var shown = null;
     if (shownId) {
       if (detail && detail.id === shownId) shown = detail;
@@ -300,7 +302,7 @@
       if (status === 200 && data && data.data) {
         state.queue = data.data;
         state.failures = 0;
-        var model = boardModel(state.queue, state.detail, state.shownId);
+        var model = boardModel(state.queue, state.detail);
         if (model.shownId && model.shownId !== state.shownId) {
           state.shownId = model.shownId;
           pollScore();
@@ -431,7 +433,7 @@
 
   function draw() {
     if (state.queue === null) { showMessage('Menyambungkan ke lapangan…'); return; }
-    var model = boardModel(state.queue, state.detail, state.shownId);
+    var model = boardModel(state.queue, state.detail);
     var shown = model.shown;
     var screen = el('div', 'screen');
 
@@ -489,9 +491,20 @@
     } else if (shown) {
       board.appendChild(el('p', 'empty', 'Memuat skor…'));
     } else {
-      board.appendChild(el('p', 'empty', 'Belum ada pertandingan berlangsung di lapangan ini'));
+      // Nothing on court (also right after a match ends): what comes next, large.
+      board.appendChild(el('p', 'waiting', 'Menunggu pertandingan selanjutnya'));
+      var coming = model.next;
+      if (coming) {
+        board.appendChild(el('p', 'waiting-label', (coming.calledAt ? 'Dipanggil' : 'Berikutnya') + (coming.matchNumber ? ' · #' + coming.matchNumber : '') + (coming.scheduledAt ? ' · ' + clockTime(coming.scheduledAt, state.timeZone) : '')));
+        board.appendChild(el('p', 'waiting-team home', coming.context.homeTeam ? coming.context.homeTeam.displayName : 'Belum ditentukan'));
+        board.appendChild(el('p', 'waiting-vs', 'vs'));
+        board.appendChild(el('p', 'waiting-team away', coming.context.awayTeam ? coming.context.awayTeam.displayName : 'Belum ditentukan'));
+      } else {
+        board.appendChild(el('p', 'waiting-label', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
+      }
     }
     screen.appendChild(board);
+    if (!shown) { render(screen); return; }
 
     // Footer.
     var footer = el('div', 'footer');
@@ -507,79 +520,6 @@
     }
     screen.appendChild(footer);
     render(screen);
-    fitNames(screen);
-  }
-
-  // Each row's fitted names, by what was fitted (the names, whether lit, the space beside
-  // the points, the screen): the board is drawn every second, so measuring only when one
-  // of those changes keeps that cheap.
-  var fittedNames = {};
-  var fittedCount = 0;
-  // The names fill the top three quarters of the row (12vw), always on one line.
-  var NAME_SLOT_VW = 12;
-  var NAME_LINE = 1.05;
-  // Too long for that line, they are narrowed (as broadcast boards do) down to this
-  // share of their width; then made smaller, down to this size; then cut with "…".
-  // Never on a second line.
-  var NARROWEST = 0.6;
-  var NAME_MIN_VW = 5.5;
-
-  function setTransform(node, value) {
-    node.style.webkitTransform = value;
-    node.style.transform = value;
-  }
-
-  /**
-   * Fills each row's name slot on one line: the names at the full height of the slot when
-   * they fit, narrowed when they are too long, smaller only when narrowing is not enough
-   * (down to NAME_MIN_VW), and cut with "…" last. Each row is fitted on its own, so a
-   * short pair is never made small by a long one.
-   */
-  function fitNames(screen) {
-    var lines = screen.getElementsByClassName('name');
-    var vw = window.innerWidth / 100;
-    for (var i = 0; i < lines.length; i += 1) {
-      var line = lines[i];
-      var available = line.parentNode.clientWidth;
-      var lit = line.parentNode.parentNode.className.indexOf(' on') >= 0;
-      var key = window.innerWidth + 'x' + window.innerHeight + '|' + available + '|' + (lit ? '*' : '') + line.textContent;
-      var fit = fittedNames[key];
-      if (!fit) {
-        // A day of matches makes a few hundred entries at most; start over past that.
-        fittedCount += 1;
-        if (fittedCount > 300) { fittedNames = {}; fittedCount = 1; }
-        // Measured at full length: nothing cut, not narrowed.
-        setTransform(line, 'none');
-        line.style.width = 'auto';
-        line.style.maxWidth = 'none';
-        line.className += ' measure';
-        var size = (NAME_SLOT_VW * vw) / NAME_LINE;
-        // scrollWidth leaves out the end padding (a lit name's coloured margin): add it.
-        var endPadding = (parseFloat(window.getComputedStyle(line).paddingRight) || 0) + 1;
-        var natural;
-        for (;;) {
-          line.style.fontSize = size + 'px';
-          natural = Math.ceil(line.scrollWidth + endPadding);
-          // Narrowed as far as allowed, it fits: done. Otherwise a little smaller, and again.
-          if (natural * NARROWEST <= available || size <= NAME_MIN_VW * vw) break;
-          size = Math.max(NAME_MIN_VW * vw, Math.min(size - 0.1 * vw, size * (available / (natural * NARROWEST))));
-        }
-        line.className = line.className.replace(' measure', '');
-        var scale = natural > available ? Math.max(NARROWEST, available / natural) : 1;
-        // Laid out this wide, then narrowed by `scale`: never wider than the space there
-        // is; what still does not fit at the smallest size is cut with "…".
-        fit = { px: size, scale: scale, width: Math.min(natural, available / scale) };
-        fittedNames[key] = fit;
-      }
-      var px = fit.px;
-      var margin = Math.max(0, (NAME_SLOT_VW * vw - NAME_LINE * px) / 2) + 'px';
-      line.style.fontSize = px + 'px';
-      line.style.marginTop = margin;
-      line.style.marginBottom = margin;
-      line.style.maxWidth = 'none';
-      line.style.width = fit.width + 'px';
-      setTransform(line, fit.scale < 1 ? 'scaleX(' + fit.scale + ')' : 'none');
-    }
   }
 
   /** The court's name and the tournament's time zone, for the header and the footer. */

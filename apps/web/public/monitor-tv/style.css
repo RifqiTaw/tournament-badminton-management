@@ -57,9 +57,7 @@ a { color: #6ee7b7; }
  */
 /*
  * One row per side, as tall as its points box (16vw). Beside it the names take the top
- * three quarters and the club the bottom quarter. The names' font starts as large as
- * that space allows and is made smaller only as far as both pairs need to fit on one
- * line (app.js, fitNames); both rows then share that size.
+ * three quarters and the club the bottom quarter.
  */
 .side {
   display: -webkit-box; display: -webkit-flex; display: flex;
@@ -88,15 +86,18 @@ a { color: #6ee7b7; }
 .name {
   display: -webkit-box; display: -webkit-flex; display: flex;
   -webkit-flex: none; flex: none;
-  max-width: 100%;
   /*
-   * Fills the top three quarters (12vw) on one line: fitNames sets the margins that centre
-   * it, the width, and a horizontal narrowing (from the left edge) for long names, which
-   * past that are cut with "…".
+   * One size for every name, on one line, filling the top three quarters (12vw): 10.4vw
+   * at line height 1.05 (10.92vw, centred), drawn narrowed to 60% of its width as
+   * broadcast boards do. The line may be 100% / 0.6 wide before narrowing, which is
+   * exactly the space there is after it; a name longer than that is cut with "…". No
+   * measuring: nothing depends on length.
    */
-  margin: 0.1vw 0;
+  font-size: 10.4vw;
   line-height: 1.05;
-  font-size: 11.4vw;
+  margin: 0.54vw 0;
+  max-width: 166.667%;
+  -webkit-transform: scaleX(0.6); transform: scaleX(0.6);
   -webkit-transform-origin: 0 50%; transform-origin: 0 50%;
   font-weight: bold;
   color: #86efac;
@@ -111,8 +112,6 @@ a { color: #6ee7b7; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* While the names are measured: at full length, nothing cut. */
-.name.measure .player { -webkit-flex: none; flex: none; }
 .sep { -webkit-flex: none; flex: none; white-space: pre; }
 .club {
   -webkit-flex: none; flex: none;
@@ -173,6 +172,23 @@ a { color: #6ee7b7; }
 .status.done { color: #fcd34d; font-weight: bold; }
 .stale { text-align: center; font-size: 1.5vw; color: #fcd34d; margin-top: 0.4vw; }
 .empty { text-align: center; font-size: 3vw; color: #cbd5e1; }
+
+/* Nothing on court, also right after a match ends: what comes next, large. */
+.waiting { text-align: center; font-size: 4.6vw; font-weight: bold; color: #fcd34d; text-transform: uppercase; margin: 0 0 3vw; }
+.waiting-label { text-align: center; font-size: 2.6vw; color: #9ca3af; margin: 0 0 1.2vw; }
+.waiting-team {
+  text-align: center;
+  font-size: 5.4vw;
+  font-weight: bold;
+  text-transform: uppercase;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.waiting-team.home { color: #fb923c; }
+.waiting-team.away { color: #4ade80; }
+.waiting-vs { text-align: center; font-size: 2.6vw; color: #9ca3af; margin: 0.6vw 0; }
 
 /* Footer: the next match on this court. */
 .footer {
