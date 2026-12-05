@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { OrderOfPlayError, parseOrderOfPlay, parseSide, roundOf, splitEvent, WITHOUT_NR_NOTICE } from '../src/application/schedule-import/order-of-play.js';
+import { OrderOfPlayError, parseOrderOfPlay, parseSide, placeholderOf, roundOf, slotsFit, splitEvent, splitPairingRef, WITHOUT_NR_NOTICE } from '../src/application/schedule-import/order-of-play.js';
 import { matchTeam, sideKey } from '../src/application/schedule-import/team-matching.js';
 import { readXlsx } from '../src/application/schedule-import/xlsx-reader.js';
 import { buildXlsx, ORDER_OF_PLAY_HEADER } from './support/xlsx-fixture.js';
@@ -132,6 +132,50 @@ describe('order of play parsing', () => {
       expect(result.rows.slice(2).map((row) => row.nr)).toEqual([1, 2]);
       expect(result.warnings).toHaveLength(2);
       expect(result.warnings[1]).toContain('muncul lebih dari sekali');
+    });
+
+    it('reads an undecided knockout slot ("A or B") as no team yet, and names the match by the pairs that may play it', () => {
+      const result = parseOrderOfPlay(readXlsx(wbh([
+        ['Sat 05/12/2026 13:00', 'GRADE C', 'R16', 'BRANDON+FEBRI PRASETYA (MARKITON BC) or CAPLAN+VALERIA CINDY NOVIANTI (Independent)', 'Charlie Stevan+Selvi (PB HURA HORE) atau Rina Ryanti Citra Dewi+Syamsul Amri Hakim'],
+        ['Sat 05/12/2026 13:00', 'GRADE C', 'R16', g1a[3]!, 'CAPLAN+NOAH or JOSEPH WIRANTO+MADE BAYUSKARA'],
+      ])), WITA);
+      const [both, one] = result.rows;
+      expect(both).toMatchObject({ home: null, away: null, homeCandidates: [['BRANDON', 'FEBRI PRASETYA'], ['CAPLAN', 'VALERIA CINDY NOVIANTI']], refKind: 'PAIRING' });
+      expect(both!.externalRef).toBe('GRADE C#R16:(brandon|febri prasetya/caplan|valeria cindy novianti)~(charlie stevan|selvi/rina ryanti citra dewi|syamsul amri hakim)');
+      expect(one).toMatchObject({ home: { names: ['DARMANA', 'GUSTI SUPARDANA'] }, away: null, awayCandidates: [['CAPLAN', 'NOAH'], ['JOSEPH WIRANTO', 'MADE BAYUSKARA']] });
+      // No three-player "team" is ever made of the slot.
+      expect(result.rows.every((row) => [row.home, row.away].every((side) => side === null || side.names.length <= 2))).toBe(true);
+    });
+
+    it('reads "Group 1 #1" and "Winner #17 - …" as slots filled later, with Nr or without', () => {
+      expect(placeholderOf('Group 1 #1')).toBe('group 1 #1');
+      expect(placeholderOf('Grup A #2')).toBe('group a #2');
+      expect(placeholderOf('Winner #17 - Sat 05/12/2026 16:40')).toBe('winner #17');
+      expect(placeholderOf('KADEK DWI+GROUP ONE (PB X)')).toBeNull();
+      const withNr = buildXlsx([{ name: 'Saturday 05 Dec 2026', rows: [ORDER_OF_PLAY_HEADER,
+        ['Sat 05/12/2026 15:00', 'GRADE E', '17', 'R16', 'Group 1 #1', 'Group 8 #2'],
+        ['Sat 05/12/2026 16:40', 'GRADE D', '25', 'QF', 'Winner #17 - Sat 05/12/2026 16:40', 'Winner #18 - Sat 05/12/2026 16:40'],
+      ] }]);
+      const rows = parseOrderOfPlay(readXlsx(withNr), WITA).rows;
+      expect(rows.map((row) => [row.externalRef, row.home, row.away])).toEqual([['GRADE E#17', null, null], ['GRADE D#25', null, null]]);
+      // Without Nr each such slot still has its own name, and a later pair fits it.
+      const withoutNr = parseOrderOfPlay(readXlsx(wbh([
+        ['Sat 05/12/2026 16:40', 'GRADE D', 'QF', 'Winner #17 - Sat 05/12/2026 16:40', 'Winner #18 - Sat 05/12/2026 16:40'],
+        ['Sat 05/12/2026 16:40', 'GRADE D', 'QF', 'Winner #19 - Sat 05/12/2026 16:40', 'Winner #20 - Sat 05/12/2026 16:40'],
+      ])), WITA).rows;
+      expect(withoutNr.map((row) => row.externalRef)).toEqual(['GRADE D#QF:[winner #17]~[winner #18]', 'GRADE D#QF:[winner #19]~[winner #20]']);
+      expect(slotsFit(splitPairingRef(withoutNr[0]!.externalRef)!.slots, ['a|b', 'c|d'])).toBe(true);
+    });
+
+    it('fits a later pair into the undecided slot it came from, in either order, and nothing else', () => {
+      const before = splitPairingRef('GRADE C#R16:(a|b/c|d)~(e|f/g|h)')!;
+      expect(slotsFit(before.slots, ['a|b', 'g|h'])).toBe(true);
+      expect(slotsFit(before.slots, ['g|h', 'c|d'])).toBe(true);
+      expect(slotsFit(before.slots, ['a|b', 'c|d'])).toBe(false);
+      expect(slotsFit(before.slots, ['a|b', 'x|y'])).toBe(false);
+      // One side known, the other still open, then both known.
+      expect(slotsFit(splitPairingRef('GRADE C#QF:(a|b/c|d)~e|f')!.slots, ['c|d', 'e|f'])).toBe(true);
+      expect(splitPairingRef('KELAS B - Group 01#3')).toBeNull();
     });
 
     it('leaves files with an Nr column exactly as before', () => {

@@ -43,10 +43,18 @@ export interface OrderOfPlayRow {
   readonly home: OrderOfPlaySide | null;
   readonly away: OrderOfPlaySide | null;
   /**
+   * A knockout slot not decided yet ("A+B or C+D": the winner of an earlier match):
+   * the pairs that may still fill it. Null when the slot holds a known pair or nothing.
+   */
+  readonly homeCandidates: readonly (readonly string[])[] | null;
+  readonly awayCandidates: readonly (readonly string[])[] | null;
+  /**
    * Identity across imports: the event and its match number ("KELAS B - Group 01#2"), or,
    * in a file without an Nr column, the event, round and both pairs (see `pairingRef`).
    */
   readonly externalRef: string;
+  /** How `externalRef` was made: from the Nr column, or from the pairs (no Nr column). */
+  readonly refKind: 'NR' | 'PAIRING';
 }
 
 export interface OrderOfPlay {
@@ -77,7 +85,75 @@ const REQUIRED = (Object.keys(HEADERS) as Column[]).filter((column) => column !=
  */
 export function pairingRef(event: string, round: string, home: OrderOfPlaySide, away: OrderOfPlaySide): string {
   const pairs = [sideKey(home.names), sideKey(away.names)].sort();
-  return `${event}#${round.trim().toUpperCase().replace(/\s+/g, '')}:${pairs.join('~')}`;
+  return `${event}#${roundCode(round)}:${pairs.join('~')}`;
+}
+
+const roundCode = (round: string) => round.trim().toUpperCase().replace(/\s+/g, '');
+
+/**
+ * One side in a pairing reference: the pair ("a|b"), the pairs that may still fill an
+ * undecided slot ("(a|b/c|d)"), or "?" when nothing is known. A later file that names
+ * the pair is matched against these (see `slotsFit`).
+ */
+export function slotToken(side: OrderOfPlaySide | null, candidates: readonly (readonly string[])[] | null, placeholder: string | null = null): string {
+  if (side !== null) return sideKey(side.names);
+  if (candidates !== null && candidates.length > 0) return `(${candidates.map((names) => sideKey(names)).sort().join('/')})`;
+  // "[winner #17]": unique per slot, and open to whichever pair comes to fill it.
+  if (placeholder !== null) return `[${placeholder}]`;
+  return '?';
+}
+
+/** The event-and-round prefix and the two side tokens of a pairing reference, or null. */
+export function splitPairingRef(ref: string): { prefix: string; slots: [string, string] } | null {
+  // The first "#" ends the event; slot names such as "[winner #17]" may hold more.
+  const hash = ref.indexOf('#');
+  const colon = hash < 0 ? -1 : ref.indexOf(':', hash);
+  if (colon < 0) return null;
+  const slots = ref.slice(colon + 1).split('~');
+  if (slots.length !== 2) return null;
+  return { prefix: ref.slice(0, colon + 1).toLowerCase(), slots: [slots[0]!.toLowerCase(), slots[1]!.toLowerCase()] };
+}
+
+/** Whether a side known now could be the slot written before. */
+function slotFits(before: string, now: string): boolean {
+  if (before === now || before === '?' || before.startsWith('[')) return true;
+  if (before.startsWith('(') && before.endsWith(')') && !now.startsWith('(')) return before.slice(1, -1).split('/').includes(now);
+  return false;
+}
+
+/** Whether a match imported as `before` is the one a later file writes as `now`, in either order. */
+export function slotsFit(before: readonly [string, string], now: readonly [string, string]): boolean {
+  return (slotFits(before[0], now[0]) && slotFits(before[1], now[1])) || (slotFits(before[0], now[1]) && slotFits(before[1], now[0]));
+}
+
+/**
+ * Slots Tournament Planner fills later, written as where the team will come from:
+ * a group place ("Group 1 #1", "Grup A #2") or the winner of a match ("Winner #17 -
+ * Sat 05/12/2026 16:40"). Returns a short, stable name for it ("group 1 #1",
+ * "winner #17"), or null for anything else.
+ */
+export function placeholderOf(text: string): string | null {
+  const compact = text.replace(/\s+/g, ' ').trim();
+  const group = /^(?:group|grup|pool|poule)\s+([a-z0-9]+)\s*#\s*(\d+)$/i.exec(compact);
+  if (group) return `group ${group[1]!.toLowerCase()} #${group[2]}`;
+  const winner = /^(winner|loser|pemenang|yang kalah)\s*(?:of\s*)?(?:match\s*|partai\s*)?#?\s*(\d+)\b/i.exec(compact);
+  if (winner) return `${/^(loser|yang kalah)$/i.test(winner[1]!) ? 'loser' : 'winner'} #${winner[2]}`;
+  return null;
+}
+
+/**
+ * Reads a slot: a pair, or an undecided knockout slot that holds no team yet, written
+ * as the pairs that may fill it ("A+B or C+D", also "atau") or as where the team will
+ * come from ("Group 1 #1", "Winner #17 - …").
+ */
+export function parseSlot(raw: string | undefined): { side: OrderOfPlaySide | null; candidates: string[][] | null; placeholder: string | null } {
+  const text = (raw ?? '').replace(/\s+/g, ' ').trim();
+  const placeholder = placeholderOf(text);
+  if (placeholder !== null) return { side: null, candidates: null, placeholder };
+  const parts = text.split(/\s+(?:or|atau)\s+/i);
+  if (parts.length < 2) return { side: parseSide(raw), candidates: null, placeholder: null };
+  const candidates = parts.map((part) => parseSide(part)).filter((side): side is OrderOfPlaySide => side !== null).map((side) => [...side.names]);
+  return { side: null, candidates: candidates.length > 0 ? candidates : null, placeholder: null };
 }
 
 /** Shown on every preview of a file without an Nr column. */
@@ -302,8 +378,11 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         }
         continue;
       }
-      const home = parseSide(cell('team1')?.text);
-      const away = parseSide(cell('team2')?.text);
+      // A slot may be undecided: "A+B or C+D" (the winner of an earlier match).
+      const homeSlot = parseSlot(cell('team1')?.text);
+      const awaySlot = parseSlot(cell('team2')?.text);
+      const home = homeSlot.side;
+      const away = awaySlot.side;
       if ((cell('team1')?.text ?? '').trim().toLowerCase() === 'bye' || (cell('team2')?.text ?? '').trim().toLowerCase() === 'bye') continue;
       const { baseEvent, group } = splitEvent(event);
       const round = cell('round')?.text ?? '';
@@ -315,11 +394,15 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         withoutNr = true;
         if (home !== null && away !== null) {
           externalRef = pairingRef(eventName, round, home, away);
+        } else if (homeSlot.candidates !== null || awaySlot.candidates !== null || homeSlot.placeholder !== null || awaySlot.placeholder !== null) {
+          // Undecided: named by the pairs that may play it, or where they come from, so
+          // the next file, with the pairs known, finds this same match (see `slotsFit`).
+          externalRef = `${eventName}#${roundCode(round)}:${[slotToken(home, homeSlot.candidates, homeSlot.placeholder), slotToken(away, awaySlot.candidates, awaySlot.placeholder)].sort().join('~')}`;
         } else {
-          const roundKey = `${eventName}#${round.trim().toUpperCase().replace(/\s+/g, '')}`.toLowerCase();
+          const roundKey = `${eventName}#${roundCode(round)}`.toLowerCase();
           const place = (unknownInRound.get(roundKey) ?? 0) + 1;
           unknownInRound.set(roundKey, place);
-          externalRef = `${eventName}#${round.trim().toUpperCase().replace(/\s+/g, '')}@${place}`;
+          externalRef = `${eventName}#${roundCode(round)}@${place}`;
         }
         if (seen.has(externalRef.toLowerCase())) {
           warnings.push(`${eventName} ${label}: ${home?.raw ?? '?'} lawan ${away?.raw ?? '?'} muncul lebih dari sekali; yang pertama dipakai.`);
@@ -352,7 +435,10 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         scheduledAt: time,
         home,
         away,
+        homeCandidates: homeSlot.candidates,
+        awayCandidates: awaySlot.candidates,
         externalRef,
+        refKind: hasNr ? 'NR' : 'PAIRING',
       });
     }
     if (columns !== null) usedSheets.push(sheet.name);

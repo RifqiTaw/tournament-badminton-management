@@ -3005,6 +3005,41 @@ describe('order of play import and match desk', () => {
     expect(new Date(after.find((row) => row.id === rows[0]!.id)!.scheduledAt!).toISOString()).toBe('2026-11-13T00:00:00.000Z');
   });
 
+  it('imports an undecided knockout slot ("A or B") with no team, then fills that same match when a later file names the pair', async () => {
+    const { teamIds, preview, commit, imported } = await fixture();
+    const header = [ROW_TITLE[0]!, ROW_TITLE[1]!, ['Time', 'Event', 'Round', 'Team 1', 'Team 2']];
+    const happy = 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)';
+    const reborn = 'Marcello Rizal Efendi+Nino Endarsan (REBORN BC)';
+    const demak = 'Erman Sulanto+Kadek Adrian Sapitra (Pura Demak)';
+    const shuttle = 'Eko Julian Danang Setiawan+I Made Sura Pratama (ShuttleX)';
+    const file = (rows: string[][]) => buildXlsx([{ name: 'Matches', rows: [...header, ...rows] }]).toString('base64');
+
+    // The semifinal's players are not known yet: each slot is "winner of A or B".
+    const undecided = file([['09:00', 'KELAS B', 'SF', `${happy} or ${reborn}`, `${demak} atau ${shuttle}`]]);
+    const first = await preview({ fileBase64: undecided });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    // Nothing to pick: an undecided slot is no team.
+    expect(first.body.data.teams).toEqual([]);
+    expect(first.body.data).toMatchObject({ ready: true, summary: { create: 1, blocked: 0 } });
+    expect((await commit({ fileBase64: undecided })).status).toBe(200);
+    const [semifinal] = await imported();
+    expect(semifinal).toMatchObject({ homeTeamId: null, awayTeamId: null, roundLabel: 'Semifinal' });
+
+    // The next file names the pairs (and the order of the sides changed): the same match
+    // is filled in, nothing is created, and nothing is listed as stale.
+    const decided = file([['09:30', 'KELAS B', 'SF', shuttle, reborn]]);
+    const second = await preview({ fileBase64: decided });
+    expect(second.body.data).toMatchObject({ ready: true, summary: { create: 0, update: 1 }, stale: [] });
+    expect(second.body.data.matches[0].changes).toContain('Lawan sudah ditentukan');
+    expect((await commit({ fileBase64: decided })).status).toBe(200);
+    const after = await imported();
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: semifinal!.id, homeTeamId: teamIds.shuttle, awayTeamId: teamIds.reborn });
+    expect(new Date(after[0]!.scheduledAt!).toISOString()).toBe('2026-11-13T01:30:00.000Z');
+    // From now on it is known by its pairs: importing the same file again changes nothing.
+    expect((await preview({ fileBase64: decided })).body.data.summary).toMatchObject({ create: 0, update: 0, unchanged: 1 });
+  });
+
   it("calls matches to courts, keeps players off two courts, and shows the call on that court's phone", async () => {
     const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
     const fileBase64 = fileOf(ROWS);

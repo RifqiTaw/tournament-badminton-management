@@ -20,7 +20,7 @@ import { writeAudit } from '../persistence.js';
 import { loadEffectiveConfiguration } from '../tournament-service.js';
 import { importedScoring, refreshImportedRules } from './imported-rules.js';
 import { removeUnstartedImported } from './remove-imported.js';
-import { OrderOfPlayError, parseOrderOfPlay, type OrderOfPlayRow, type OrderOfPlaySide } from './order-of-play.js';
+import { OrderOfPlayError, parseOrderOfPlay, slotsFit, splitPairingRef, type OrderOfPlayRow, type OrderOfPlaySide } from './order-of-play.js';
 import { matchTeam, normaliseName, sideKey, type TeamCandidate, type TeamSuggestion } from './team-matching.js';
 import { readSpreadsheet } from './spreadsheet.js';
 import { SpreadsheetReadError } from './xlsx-reader.js';
@@ -163,14 +163,34 @@ export function createScheduleImportService(context: ApplicationContext) {
     }
     if (tournament.status === 'COMPLETED') problems.push('Turnamen sudah selesai.');
 
+    // Without match numbers, an undecided knockout slot ("A or B") is imported under the
+    // pairs that may fill it. When a later file names the pair, it is that same match:
+    // found here among the open matches of the same event and round, used once each.
+    const exactRefs = new Set(file.rows.map((row) => row.externalRef.toLowerCase()));
+    const claimed = new Set<string>();
+    const undecidedMatch = (categoryId: string, row: OrderOfPlayRow) => {
+      if (row.refKind !== 'PAIRING') return undefined;
+      const now = splitPairingRef(row.externalRef);
+      if (now === null) return undefined;
+      const fits = existing.filter((match) => {
+        if (match.categoryId !== categoryId || !OPEN.has(match.status) || claimed.has(match.id)) return false;
+        if (exactRefs.has(match.externalRef!.toLowerCase())) return false; // still listed as it was
+        const before = splitPairingRef(match.externalRef!);
+        return before !== null && before.prefix === now.prefix && slotsFit(before.slots, now.slots);
+      });
+      return fits.length === 1 ? fits[0] : undefined;
+    };
+
     const planned = file.rows.map((row) => {
       const categoryId = categoryOf(row);
       const home = categoryId === null || row.home === null ? null : resolveSide(categoryId, row.home);
       const away = categoryId === null || row.away === null ? null : resolveSide(categoryId, row.away);
       const homeTeamId = home?.teamId ?? null;
       const awayTeamId = away?.teamId ?? null;
-      const current = categoryId === null ? undefined : byRef.get(`${categoryId}|${row.externalRef.toLowerCase()}`);
+      const current = categoryId === null ? undefined : byRef.get(`${categoryId}|${row.externalRef.toLowerCase()}`) ?? undecidedMatch(categoryId, row);
+      if (current !== undefined) claimed.add(current.id);
       const changes: string[] = [];
+      if (current !== undefined && current.externalRef!.toLowerCase() !== row.externalRef.toLowerCase()) changes.push('Lawan sudah ditentukan');
       let action: ScheduleImportPlan['matches'][number]['action'];
       if (categoryId === null || (home !== null && homeTeamId === null) || (away !== null && awayTeamId === null)) {
         action = 'BLOCKED';
@@ -210,7 +230,7 @@ export function createScheduleImportService(context: ApplicationContext) {
     const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: resolveTimeZone(tournament.timezone) });
     const days = new Set(file.rows.flatMap((row) => (row.scheduledAt === null ? [] : [dayOf.format(new Date(row.scheduledAt))])));
     const listed = new Set(planned.filter((item) => item.categoryId !== null).map((item) => `${item.categoryId}|${item.row.externalRef.toLowerCase()}`));
-    const missing = existing.filter((match) => OPEN.has(match.status) && match.scheduledAt !== null && days.has(dayOf.format(new Date(match.scheduledAt))) && !listed.has(`${match.categoryId}|${match.externalRef!.toLowerCase()}`));
+    const missing = existing.filter((match) => OPEN.has(match.status) && match.scheduledAt !== null && days.has(dayOf.format(new Date(match.scheduledAt))) && !listed.has(`${match.categoryId}|${match.externalRef!.toLowerCase()}`) && !claimed.has(match.id));
     if (missing.length > 0) warnings.push(`${missing.length} partai hasil impor sebelumnya di hari yang sama tidak ada di file ini. Partai itu tidak dihapus kecuali Anda mencentangnya di daftar "Partai lama yang tidak ada di file ini".`);
     // The same matches, named for the organiser to pick the ones to delete.
     const staleTeamIds = [...new Set(missing.flatMap((match) => [match.homeTeamId, match.awayTeamId]).filter((id): id is string => id !== null))];
@@ -360,6 +380,8 @@ export function createScheduleImportService(context: ApplicationContext) {
             });
           } else if (current !== undefined && (action === 'UPDATE' || (action === 'UNCHANGED' && current.playOrder !== row.order))) {
             await transaction.update(matches).set({
+              // An undecided slot now decided keeps its match and takes the new name.
+              externalRef: row.externalRef,
               homeTeamId,
               awayTeamId,
               scheduledAt: row.scheduledAt,
