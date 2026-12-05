@@ -2938,6 +2938,64 @@ describe('withdrawal and group results', () => {
   });
 });
 
+describe('replacing a pair\'s players (admin "Ganti pemain")', () => {
+  it('puts a new partner in the same team, keeping its matches and results, also after it played', async () => {
+    const admin = await seedMember('ADMIN', `swap-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Swap Open', slug: `swap-${randomUUID().slice(0, 8)}`, communityId: admin.communityId })).body.data.id as string;
+    const categoryId = (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Grade E', code: 'GE', discipline: 'DOUBLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION })).body.data.id as string;
+    const player = async (fullName: string) => (await request(app).post('/api/v1/admin/players').set(headers).send({ fullName, communityId: admin.communityId })).body.data.id as string;
+    const pair = async (one: string, two: string) => {
+      const [first, second] = [await player(one), await player(two)];
+      const registration = (await request(app).post(`/api/v1/admin/categories/${categoryId}/registrations`).set(headers).send({ playerOneId: first, playerTwoId: second })).body.data.id as string;
+      const confirmed = await request(app).post(`/api/v1/admin/registrations/${registration}/confirm`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({});
+      return { teamId: confirmed.body.data.teamId as string, players: [first, second], registration };
+    };
+    const wayan = await pair('Wayan S', 'Dwi Ajeng');
+    const other = await pair('Christian Susanto', 'Marlina Darmadi');
+    const vivi = await player('Vivi Novianti');
+
+    // An imported schedule: one match finished (lost by Wayan's team), one still to play.
+    const stageId = randomUUID();
+    await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Jadwal impor', type: 'GROUP' });
+    const [played, next] = [randomUUID(), randomUUID()];
+    await connection.db.insert(matches).values([
+      { id: played, tournamentId, categoryId, stageId, roundNumber: 1, roundLabel: 'Grup 8 · Putaran 1', matchNumber: 2, homeTeamId: other.teamId, awayTeamId: wayan.teamId, externalRef: 'GRADE E - Group 8#2', status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: other.teamId, homeSetsWon: 1, completedAt: new Date().toISOString(), scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring },
+      { id: next, tournamentId, categoryId, stageId, roundNumber: 2, roundLabel: 'Grup 8 · Putaran 2', matchNumber: 4, homeTeamId: wayan.teamId, awayTeamId: other.teamId, externalRef: 'GRADE E - Group 8#4', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring },
+    ]);
+    const revisionsBefore = (await connection.db.select().from(matches).where(eq(matches.categoryId, categoryId))).map((match) => match.revision);
+
+    const replace = (teamId: string, body: Record<string, unknown>) => request(app).post(`/api/v1/admin/teams/${teamId}/players`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+    // The reason is required; the count follows the discipline; a player in another team is refused.
+    expect((await replace(wayan.teamId, { playerIds: [wayan.players[0], vivi] })).status).toBe(400);
+    expect((await replace(wayan.teamId, { playerIds: [vivi], reason: 'Partner diganti' })).status).toBe(400);
+    const taken = await replace(wayan.teamId, { playerIds: [wayan.players[0], other.players[0]], reason: 'Partner diganti' });
+    expect(taken.status, JSON.stringify(taken.body)).toBe(409);
+    expect(taken.body.error.code).toBe('PLAYER_ALREADY_REGISTERED');
+
+    const done = await replace(wayan.teamId, { playerIds: [wayan.players[0], vivi], reason: 'Vivi Novianti yang bermain sejak Group 8 #2' });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.data).toMatchObject({ id: wayan.teamId, displayName: 'Wayan S / Vivi Novianti', status: 'ACTIVE' });
+    expect(done.body.data.members.map((member: { player: { fullName: string } }) => member.player.fullName)).toEqual(['Wayan S', 'Vivi Novianti']);
+    // Same team: both matches, the result and the schedule are untouched, and screens are told.
+    const after = await connection.db.select().from(matches).where(eq(matches.categoryId, categoryId));
+    expect(after.find((match) => match.id === played)).toMatchObject({ status: 'COMPLETED', winnerTeamId: other.teamId, awayTeamId: wayan.teamId, homeSetsWon: 1 });
+    expect(after.find((match) => match.id === next)).toMatchObject({ status: 'SCHEDULED', homeTeamId: wayan.teamId });
+    expect(after.map((match) => match.revision)).toEqual(revisionsBefore.map((revision) => revision + 1));
+    const [registration] = await connection.db.select().from(registrations).where(eq(registrations.id, wayan.registration));
+    expect(registration).toMatchObject({ status: 'CONFIRMED', teamId: wayan.teamId, playerOneId: wayan.players[0], playerTwoId: vivi });
+    // Dwi Ajeng is free again in this category; the change is in the log with its reason.
+    expect((await connection.db.select().from(teamMembers).where(eq(teamMembers.playerId, wayan.players[1]!)))).toHaveLength(0);
+    const [audit] = await connection.db.select().from(auditLog).where(and(eq(auditLog.entityId, wayan.registration), eq(auditLog.action, 'UPDATE')));
+    expect(audit).toMatchObject({ reason: 'Vivi Novianti yang bermain sejak Group 8 #2', categoryId });
+
+    // A team name typed by hand is kept.
+    await request(app).patch(`/api/v1/admin/teams/${wayan.teamId}`).set(headers).send({ displayName: 'Duo Funfit' });
+    const renamed = await replace(wayan.teamId, { playerIds: [wayan.players[0], wayan.players[1]], reason: 'Kembali ke pasangan semula' });
+    expect(renamed.body.data).toMatchObject({ displayName: 'Duo Funfit' });
+  });
+});
+
 describe('order of play import and match desk', () => {
   const ROW_TITLE = [['BROSIST 1 ST ANNIVERSARY'], ['Matches of Friday 13/11/2026'], ORDER_OF_PLAY_HEADER];
   const fileOf = (rows: (string | number | null)[][]) =>

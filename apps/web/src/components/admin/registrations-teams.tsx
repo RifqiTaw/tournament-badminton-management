@@ -3,6 +3,7 @@
 import {
   createRegistrationRequestSchema,
   createTeamRosterRequestSchema,
+  replaceTeamPlayersRequestSchema,
   replaceTeamRosterRequestSchema,
   updateTeamRequestSchema,
   type AdminCategoryDetail,
@@ -12,7 +13,7 @@ import {
   type RegistrationPlayerSnapshot,
 } from "@tournament/contracts";
 import { useState } from "react";
-import { ClipboardList, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
+import { ArrowLeftRight, ClipboardList, Pencil, Plus, ShieldCheck, Users } from "lucide-react";
 
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
@@ -415,6 +416,8 @@ export function RegistrationsTeams({
       <TeamsTable
         api={api}
         teams={data.teams}
+        communityId={data.communityId}
+        communityName={communityName}
         hasGroupStage={category.configuration.groupStage.enabled}
         pending={mutation.pending}
         onChanged={() => resource.reload()}
@@ -732,6 +735,8 @@ function SquadRow({
 function TeamsTable({
   api,
   teams,
+  communityId,
+  communityName,
   hasGroupStage,
   pending,
   onChanged,
@@ -739,6 +744,8 @@ function TeamsTable({
 }: {
   api: ApiClient;
   teams: AdminTeam[];
+  communityId: string;
+  communityName: string;
   hasGroupStage: boolean;
   pending: boolean;
   onChanged: () => Promise<unknown>;
@@ -770,6 +777,8 @@ function TeamsTable({
                 key={team.id}
                 api={api}
                 team={team}
+                communityId={communityId}
+                communityName={communityName}
                 hasGroupStage={hasGroupStage}
                 pending={pending}
                 onChanged={onChanged}
@@ -792,6 +801,8 @@ const VOID_GROUP_RESULTS_OPTION = {
 function TeamRow({
   api,
   team,
+  communityId,
+  communityName,
   hasGroupStage,
   pending,
   onChanged,
@@ -799,12 +810,15 @@ function TeamRow({
 }: {
   api: ApiClient;
   team: AdminTeam;
+  communityId: string;
+  communityName: string;
   hasGroupStage: boolean;
   pending: boolean;
   onChanged: () => Promise<unknown>;
   run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [swapping, setSwapping] = useState(false);
   const [form, setForm] = useState({
     displayName: team.displayName,
     seed: team.seed?.toString() ?? "",
@@ -873,6 +887,18 @@ function TeamRow({
             Ubah
           </Button>
           {team.status === "ACTIVE" && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="gap-2"
+              aria-expanded={swapping}
+              onClick={() => setSwapping(!swapping)}
+            >
+              <ArrowLeftRight aria-hidden="true" className="size-3.5" />
+              Ganti pemain
+            </Button>
+          )}
+          {team.status === "ACTIVE" && (
             <ReasonAction
               label="Undurkan"
               title="Undurkan tim?"
@@ -931,6 +957,110 @@ function TeamRow({
           </div>
         </div>
       )}
+      {swapping && (
+        <ReplacePlayersPanel
+          api={api}
+          team={team}
+          communityId={communityId}
+          communityName={communityName}
+          pending={pending}
+          onClose={() => setSwapping(false)}
+          onChanged={onChanged}
+          run={run}
+        />
+      )}
     </div>
+  );
+}
+
+/** A team member as the player picker shows a chosen player. */
+function memberAsPick(player: AdminTeam["members"][number]["player"]): PlayerDirectorySummary {
+  return {
+    id: player.id,
+    fullName: player.fullName,
+    displayName: player.displayName,
+    gradeLabel: player.gradeLabel,
+    gradeScheme: player.gradeScheme,
+    club: player.club ? { id: null, name: player.club } : null,
+    city: player.city,
+    country: player.country,
+    isManagedByActingCommunity: false,
+  };
+}
+
+/**
+ * "Ganti pemain": other players for this pair, in the same team. Its matches, results
+ * and place in the standings stay; every match (also those already played) shows the
+ * new names from now on. The reason goes to the log.
+ */
+function ReplacePlayersPanel({
+  api,
+  team,
+  communityId,
+  communityName,
+  pending,
+  onClose,
+  onChanged,
+  run,
+}: {
+  api: ApiClient;
+  team: AdminTeam;
+  communityId: string;
+  communityName: string;
+  pending: boolean;
+  onClose: () => void;
+  onChanged: () => Promise<unknown>;
+  run: <T>(operation: () => Promise<T>, message: string) => Promise<T | null>;
+}) {
+  const ordered = [...team.members].sort((a, b) => a.position - b.position);
+  const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(() => ordered.map((member) => memberAsPick(member.player)));
+  const [reason, setReason] = useState("");
+  const chosen = players.flatMap((player) => (player ? [player.id] : []));
+  const unchanged = chosen.length === ordered.length && ordered.every((member, index) => member.player.id === chosen[index]);
+  const parsed = replaceTeamPlayersRequestSchema.safeParse({ playerIds: chosen, reason });
+  const ready = parsed.success && chosen.length === ordered.length && !unchanged;
+
+  async function save() {
+    if (!parsed.success) return;
+    const result = await run(() => adminApi.teams.replacePlayers(api, team.id, parsed.data), "Pemain diganti. Tim, jadwal, dan hasilnya tetap.");
+    if (result) {
+      onClose();
+      await onChanged();
+    }
+  }
+
+  return (
+    <section aria-label={`Ganti pemain ${team.displayName}`} className="space-y-4 border-t border-slate-200 bg-amber-50/40 p-4 sm:p-5">
+      <div className="space-y-1">
+        <p className="font-semibold text-slate-900">Ganti pemain</p>
+        <p className="text-sm leading-relaxed text-slate-600">
+          Pilih pemain pengganti. Tim tetap sama: jadwal, hasil pertandingan, dan posisinya di klasemen tidak berubah.
+          Semua pertandingan tim ini, termasuk yang sudah selesai, akan menampilkan nama pemain baru.
+        </p>
+      </div>
+      <div className="grid gap-4 lg:grid-cols-2">
+        {players.map((player, index) => (
+          <PlayerPicker
+            key={index}
+            api={api}
+            communityId={communityId}
+            communityName={communityName}
+            label={`Pemain ${index + 1}`}
+            value={player}
+            onChange={(next) => setPlayers(players.map((entry, position) => (position === index ? next : entry)))}
+            excludeIds={players.filter((_, position) => position !== index).flatMap((entry) => (entry ? [entry.id] : []))}
+          />
+        ))}
+      </div>
+      <Field label="Alasan" hint="Wajib, dicatat di log. Contoh: partner cedera, diganti panitia.">
+        <Textarea aria-label="Alasan ganti pemain" value={reason} onChange={(event) => setReason(event.target.value)} />
+      </Field>
+      <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
+        <Button variant="outline" disabled={pending} onClick={onClose}>Batal</Button>
+        <Button disabled={pending || !ready} onClick={() => void save()}>
+          Simpan pemain
+        </Button>
+      </div>
+    </section>
   );
 }

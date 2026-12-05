@@ -56,6 +56,7 @@ import {
   type ListMatchesQuery,
   type ListRegistrationsQuery,
   type RecordTieBreakRequest,
+  type ReplaceTeamPlayersRequest,
   type ReplaceTeamRosterRequest,
   type ScheduleImportRequest,
   type ScheduleMatchRequest,
@@ -475,6 +476,16 @@ export const adminApi = {
       (
         await api.request(`/admin/teams/${id}/roster`, adminTeamSchema, {
           method: "PUT",
+          body,
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
+    /** A pair's players replaced in place: the team, its matches and results stay. */
+    replacePlayers: async (api: ApiClient, id: string, body: ReplaceTeamPlayersRequest) =>
+      (
+        await api.request(`/admin/teams/${id}/players`, adminTeamSchema, {
+          method: "POST",
           body,
           headers: idempotentHeaders(),
           auth: true,

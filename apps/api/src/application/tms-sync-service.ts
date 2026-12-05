@@ -322,6 +322,8 @@ export function createTmsSyncService(
     const event = await loadEvent(communityId, eventId);
     const normal = normaliseEvent(event);
     const touchedCategories = new Set<string>();
+    // Matches whose team took new players: open screens read the names again.
+    const touchedMatches = new Set<string>();
     let createdTournament = false;
 
     const execute = async (db: Transaction): Promise<TmsSyncPlan> => {
@@ -476,6 +478,7 @@ export function createTmsSyncService(
         try {
           const updated = await registrationService.replacePlayersIn(db, row.id, playerIdsOf(desired), { teamDisplayName: desired.teamName?.slice(0, 200) ?? null }, actor, requestId);
           linked.set(desired.externalId, updated);
+          for (const matchId of updated.touchedMatches) touchedMatches.add(matchId);
           touchedCategories.add(categoryId);
           planFor(categoryId)?.differences.push(`Pemain diganti di TMS: sekarang ${pairLabel(desired.players)} — tim dan jadwalnya tetap.`);
           return true;
@@ -649,6 +652,7 @@ export function createTmsSyncService(
 
     await context.realtime.tournamentChanged(plan.tournamentId!);
     for (const categoryId of touchedCategories) await context.realtime.categoryChanged(categoryId);
+    for (const matchId of touchedMatches) await context.realtime.matchChanged(matchId);
     if (createdTournament) {
       try {
         await requireClient().markSynced(eventId);

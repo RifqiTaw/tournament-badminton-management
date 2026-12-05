@@ -44,6 +44,7 @@ import {
   resetMatchResultRequestSchema,
   reopenTournamentRequestSchema,
   replaceConfigurationRequestSchema,
+  replaceTeamPlayersRequestSchema,
   replaceTeamRosterRequestSchema,
   reorderGroupFixturesRequestSchema,
   resetStageRequestSchema,
@@ -187,6 +188,8 @@ export function adminRoutes(
   router.get('/categories/:id/teams', validate('params', idParams), tenant('category'), async (request, response) => collection(response, await registrations.listTeams(String(request.params.id), true)));
   router.post('/categories/:id/teams', validate('params', idParams), validate('body', createTeamRosterRequestSchema), tenant('category'), idem, async (request, response) => success(response, await registrations.createTeamRoster(String(request.params.id), request.body, request.principal!, request.requestId), 201));
   router.put('/teams/:id/roster', validate('params', idParams), validate('body', replaceTeamRosterRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.replaceTeamRoster(String(request.params.id), request.body, request.principal!, request.requestId)));
+  // A pair's players replaced in place (singles/doubles): the team, its matches and results stay.
+  router.post('/teams/:id/players', validate('params', idParams), validate('body', replaceTeamPlayersRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.replaceTeamPlayers(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.patch('/teams/:id', validate('params', idParams), validate('body', updateTeamRequestSchema), tenant('team'), async (request, response) => success(response, await registrations.updateTeam(String(request.params.id), request.body)));
   router.post('/teams/:id/withdraw', validate('params', idParams), validate('body', withdrawTeamRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.withdrawTeam(String(request.params.id), request.body, request.principal!, false, request.requestId)));
   router.post('/teams/:id/disqualify', validate('params', idParams), validate('body', withdrawTeamRequestSchema), tenant('team'), idem, async (request, response) => success(response, await registrations.withdrawTeam(String(request.params.id), request.body, request.principal!, true, request.requestId)));

@@ -113,6 +113,23 @@ export const replaceTeamRosterRequestSchema = z.object({
 export type ReplaceTeamRosterRequest = z.infer<typeof replaceTeamRosterRequestSchema>;
 
 /**
+ * `POST /admin/teams/:id/players` — puts other players on a pair (singles or doubles
+ * category) in place, keeping the team: its matches, results and standing stay, and
+ * from now on show the new players (also matches already played). The reason is logged.
+ */
+export const replaceTeamPlayersRequestSchema = z.object({
+  playerIds: z
+    .array(entityIdSchema)
+    .min(1)
+    .max(2)
+    .refine((ids) => new Set(ids).size === ids.length, {
+      message: 'Satu pemain tidak bisa berpasangan dengan dirinya sendiri',
+    }),
+  reason: reasonSchema,
+});
+export type ReplaceTeamPlayersRequest = z.infer<typeof replaceTeamPlayersRequestSchema>;
+
+/**
  * What happens to the team's group-stage results when it withdraws or is disqualified.
  *
  * - `KEEP` (default): played matches stand and the rest become walkovers.

@@ -86,6 +86,34 @@ describe('admin category workflows', () => {
     await waitFor(() => expect(confirm).toHaveBeenCalled());
   });
 
+  it('replaces a partner in the same team, with a required reason ("Ganti pemain")', async () => {
+    const wayan: TeamMemberPlayer = { ...player, id: 'player-wayan', fullName: 'Wayan S' };
+    const dwi: TeamMemberPlayer = { ...player, id: 'player-dwi', fullName: 'Dwi Ajeng' };
+    const pair: AdminTeam = { ...teamA, displayName: 'Wayan S / Dwi Ajeng', members: [{ position: 1, player: wayan }, { position: 2, player: dwi }] };
+    const vivi: PlayerDirectorySummary = { ...directoryPlayer, id: 'player-vivi', fullName: 'Vivi Novianti', gradeLabel: null, club: null, city: null };
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([]));
+    vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([pair]));
+    vi.spyOn(adminApi.players, 'search').mockResolvedValue(collection([vivi]));
+    const replace = vi.spyOn(adminApi.teams, 'replacePlayers').mockResolvedValue({ ...pair, displayName: 'Wayan S / Vivi Novianti' });
+    renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={category} />);
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Ganti pemain' }));
+    const panel = screen.getByRole('region', { name: 'Ganti pemain Wayan S / Dwi Ajeng' });
+    // Starts from the current pair; nothing to save until a player changes and a reason is given.
+    expect(within(panel).getByLabelText('Pemain 1 dipilih')).toHaveTextContent('Wayan S');
+    expect(within(panel).getByLabelText('Pemain 2 dipilih')).toHaveTextContent('Dwi Ajeng');
+    expect(within(panel).getByRole('button', { name: 'Simpan pemain' })).toBeDisabled();
+    expect(panel).toHaveTextContent('Tim tetap sama: jadwal, hasil pertandingan, dan posisinya di klasemen tidak berubah.');
+
+    fireEvent.click(within(within(panel).getByLabelText('Pemain 2 dipilih')).getByRole('button', { name: 'Ganti' }));
+    fireEvent.click(await within(panel).findByRole('button', { name: /Vivi Novianti/ }));
+    expect(within(panel).getByRole('button', { name: 'Simpan pemain' })).toBeDisabled();
+    fireEvent.change(within(panel).getByLabelText('Alasan ganti pemain'), { target: { value: 'Vivi yang bermain sejak Group 8 #2' } });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Simpan pemain' }));
+    await waitFor(() => expect(replace).toHaveBeenCalledWith(expect.anything(), pair.id, { playerIds: ['player-wayan', 'player-vivi'], reason: 'Vivi yang bermain sejak Group 8 #2' }));
+  });
+
   describe('withdrawing a team', () => {
     const plan = { teamId: teamA.id, matchesToWalkover: [], matchesLeftUnchanged: [], matchesVoided: [], warnings: [] };
 
