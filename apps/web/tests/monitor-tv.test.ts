@@ -101,7 +101,22 @@ describe('TV court monitor', () => {
   it('lets the names share the space there is, so a short name is never cut', () => {
     // A lit line hugs its names; a fixed or percentage limit per player cut "CAPLAN".
     expect(css).toMatch(/\.player\s*\{[^}]*flex:\s*0 1 auto[^}]*min-width:\s*0/);
-    expect(css).not.toMatch(/\.player\s*\{[^}]*max-width/);
+    // The base rule (a player on the one-line layout) has no width limit of its own.
+    expect(css).not.toMatch(/(?:^|\n)\.player\s*\{[^}]*max-width/);
+  });
+
+  it('makes the names and club as tall as the points box: names in the top three quarters, club in the last quarter', () => {
+    const height = (selector: string) => new RegExp(`(?:^|\\n)${selector.replace(/\./g, '\\.')}\\s*\\{[^}]*?[{;\\s]height:\\s*([\\d.]+)vw`).exec(css)?.[1];
+    expect(height('.points')).toBe('16');
+    expect(height('.names')).toBe('16');
+    expect(height('.club')).toBe('4');
+    // The names fill the 12vw above the club, always on one line (never on a second line);
+    // too long, they are narrowed, then made smaller down to a floor, then cut.
+    expect(script).toContain('var NAME_SLOT_VW = 12;');
+    expect(script).toContain('var size = (NAME_SLOT_VW * vw) / NAME_LINE;');
+    expect(css).not.toMatch(/\.name\.two/);
+    // Earlier games' points as large as the live points.
+    expect(/(?:^|\n)\.games\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]).toBe(/(?:^|\n)\.points\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]);
   });
 
   it('writes names in capitals on one line, cut with an ellipsis when too long', () => {
