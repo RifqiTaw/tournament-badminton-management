@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { ApplyScoringToAll } from "@/components/admin/apply-scoring-to-all";
 import { ConfirmAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
@@ -271,9 +272,12 @@ export function ConfigurationEditor({
   const draftKey = `config-draft.${category.id}`;
   const [draft, setDraft] = useState<ConfigurationDraft | null>(null);
   const edited = useRef(false);
+  // Shown rules that differ from the saved ones.
+  const [dirty, setDirty] = useState(false);
   useEffect(() => {
     if (!resource.data) return;
     setConfiguration(resource.data);
+    setDirty(false);
     setFormat(
       category.formatChosen || category.scheduleSource === "IMPORT" ? competitionFormatOf(resource.data) : null,
     );
@@ -314,6 +318,7 @@ export function ConfigurationEditor({
     value: TournamentConfiguration[K],
   ) {
     edited.current = true;
+    setDirty(true);
     setConfiguration((current) =>
       current ? { ...current, [section]: value } : current,
     );
@@ -322,6 +327,7 @@ export function ConfigurationEditor({
 
   function chooseFormat(next: CompetitionFormat) {
     edited.current = true;
+    setDirty(true);
     setFormat(next);
     setConfiguration((current) =>
       current ? applyFormat(current, next) : current,
@@ -395,6 +401,7 @@ export function ConfigurationEditor({
     );
     if (result) {
       edited.current = false;
+      setDirty(false);
       writeDraft(draftKey, null);
       setDraft(null);
       setConfiguration(result);
@@ -438,6 +445,7 @@ export function ConfigurationEditor({
               size="sm"
               onClick={() => {
                 edited.current = true;
+                setDirty(true);
                 setConfiguration(draft.configuration);
                 setFormat(draft.format);
                 setValidationResult(null);
@@ -1146,6 +1154,14 @@ export function ConfigurationEditor({
               <p className="text-xs text-amber-800">
                 Pilih format pertandingan dulu sebelum menyimpan.
               </p>
+            )}
+            {category.teamMatchFormat !== "RELAY" && (
+              <ApplyScoringToAll
+                api={api}
+                categoryId={category.id}
+                configuration={configuration}
+                ready={!dirty && (formatSaved || imported)}
+              />
             )}
           </div>
         </CardContent>

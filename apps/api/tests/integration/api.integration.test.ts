@@ -2996,6 +2996,49 @@ describe('replacing a pair\'s players (admin "Ganti pemain")', () => {
   });
 });
 
+describe('applying one category\'s scoring rules to all', () => {
+  it('copies scoring and rules per round, keeps formats, updates unplayed imported matches and skips running draws', async () => {
+    const admin = await seedMember('ADMIN', `rules-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const idem = () => ({ ...headers, 'Idempotency-Key': randomUUID() });
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Rules Open', slug: `rules-${randomUUID().slice(0, 8)}`, communityId: admin.communityId, timezone: 'Asia/Makassar' })).body.data.id as string;
+    const category = async (name: string, code: string, extra: Record<string, unknown> = {}) =>
+      (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name, code, discipline: 'SINGLES', ...extra })).body.data.id as string;
+    const source = await category('TPA', 'TPA');
+    const plain = await category('TPI', 'TPI');
+    const running = await category('TRA', 'TRA', { format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
+    await connection.db.insert(stages).values({ id: randomUUID(), categoryId: running, sequence: 1, name: 'Fase Grup', type: 'GROUP', status: 'ACTIVE', configSnapshot: DEFAULT_EXAMPLE_CONFIGURATION, activatedAt: new Date().toISOString() });
+    // An imported schedule with a match still to play on the category without a format.
+    const player = async (fullName: string) => (await request(app).post('/api/v1/admin/players').set(headers).send({ fullName, communityId: admin.communityId })).body.data.id as string;
+    for (const name of ['Satu', 'Dua']) {
+      const registration = (await request(app).post(`/api/v1/admin/categories/${plain}/registrations`).set(headers).send({ playerOneId: await player(name) })).body.data.id as string;
+      await request(app).post(`/api/v1/admin/registrations/${registration}/confirm`).set(idem()).send({});
+    }
+    const oop = buildXlsx([{ name: 'Wednesday 09 Dec 2026', rows: [ORDER_OF_PLAY_HEADER, ['Wed 09/12/2026 09:00', 'TPI', '1', 'F', 'Satu', 'Dua']] }]).toString('base64');
+    expect((await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule-import`).set(idem()).send({ fileName: 'oop.xlsx', fileBase64: oop })).status).toBe(200);
+
+    const apply = () => request(app).post(`/api/v1/admin/categories/${source}/configuration/apply-scoring`).set(idem()).send({});
+    // Nothing to copy until the source category has saved rules of its own.
+    expect((await apply()).body.error.code).toBe('INVALID_CONFIGURATION');
+
+    const scoring = { ...DEFAULT_EXAMPLE_CONFIGURATION.scoring, bestOf: 3, pointsToWin: 15, winBy: 2, maxPoints: 21, decidingSetRules: null };
+    const knockout = { ...DEFAULT_EXAMPLE_CONFIGURATION.knockout, roundOverrides: [{ roundNumber: 107, pointsToWin: 21, maxPoints: 30 }] };
+    expect((await request(app).put(`/api/v1/admin/categories/${source}/configuration`).set(idem()).send({ configuration: { ...DEFAULT_EXAMPLE_CONFIGURATION, scoring, knockout } })).status).toBe(200);
+
+    const applied = await apply();
+    expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+    expect(applied.body.data).toEqual({ updated: ['TPI'], unchanged: [], skipped: [{ name: 'TRA', reason: expect.stringContaining('sudah berjalan') }] });
+    const target = (await request(app).get(`/api/v1/admin/categories/${plain}/configuration`).set(headers)).body.data;
+    expect(target.scoring).toMatchObject({ pointsToWin: 15, maxPoints: 21 });
+    expect(target.knockout.roundOverrides).toEqual([expect.objectContaining({ roundNumber: 107, pointsToWin: 21 })]);
+    expect((await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, plain)))[0]).toMatchObject({ formatChosen: false });
+    // The unplayed imported match (a final, round 107) plays by the new rule for its round.
+    const imported = (await connection.db.select().from(matches).where(eq(matches.categoryId, plain)))[0]!;
+    expect(imported.scoringRulesSnapshot).toMatchObject({ pointsToWin: 21, maxPoints: 30 });
+    expect((await apply()).body.data).toMatchObject({ updated: [], unchanged: ['TPI'] });
+  });
+});
+
 describe('participant import (PBSI drawing)', () => {
   const HEADER = ['No.', 'Name', 'Gender', 'DOB', 'Points', 'Member ID', 'Club', 'seed'];
   const drawing = (gdp: (string | number | null)[][]) => buildXlsx([

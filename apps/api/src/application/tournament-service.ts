@@ -1,6 +1,8 @@
 import { randomInt } from 'node:crypto';
 
+import { tournamentConfigurationSchema } from '@tournament/contracts';
 import type {
+  ApplyScoringResult,
   CreateCategoryRequest,
   CreateCourtRequest,
   CreateTournamentRequest,
@@ -49,6 +51,15 @@ import { refreshImportedRules } from './schedule-import/imported-rules.js';
 import { writeAudit } from './persistence.js';
 
 /** Tournament statuses in which categories may still be added. */
+/** Key order differs between stored JSON and a request, so values are compared canonically. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]));
+}
+
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+
 export function acceptsCategories(status: typeof tournaments.$inferSelect['status']): boolean {
   return status === 'DRAFT' || status === 'REGISTRATION_OPEN';
 }
@@ -568,13 +579,6 @@ export function createTournamentService(context: ApplicationContext) {
       const sectionNames = ['groupStage', 'qualification', 'knockout', 'scoring', 'standings', 'draw'] as const;
       // The group play order is a scheduling choice, not a competition rule: it may
       // change while the group stage runs, so it never counts as editing a locked section.
-      // Key order differs between the stored JSON and a request, so compare canonically.
-      const canonical = (value: unknown): unknown =>
-        Array.isArray(value)
-          ? value.map(canonical)
-          : value !== null && typeof value === 'object'
-            ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]))
-            : value;
       const comparable = (configuration: TournamentConfiguration, section: (typeof sectionNames)[number]) =>
         JSON.stringify(canonical(section === 'groupStage' ? { ...configuration.groupStage, orderingMethod: null } : configuration[section]));
       const changedSections = sectionNames.filter(
@@ -621,6 +625,58 @@ export function createTournamentService(context: ApplicationContext) {
       await context.realtime.categoryChanged(id);
       for (const matchId of refreshed) await context.realtime.matchChanged(matchId);
       return created;
+    },
+
+    /**
+     * Copies one category's saved scoring rules and rules per round to the tournament's
+     * other categories. Each keeps its own format, groups and bracket (and stays without
+     * a chosen format if it had none). A category whose draw is already running here is
+     * left alone; matches being played or finished keep the rules they started with.
+     */
+    async applyScoringToAll(sourceId: string, actor: Principal, requestId?: string): Promise<ApplyScoringResult> {
+      const source = await loadCategory(sourceId);
+      const tournament = await loadTournament(source.tournamentId);
+      if (tournament.status === 'COMPLETED' || tournament.status === 'CANCELLED') fail('CONFIGURATION_LOCKED', 'Turnamen ini sudah selesai atau dibatalkan');
+      if (!source.formatChosen && source.scheduleSource !== 'IMPORT') fail('INVALID_CONFIGURATION', 'Pilih format dan simpan aturan kategori ini dulu, baru diterapkan ke kategori lain');
+      const wanted = await effectiveConfiguration(source.tournamentId, sourceId);
+      const targets = await context.db.select().from(tournamentCategories)
+        .where(and(eq(tournamentCategories.tournamentId, source.tournamentId), ne(tournamentCategories.id, sourceId)))
+        .orderBy(asc(tournamentCategories.displayOrder), asc(tournamentCategories.name));
+      const started = new Set(targets.length === 0 ? [] : (await context.db.select({ categoryId: stages.categoryId }).from(stages)
+        .where(and(inArray(stages.categoryId, targets.map((target) => target.id)), ne(stages.status, 'PENDING')))).map((row) => row.categoryId));
+
+      const result: ApplyScoringResult = { updated: [], unchanged: [], skipped: [] };
+      const planned: { category: (typeof targets)[number]; next: TournamentConfiguration }[] = [];
+      for (const category of targets) {
+        const skip = (reason: string) => result.skipped.push({ name: category.name, reason });
+        if (category.teamMatchFormat === 'RELAY') { skip('Estafet memakai checkpoint, bukan skor per gim'); continue; }
+        if (category.scheduleSource !== 'IMPORT' && started.has(category.id)) { skip('Undiannya sudah berjalan; ubah di kategori itu sendiri bila perlu'); continue; }
+        const current = await effectiveConfiguration(source.tournamentId, category.id);
+        const next: TournamentConfiguration = {
+          ...current,
+          scoring: wanted.scoring,
+          knockout: current.knockout.enabled ? { ...current.knockout, roundOverrides: wanted.knockout.roundOverrides } : current.knockout,
+        };
+        if (sameJson(current.scoring, next.scoring) && sameJson(current.knockout, next.knockout)) { result.unchanged.push(category.name); continue; }
+        const parsed = tournamentConfigurationSchema.safeParse(next);
+        if (!parsed.success) { skip(parsed.error.issues[0]?.message ?? 'Aturan tidak cocok dengan pengaturan kategori ini'); continue; }
+        const structure = validateStructure(parsed.data);
+        if (!structure.ok) { skip(structure.error.message); continue; }
+        planned.push({ category, next: { ...parsed.data, version: current.version + 1 } });
+      }
+
+      const refreshed: string[] = [];
+      await context.db.transaction(async (transaction) => {
+        for (const { category, next } of planned) {
+          const created = await createConfigurationVersion(transaction, source.tournamentId, category.id, next);
+          if (category.scheduleSource === 'IMPORT') refreshed.push(...await refreshImportedRules(transaction, category.id, next, context.now().toISOString()));
+          await writeAudit(context, transaction, actor, { action: 'REPLACE_CONFIGURATION', entityType: 'CATEGORY', entityId: category.id, tournamentId: source.tournamentId, categoryId: category.id, afterState: created, reason: `Aturan skor disalin dari ${source.name}`, requestId });
+          result.updated.push(category.name);
+        }
+      });
+      for (const { category } of planned) await context.realtime.categoryChanged(category.id);
+      for (const matchId of refreshed) await context.realtime.matchChanged(matchId);
+      return result;
     },
 
     defaults() {

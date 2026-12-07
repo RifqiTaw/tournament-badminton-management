@@ -16,6 +16,7 @@ import {
   shuttleReportSchema,
   scheduleImportPlanSchema,
   participantImportPlanSchema,
+  applyScoringResultSchema,
   bracketViewSchema,
   categoryStandingsSchema,
   clubSummarySchema,
@@ -258,6 +259,14 @@ export const adminApi = {
             headers: idempotentHeaders(),
             auth: true,
           },
+        )
+      ).data,
+    applyScoringToAll: async (api: ApiClient, id: string) =>
+      (
+        await api.request(
+          `/admin/categories/${id}/configuration/apply-scoring`,
+          applyScoringResultSchema,
+          { method: "POST", headers: idempotentHeaders(), auth: true },
         )
       ).data,
     overrideConfiguration: async (

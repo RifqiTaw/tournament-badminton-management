@@ -228,6 +228,18 @@ export const replaceConfigurationRequestSchema = z.object({
 });
 export type ReplaceConfigurationRequest = z.infer<typeof replaceConfigurationRequestSchema>;
 
+/**
+ * `POST /admin/categories/:id/configuration/apply-scoring` — copies this category's saved
+ * scoring rules (and rules per round) to every other category of the tournament.
+ */
+export const applyScoringResultSchema = z.object({
+  updated: z.array(z.string()),
+  /** Categories that already had exactly these rules. */
+  unchanged: z.array(z.string()),
+  skipped: z.array(z.object({ name: z.string(), reason: z.string() })),
+});
+export type ApplyScoringResult = z.infer<typeof applyScoringResultSchema>;
+
 /** `POST /admin/categories/:id/configuration/override` — forces a locked change. */
 export const overrideConfigurationRequestSchema = z.object({
   configuration: tournamentConfigurationSchema,
