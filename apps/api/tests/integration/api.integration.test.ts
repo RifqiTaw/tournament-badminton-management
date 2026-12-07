@@ -2996,6 +2996,98 @@ describe('replacing a pair\'s players (admin "Ganti pemain")', () => {
   });
 });
 
+describe('participant import (PBSI drawing)', () => {
+  const HEADER = ['No.', 'Name', 'Gender', 'DOB', 'Points', 'Member ID', 'Club', 'seed'];
+  const drawing = (gdp: (string | number | null)[][]) => buildXlsx([
+    {
+      name: 'TPA - Main Draw',
+      rows: [
+        HEADER,
+        [1, 'I Gede Arvino Gamaliel Putra', 'M', '08/11/2012', 296, 312000001, 'ANUGERAH, DENPASAR', 2],
+        [2, 'Komang Darmawan', 'M', '03/01/2012', 0, 312000002, 'Candra Kirana', null],
+        [3, 'Elvan Mahika Pesona Pay', 'm', '03/25/2013', 216, 313000001, 'CHAMPION BALI JAYA', 1],
+      ],
+    },
+    { name: 'GDP', rows: [['No', 'Name', 'Gender', 'Club', 'seed'], ...gdp] },
+  ]).toString('base64');
+  const GDP = [
+    [1, 'Marcello Risal', 'M', 'Reborn BC', null],
+    [null, 'Ninco Endarsan', 'M', 'Reborn BC', null],
+    [2, 'Wijanto', 'M', 'Badminkuy', 1],
+    [null, 'Derman', 'M', '-', null],
+  ];
+
+  it('previews without writing, imports players, categories, teams and seeds, then re-imports as unchanged', async () => {
+    const admin = await seedMember('ADMIN', `drawing-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'PBSI Bali', slug: `pbsi-${randomUUID().slice(0, 8)}`, communityId: admin.communityId })).body.data.id as string;
+    const tpa = (await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Tunggal Pemula Putra', code: 'TPA', discipline: 'SINGLES' })).body.data.id as string;
+    const preview = (fileBase64: string) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/participant-import/preview`).set(headers).send({ fileName: 'drawing.xlsx', fileBase64 });
+    const commit = (fileBase64: string) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/participant-import`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ fileName: 'drawing.xlsx', fileBase64 });
+    const teamsOf = async (categoryId: string) => connection.db.select().from(teams).where(eq(teams.categoryId, categoryId)).orderBy(asc(teams.displayName));
+
+    const first = await preview(drawing(GDP));
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data).toMatchObject({ saved: false, playersToCreate: 7, playersMatched: 0, skipped: [] });
+    expect(first.body.data.categories).toEqual([
+      expect.objectContaining({ code: 'TPA', categoryId: tpa, categoryName: 'Tunggal Pemula Putra', action: 'UPDATE', discipline: 'SINGLES', entries: 3, teamsToCreate: 3, seeded: 2 }),
+      expect.objectContaining({ code: 'GDP', action: 'CREATE', discipline: 'DOUBLES', entries: 2, teamsToCreate: 2, seeded: 1 }),
+    ]);
+    // The preview is rolled back.
+    expect(await teamsOf(tpa)).toHaveLength(0);
+    expect(await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId))).toHaveLength(1);
+
+    const saved = await commit(drawing(GDP));
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.data).toMatchObject({ saved: true, playersToCreate: 7 });
+    const tpaTeams = await teamsOf(tpa);
+    expect(tpaTeams.map((team) => [team.displayName, team.seed, team.clubName])).toEqual([
+      ['Elvan Mahika Pesona Pay', 1, 'CHAMPION BALI JAYA'],
+      ['I Gede Arvino Gamaliel Putra', 2, 'ANUGERAH, DENPASAR'],
+      ['Komang Darmawan', null, 'Candra Kirana'],
+    ]);
+    const gdp = (await connection.db.select().from(tournamentCategories).where(and(eq(tournamentCategories.tournamentId, tournamentId), eq(tournamentCategories.code, 'GDP'))))[0]!;
+    expect(gdp).toMatchObject({ name: 'GDP', discipline: 'DOUBLES', competitionMode: 'INDIVIDUAL' });
+    expect((await teamsOf(gdp.id)).map((team) => [team.displayName, team.seed, team.clubName])).toEqual([
+      ['Marcello Risal / Ninco Endarsan', null, 'Reborn BC'],
+      ['Wijanto / Derman', 1, 'Badminkuy'],
+    ]);
+    // Confirmed registrations with their team and members, as confirming by hand leaves them.
+    const gdpRegistrations = await connection.db.select().from(registrations).where(eq(registrations.categoryId, gdp.id));
+    expect(gdpRegistrations.map((row) => row.status)).toEqual(['CONFIRMED', 'CONFIRMED']);
+    const members = await connection.db.select().from(teamMembers).where(eq(teamMembers.teamId, gdpRegistrations[0]!.teamId!)).orderBy(asc(teamMembers.position));
+    expect(members.map((member) => (member.snapshot as { fullName: string }).fullName)).toEqual([gdpRegistrations[0]!.playerOneSnapshot, gdpRegistrations[0]!.playerTwoSnapshot].map((snapshot) => (snapshot as { fullName: string }).fullName));
+    const roster = await request(app).get(`/api/v1/admin/categories/${gdp.id}/registrations`).set(headers);
+    expect(roster.status, JSON.stringify(roster.body)).toBe(200);
+    expect(roster.body.data).toHaveLength(2);
+    const elroi = (await connection.db.select().from(players).where(eq(players.fullName, 'Elvan Mahika Pesona Pay')))[0]!;
+    expect((await connection.db.select().from(communityPlayerProfiles).where(eq(communityPlayerProfiles.playerId, elroi.id)))[0]).toMatchObject({ gender: 'MALE', birthDate: '2013-03-25' });
+    expect(await connection.db.select().from(externalLinks).where(and(eq(externalLinks.source, 'PBSI'), eq(externalLinks.externalId, '313000001')))).toEqual([expect.objectContaining({ localId: elroi.id, entityType: 'PLAYER' })]);
+
+    // The order of play that follows finds every category and team by itself.
+    const oop = buildXlsx([{ name: 'Saturday 12 Dec 2026', rows: [ORDER_OF_PLAY_HEADER,
+      ['Sat 12/12/2026 09:00', 'TPA', '1', 'R16', 'Elvan Mahika Pesona Pay (CHAMPION BALI JAYA)[1]', 'Komang Darmawan (Candra Kirana)'],
+      ['Sat 12/12/2026 09:30', 'GDP', '1', 'SF', 'Marcello Risal+Ninco Endarsan (Reborn BC)', 'Wijanto+Derman (Badminkuy)[1]'],
+    ] }]).toString('base64');
+    const schedule = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/schedule-import/preview`).set(headers).send({ fileName: 'oop.xlsx', fileBase64: oop });
+    expect(schedule.status, JSON.stringify(schedule.body)).toBe(200);
+    expect(schedule.body.data.events.map((event: { source: string; categoryId: string; matchedBy: string }) => [event.source, event.categoryId, event.matchedBy])).toEqual([['TPA', tpa, 'AUTO'], ['GDP', gdp.id, 'AUTO']]);
+    expect(schedule.body.data.teams).toHaveLength(4);
+    expect(schedule.body.data.teams.every((team: { teamId: string | null; matchedBy: string }) => team.teamId !== null && team.matchedBy === 'AUTO')).toBe(true);
+
+    // The same file again changes nothing; a changed partner is reported, not applied.
+    const again = await commit(drawing([...GDP.slice(0, 3), [null, 'Kadek Baru', 'M', 'Badminkuy', null]]));
+    expect(again.status, JSON.stringify(again.body)).toBe(200);
+    expect(again.body.data).toMatchObject({ playersToCreate: 1, playersMatched: 6 });
+    expect(again.body.data.categories).toEqual([
+      expect.objectContaining({ code: 'TPA', teamsToCreate: 0, unchanged: 3, seeded: 2 }),
+      expect.objectContaining({ code: 'GDP', action: 'UPDATE', teamsToCreate: 0, unchanged: 1, notes: [expect.stringContaining('1 pendaftaran di kategori ini tidak ada di file')] }),
+    ]);
+    expect(again.body.data.skipped).toEqual([{ sheet: 'GDP', row: 4, reason: expect.stringContaining('Ganti pemain') }]);
+    expect(await teamsOf(gdp.id)).toHaveLength(2);
+  });
+});
+
 describe('order of play import and match desk', () => {
   const ROW_TITLE = [['BROSIST 1 ST ANNIVERSARY'], ['Matches of Friday 13/11/2026'], ORDER_OF_PLAY_HEADER];
   const fileOf = (rows: (string | number | null)[][]) =>

@@ -15,6 +15,7 @@ import {
   shuttlePaymentSchema,
   shuttleReportSchema,
   scheduleImportPlanSchema,
+  participantImportPlanSchema,
   bracketViewSchema,
   categoryStandingsSchema,
   clubSummarySchema,
@@ -59,6 +60,7 @@ import {
   type ReplaceTeamPlayersRequest,
   type ReplaceTeamRosterRequest,
   type ScheduleImportRequest,
+  type ParticipantImportRequest,
   type ScheduleMatchRequest,
   type SetRubberLineupRequest,
   type SearchClubsInput,
@@ -74,6 +76,9 @@ import {
 import { z } from "zod";
 
 import type { ApiClient } from "./client";
+
+/** A draw of a few hundred players is read and written in one request: allow it time. */
+const IMPORT_TIMEOUT_MS = 120_000;
 
 const deletedSchema = z.object({ deleted: z.literal(true) });
 const stageActivationSchema = z.object({
@@ -799,6 +804,25 @@ export const adminApi = {
           `/admin/tournaments/${tournamentId}/schedule-import`,
           scheduleImportPlanSchema,
           { method: "POST", body, headers: idempotentHeaders(), auth: true },
+        )
+      ).data,
+  },
+  /** A draw's participants (PBSI's per-event sheets): preview, then import. */
+  participantImport: {
+    preview: async (api: ApiClient, tournamentId: string, body: ParticipantImportRequest) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/participant-import/preview`,
+          participantImportPlanSchema,
+          { method: "POST", body, auth: true, timeoutMs: IMPORT_TIMEOUT_MS },
+        )
+      ).data,
+    commit: async (api: ApiClient, tournamentId: string, body: ParticipantImportRequest) =>
+      (
+        await api.request(
+          `/admin/tournaments/${tournamentId}/participant-import`,
+          participantImportPlanSchema,
+          { method: "POST", body, headers: idempotentHeaders(), auth: true, timeoutMs: IMPORT_TIMEOUT_MS },
         )
       ).data,
   },

@@ -26,6 +26,8 @@ export interface ApiClientOptions {
 export interface ApiRequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown;
   auth?: boolean;
+  /** Overrides the client's timeout for one slow request (a large import). */
+  timeoutMs?: number;
 }
 
 export interface ApiSuccess<T> {
@@ -125,7 +127,7 @@ export class ApiClient {
   }
 
   private async send(path: string, options: ApiRequestOptions, retried = false): Promise<unknown> {
-    const { auth = false, body, headers: initialHeaders, ...init } = options;
+    const { auth = false, body, headers: initialHeaders, timeoutMs = this.timeoutMs, ...init } = options;
     const headers = new Headers(initialHeaders);
     headers.set('Accept', 'application/json');
     if (body !== undefined) headers.set('Content-Type', 'application/json');
@@ -135,7 +137,7 @@ export class ApiClient {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort('timeout'), this.timeoutMs);
+    const timeout = setTimeout(() => controller.abort('timeout'), timeoutMs);
     const sourceSignal = init.signal;
     const abortFromSource = () => controller.abort(sourceSignal?.reason);
     if (sourceSignal?.aborted) abortFromSource();

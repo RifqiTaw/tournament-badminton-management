@@ -4,7 +4,7 @@ import {
   createCategoryRequestSchema,
   type AdminCategoryDetail,
 } from "@tournament/contracts";
-import { ArrowRight, LayoutGrid, Plus, Settings2, Users } from "lucide-react";
+import { ArrowRight, LayoutGrid, Plus, Settings2, Upload, Users } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -109,6 +109,13 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
         title="Kategori"
         description="Buat kategori tunggal atau ganda, lalu buka untuk mengatur format, pendaftaran, dan pertandingannya."
         action={
+          <div className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link href={`/admin/participant-import?tournamentId=${tournamentId}`}>
+              <Upload className="size-4" />
+              Impor peserta
+            </Link>
+          </Button>
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button>
@@ -280,6 +287,7 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
               </form>
             </DialogContent>
           </Dialog>
+          </div>
         }
       />
       {resource.loading ? (

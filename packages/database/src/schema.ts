@@ -1221,7 +1221,7 @@ export const externalLinks = pgTable(
     createdAt: createdAt(),
   },
   (table) => [
-    check('chk_external_links_source', sql`${table.source} in ('TMS')`),
+    check('chk_external_links_source', sql`${table.source} in ('TMS', 'PBSI')`),
     check('chk_external_links_entity_type', sql`${table.entityType} in ('EVENT', 'CATEGORY', 'REGISTRATION', 'PLAYER', 'CLUB')`),
     uniqueIndex('uniq_external_links_scope').on(
       table.source,

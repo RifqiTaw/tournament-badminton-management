@@ -1,0 +1,2 @@
+ALTER TABLE "external_links" DROP CONSTRAINT "chk_external_links_source";--> statement-breakpoint
+ALTER TABLE "external_links" ADD CONSTRAINT "chk_external_links_source" CHECK ("external_links"."source" in ('TMS', 'PBSI'));

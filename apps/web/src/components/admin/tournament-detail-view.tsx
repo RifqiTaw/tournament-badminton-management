@@ -9,6 +9,7 @@ import {
   MapPin,
   RefreshCw,
   Settings2,
+  UsersRound,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -206,11 +207,16 @@ export function TournamentDetailView({
           />
         </div>
       )}
-      <div className="mb-6 grid gap-3 sm:grid-cols-3">
+      <div className="mb-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/categories`}
           icon={<Settings2 className="size-5" />}
           label="Kategori & kompetisi"
+        />
+        <WorkspaceLink
+          href={`/admin/participant-import?tournamentId=${tournamentId}`}
+          icon={<UsersRound className="size-5" />}
+          label="Impor peserta (drawing)"
         />
         <WorkspaceLink
           href={`/admin/tournaments/${tournamentId}/courts`}

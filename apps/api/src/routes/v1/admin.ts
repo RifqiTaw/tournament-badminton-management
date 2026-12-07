@@ -7,6 +7,7 @@ import {
   autoScheduleTournamentRequestSchema,
   callMatchRequestSchema,
   scheduleImportRequestSchema,
+  participantImportRequestSchema,
   recordShuttlePaymentRequestSchema,
   setShuttlesRequestSchema,
   updateCategoryShuttleRequestSchema,
@@ -77,6 +78,7 @@ import type { ViewerCounter } from '../../realtime/viewers.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
 import type { RegistrationService } from '../../application/registration-service.js';
 import { createScheduleImportService } from '../../application/schedule-import/schedule-import-service.js';
+import { createParticipantImportService } from '../../application/participant-import/participant-import-service.js';
 import { createShuttleService } from '../../application/shuttle-service.js';
 import type { StageService } from '../../application/stage-service.js';
 import type { StandingsService } from '../../application/standings-service.js';
@@ -119,6 +121,7 @@ export function adminRoutes(
   const router = Router();
   const idem = idempotent(context);
   const scheduleImport = createScheduleImportService(context);
+  const participantImport = createParticipantImportService(context, tournaments, registrations);
   const shuttles = createShuttleService(context);
   const tenant = (kind: Parameters<typeof requireTenantAdmin>[1], source?: Parameters<typeof requireTenantAdmin>[2]) =>
     requireTenantAdmin(context, kind, source);
@@ -266,6 +269,10 @@ export function adminRoutes(
   // An order of play exported from Tournament Planner (PBSI): preview, then import.
   router.post('/tournaments/:id/schedule-import/preview', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduleImport.preview(String(request.params.id), request.body)));
   router.post('/tournaments/:id/schedule-import', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduleImport.commit(String(request.params.id), request.body, request.principal!, request.requestId)));
+
+  // A draw's participants (PBSI's per-event sheets): preview, then import.
+  router.post('/tournaments/:id/participant-import/preview', validate('params', idParams), validate('body', participantImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await participantImport.preview(String(request.params.id), request.body, request.principal!)));
+  router.post('/tournaments/:id/participant-import', validate('params', idParams), validate('body', participantImportRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await participantImport.commit(String(request.params.id), request.body, request.principal!, request.requestId)));
 
   // Shuttles: the rules, the recap of every counted match and team, validation and payments.
   router.get('/tournaments/:id/shuttles', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await shuttles.report(String(request.params.id))));
