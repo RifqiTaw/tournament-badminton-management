@@ -134,7 +134,9 @@ export function PublicMatchFilters({
   // The court comes along too: a match called to a court moves into that court's place.
   const entries = serverEntries.map((entry) => {
     const latest = live.matches[entry.id];
-    return latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest), courtId: latest.courtId } : entry;
+    const newest = latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest), courtId: latest.courtId } : entry;
+    // Stopped by the organisers: the score already on screen goes too, without a reload.
+    return live.problem === "paused" && newest.status === "IN_PROGRESS" ? { ...newest, score: null, sets: [], serviceState: null } : newest;
   });
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))

@@ -1,5 +1,6 @@
 import {
   activePublicLiveMode,
+  hideLiveScore,
   PUBLIC_LIVE_PAUSED_RETRY_SECONDS,
   PUBLIC_LIVE_SLOW_SECONDS,
   stricterPublicLiveMode,
@@ -37,6 +38,9 @@ interface Setting {
  * read at most every few seconds and forgotten the moment an admin changes it, and the
  * tournament a match belongs to is remembered for good. So while live scores are paused,
  * the polling crowd costs no database work at all.
+ *
+ * Pages, schedules and brackets stay open while paused, but their answers go through
+ * `redact`, so a reload (or a page that refreshes itself) shows no score in play either.
  */
 export function createPublicLiveService(context: ApplicationContext) {
   const settings = new Map<string, Setting>();
@@ -114,6 +118,11 @@ export function createPublicLiveService(context: ApplicationContext) {
       })().then(() => next(), next);
     };
 
+  async function redact<T extends Parameters<typeof hideLiveScore>[0]>(tournamentId: string | undefined, list: T[]): Promise<T[]> {
+    if (!list.some((match) => match.status === 'IN_PROGRESS')) return list;
+    return (await viewerMode(tournamentId)) === 'PAUSED' ? list.map(hideLiveScore) : list;
+  }
+
   async function get(tournamentId: string): Promise<PublicLiveState> {
     const row = (await context.db
       .select({ mode: tournaments.publicLiveMode, until: tournaments.publicLiveUntil })
@@ -130,6 +139,13 @@ export function createPublicLiveService(context: ApplicationContext) {
     /** For `/matches/:id`: only viewers following the score (`?live=1`); a page load always passes. */
     gateMatchLive: gate((request) => (request.query.live === '1' ? tournamentForMatch(String(request.params.id)) : undefined)),
     get,
+    /** For lists of one tournament's matches that are not live polls. */
+    redact,
+    /** For a match page load, which the gate lets through. */
+    async redactMatch<T extends Parameters<typeof hideLiveScore>[0]>(id: string, match: T): Promise<T> {
+      if (match.status !== 'IN_PROGRESS') return match;
+      return (await redact(await tournamentForMatch(id), [match]))[0]!;
+    },
 
     async update(tournamentId: string, input: UpdatePublicLiveRequest, actor: Principal, requestId?: string): Promise<PublicLiveState> {
       const before = await get(tournamentId);

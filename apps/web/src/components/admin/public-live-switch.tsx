@@ -52,7 +52,7 @@ const DURATIONS: { value: "" | "15" | "30" | "60"; label: string }[] = [
 /** What viewers get, in words. */
 export function describePublicLive(state: PublicLiveState): string {
   if (state.effectiveMode === "PAUSED")
-    return "Dihentikan: penonton tidak menerima skor live. Jadwal dan bagan tetap bisa dibuka.";
+    return "Dihentikan: skor pertandingan yang sedang berjalan disembunyikan dari penonton. Jadwal, bagan, dan hasil yang sudah selesai tetap bisa dibuka.";
   if (state.effectiveMode === "SLOW")
     return `Hemat: skor penonton diperbarui tiap ${PUBLIC_LIVE_SLOW_SECONDS} detik.`;
   return "Normal: skor penonton diperbarui otomatis tiap beberapa detik.";

@@ -103,6 +103,8 @@ export const matchSummarySchema = z.object({
   /** When it was started and finished: the match clock on scoreboards and live pages. */
   startedAt: isoDateTimeSchema.nullable().optional(),
   completedAt: isoDateTimeSchema.nullable().optional(),
+  /** Set on public answers while the organisers have stopped live scores. */
+  scoreHidden: z.boolean().optional(),
 });
 export type MatchSummary = z.infer<typeof matchSummarySchema>;
 

@@ -3723,6 +3723,27 @@ describe('public live emergency switch', () => {
     expect(audit.length).toBe(3);
   });
 
+  it('hides the score of a match in play from every public answer while stopped', async () => {
+    const { slug, matchId, setMode } = await fixture();
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', homeSetsWon: 1, revision: 7 }).where(eq(matches.id, matchId));
+    await connection.db.insert(matchSets).values({ id: randomUUID(), matchId, setNumber: 1, homeScore: 15, awayScore: 9, status: 'COMPLETED', winner: 'HOME' });
+    const categoryId = (await connection.db.select().from(matches).where(eq(matches.id, matchId)))[0]!.categoryId;
+    const read = async () => [
+      (await request(app).get(`/api/v1/public/tournaments/${slug}/schedule`)).body.data[0],
+      (await request(app).get(`/api/v1/public/categories/${categoryId}/matches`)).body.data[0],
+      (await request(app).get(`/api/v1/public/matches/${matchId}`)).body.data,
+    ];
+
+    await setMode({ mode: 'PAUSED' });
+    for (const match of await read()) expect(match).toMatchObject({ status: 'IN_PROGRESS', scoreHidden: true, sets: [], homeSetsWon: 0, revision: 0 });
+
+    await setMode({ mode: 'NORMAL' });
+    for (const match of await read()) {
+      expect(match).toMatchObject({ homeSetsWon: 1, revision: 7, sets: [expect.objectContaining({ homeScore: 15, awayScore: 9 })] });
+      expect(match.scoreHidden).toBeUndefined();
+    }
+  });
+
   it('lets a CDN keep successful public answers for a few seconds, and nothing else', async () => {
     const { headers, slug, tournamentId, matchId, setMode } = await fixture();
     const live = await request(app).get(`/api/v1/public/tournaments/${slug}/live`);

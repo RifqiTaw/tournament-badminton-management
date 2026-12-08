@@ -1964,7 +1964,7 @@ export function MatchDetailView({
                 </p>
               ) : null}
               <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
-                {match.resultType === "WALKOVER" ? "—" : match.homeSetsWon}
+                {match.resultType === "WALKOVER" || match.scoreHidden ? "—" : match.homeSetsWon}
               </p>
             </div>
             <span className="text-slate-400">vs</span>
@@ -1978,7 +1978,7 @@ export function MatchDetailView({
                 </p>
               ) : null}
               <p className="mt-4 text-5xl font-black tabular-nums text-brand-800 sm:text-7xl">
-                {match.resultType === "WALKOVER" ? "—" : match.awaySetsWon}
+                {match.resultType === "WALKOVER" || match.scoreHidden ? "—" : match.awaySetsWon}
               </p>
             </div>
           </CardContent>
@@ -2263,6 +2263,7 @@ function TieDetailView({
   const ordered = inPlayOrder(rubbers);
   const toWin = Math.floor(ordered.length / 2) + 1;
   const walkover = match.resultType === "WALKOVER";
+  const noScore = walkover || !!match.scoreHidden;
   return (
     <div className="space-y-5">
       <div>
@@ -2298,19 +2299,19 @@ function TieDetailView({
         <CardContent
           className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 p-6 text-center"
           role="status"
-          aria-label={`Skor partai: ${home} ${match.homeRubbersWon}, ${away} ${match.awayRubbersWon}`}
+          aria-label={match.scoreHidden ? "Skor partai disembunyikan sementara" : `Skor partai: ${home} ${match.homeRubbersWon}, ${away} ${match.awayRubbersWon}`}
         >
           <div>
             <p className="font-bold">{home}</p>
             <p className="mt-2 text-5xl font-black tabular-nums">
-              {walkover ? "—" : match.homeRubbersWon}
+              {noScore ? "—" : match.homeRubbersWon}
             </p>
           </div>
           <span className="text-slate-400">vs</span>
           <div>
             <p className="font-bold">{away}</p>
             <p className="mt-2 text-5xl font-black tabular-nums">
-              {walkover ? "—" : match.awayRubbersWon}
+              {noScore ? "—" : match.awayRubbersWon}
             </p>
           </div>
         </CardContent>
@@ -2348,7 +2349,7 @@ function TieDetailView({
               (set) => set.status === "IN_PROGRESS",
             );
             const played =
-              rubber.status === "COMPLETED" || rubber.status === "IN_PROGRESS";
+              !rubber.scoreHidden && (rubber.status === "COMPLETED" || rubber.status === "IN_PROGRESS");
             return (
               <div
                 key={rubber.id}

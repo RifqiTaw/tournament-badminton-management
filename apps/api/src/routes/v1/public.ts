@@ -46,7 +46,7 @@ export function publicRoutes(
   });
   router.get('/tournaments/:slug/schedule', validate('params', slugParams), validate('query', scheduleQuerySchema), async (request, response) => {
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
-    collection(response, await matchService.list({ tournamentId: tournament.id, ...request.query }));
+    collection(response, await publicLive.redact(tournament.id, await matchService.list({ tournamentId: tournament.id, ...request.query })));
   });
   router.get('/tournaments/:slug/live', validate('params', slugParams), publicLive.gateTournamentLive, async (request, response) => {
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
@@ -79,14 +79,14 @@ export function publicRoutes(
   });
   router.get('/categories/:categoryId/matches', validate('params', categoryParams), validate('query', listMatchesQuerySchema.partial()), async (request, response) => {
     const categoryId = String(request.params.categoryId);
-    await requirePublishedCategory(categoryId);
-    collection(response, await matchService.list({ ...request.query, categoryId }));
+    const category = await tournaments.getCategory(categoryId);
+    collection(response, await publicLive.redact(category.tournamentId, await matchService.list({ ...request.query, categoryId })));
   });
   router.get('/categories/:categoryId/bracket', validate('params', categoryParams), async (request, response) => {
     const categoryId = String(request.params.categoryId);
-    await requirePublishedCategory(categoryId);
+    const category = await tournaments.getCategory(categoryId);
     const view = await standings.bracket(categoryId);
-    success(response, { categoryId: view.categoryId, bracket: view.bracket, matches: view.matches, championTeamId: view.championTeamId });
+    success(response, { categoryId: view.categoryId, bracket: view.bracket, matches: await publicLive.redact(category.tournamentId, view.matches), championTeamId: view.championTeamId });
   });
   router.get('/categories/:categoryId/champion', validate('params', categoryParams), async (request, response) => {
     const categoryId = String(request.params.categoryId);
@@ -94,7 +94,8 @@ export function publicRoutes(
     success(response, await standings.champion(categoryId));
   });
   router.get('/matches/:id', validate('params', idParams), publicLive.gateMatchLive, async (request, response) => {
-    success(response, await matchService.get(String(request.params.id)));
+    const id = String(request.params.id);
+    success(response, await publicLive.redactMatch(id, await matchService.get(id)));
   });
   void assignedMatchesQuerySchema;
   return router;

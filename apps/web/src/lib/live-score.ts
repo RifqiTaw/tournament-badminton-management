@@ -19,7 +19,7 @@ export interface LiveScoreFields {
 
 /** List cards print a score once there is one: results, and every match while it is live. */
 export const hasCardScore = (match: MatchSummary): boolean =>
-  showsScore(match) || (match.status === 'IN_PROGRESS' && match.resultType !== 'WALKOVER');
+  showsScore(match) || (match.status === 'IN_PROGRESS' && match.resultType !== 'WALKOVER' && !match.scoreHidden);
 
 /**
  * The score-bearing fields of a public match card. Shared by the server render and the

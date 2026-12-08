@@ -1,4 +1,4 @@
-import type { MatchDetail, MatchSummary, Team } from '@tournament/contracts';
+import { hideLiveScore, type MatchDetail, type MatchSummary, type Team } from '@tournament/contracts';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -141,6 +141,32 @@ describe("the organisers' emergency switch, as viewers see it", () => {
     comeBack();
     await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 9 poin', { exact: false }).length).toBeGreaterThan(0));
     expect(screen.queryByText('Skor live dihentikan sementara oleh panitia')).not.toBeInTheDocument();
+  });
+
+  it('takes the score already on screen away, and brings it back when scores resume', async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.spyOn(publicApi, 'followLive')
+      .mockRejectedValueOnce(paused())
+      .mockResolvedValue(followed([match('match-1', 'court-1', 9, 11) as MatchDetail]));
+    const shown = (points: number) => screen.queryAllByLabelText(`Gim 1 (berlangsung): ${points} poin`, { exact: false });
+    renderSchedule([match('match-1', 'court-1', 5, 10)]);
+    expect(shown(5).length).toBeGreaterThan(0);
+    comeBack();
+    await screen.findByText('Skor live dihentikan sementara oleh panitia');
+    expect(shown(5)).toHaveLength(0);
+
+    now += 80_000;
+    comeBack();
+    await waitFor(() => expect(shown(9).length).toBeGreaterThan(0));
+  });
+
+  it('shows a page loaded during the stop without a score, then the real one although no point was played since', async () => {
+    vi.spyOn(publicApi, 'followLive').mockResolvedValue(followed([match('match-1', 'court-1', 9, 11) as MatchDetail]));
+    renderSchedule([hideLiveScore(match('match-1', 'court-1', 5, 11))]);
+    expect(screen.queryAllByLabelText('Gim 1 (berlangsung)', { exact: false })).toHaveLength(0);
+    comeBack();
+    await waitFor(() => expect(screen.getAllByLabelText('Gim 1 (berlangsung): 9 poin', { exact: false }).length).toBeGreaterThan(0));
   });
 
   it('polls at the slower pace the organisers asked for', async () => {

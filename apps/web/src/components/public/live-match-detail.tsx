@@ -1,5 +1,6 @@
 "use client";
 
+import { hideLiveScore } from "@tournament/contracts";
 import type { ComponentProps } from "react";
 
 import { MatchDetailView } from "@/components/public/public-views";
@@ -21,7 +22,9 @@ export function LiveMatchDetail(props: ComponentProps<typeof MatchDetailView>) {
     revisions: { [match.id]: match.revision },
   });
   const latest = live.matches[match.id];
-  const current = latest && latest.revision > match.revision ? latest : match;
+  const newest = latest && latest.revision > match.revision ? latest : match;
+  // Stopped by the organisers: the score already on screen goes too, without a reload.
+  const current = live.problem === "paused" ? hideLiveScore(newest) : newest;
   return (
     <div className="space-y-4">
       {current.status === "IN_PROGRESS" ? (

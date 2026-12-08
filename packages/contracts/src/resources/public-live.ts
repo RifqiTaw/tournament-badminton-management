@@ -8,7 +8,7 @@ import { isoDateTimeSchema } from '../common/primitives.js';
  * - `NORMAL`: viewers follow live scores at the usual pace.
  * - `SLOW`: viewers ask every `PUBLIC_LIVE_SLOW_SECONDS` instead.
  * - `PAUSED`: the live-score endpoints answer `LIVE_PAUSED` without touching the
- *   database; schedules and brackets stay open.
+ *   database; schedules and brackets stay open, without the scores of matches in play.
  *
  * Referees, the desk, court monitors and admins are never affected: they use their own
  * signed-in routes.
@@ -31,6 +31,38 @@ export function stricterPublicLiveMode(a: PublicLiveMode, b: PublicLiveMode): Pu
 /** A tournament's own setting once its time limit, if any, has run out. */
 export function activePublicLiveMode(mode: PublicLiveMode, until: string | null, now: Date): PublicLiveMode {
   return until !== null && Date.parse(until) <= now.getTime() ? 'NORMAL' : mode;
+}
+
+interface ScoreBearing {
+  status: string;
+  revision: number;
+  homeSetsWon: number;
+  awaySetsWon: number;
+  homeRubbersWon: number;
+  awayRubbersWon: number;
+  sets?: unknown[] | undefined;
+  relay?: unknown;
+  scoreHidden?: boolean | undefined;
+}
+
+/**
+ * A match as viewers may see it while live scores are stopped: one in play keeps its
+ * players and court but no score. Its revision drops to 0, so that the real answer wins
+ * as soon as scores are back, even if no point was played in between.
+ */
+export function hideLiveScore<T extends ScoreBearing>(match: T): T {
+  if (match.status !== 'IN_PROGRESS') return match;
+  return {
+    ...match,
+    scoreHidden: true,
+    revision: 0,
+    homeSetsWon: 0,
+    awaySetsWon: 0,
+    homeRubbersWon: 0,
+    awayRubbersWon: 0,
+    ...(match.sets === undefined ? {} : { sets: [] }),
+    ...(match.relay ? { relay: null } : {}),
+  };
 }
 
 export const publicLiveStateSchema = z.object({

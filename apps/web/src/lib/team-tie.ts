@@ -67,9 +67,9 @@ export function rubberStatus(
 
 /** Whether a list card or bracket slot prints numbers: results always, a tie's rubbers while it is live. */
 export function showsScore(
-  match: Pick<MatchSummary, 'kind' | 'status' | 'resultType' | 'relay'>,
+  match: Pick<MatchSummary, 'kind' | 'status' | 'resultType' | 'relay' | 'scoreHidden'>,
 ): boolean {
-  if (match.resultType === 'WALKOVER') return false;
+  if (match.resultType === 'WALKOVER' || match.scoreHidden) return false;
   return match.status === 'COMPLETED' || ((match.kind === 'TIE' || !!match.relay) && match.status === 'IN_PROGRESS');
 }
 
