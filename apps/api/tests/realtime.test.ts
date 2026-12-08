@@ -14,7 +14,7 @@ import { createRealtimeServer, createSocketRealtimePublisher, type RealtimeServe
 import { createViewerCounter } from '../src/realtime/viewers.js';
 
 const config: ApiConfig = {
-  NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
+  OPEN_REGISTRATION: false, NODE_ENV: 'test', HOST: '127.0.0.1', PORT: 3001, DATABASE_URL: 'postgres://test:test@localhost/test',
   JWT_SECRET: 'test-secret-that-is-longer-than-thirty-two-characters', ACCESS_TOKEN_TTL_SECONDS: 900,
   REFRESH_TOKEN_TTL_SECONDS: 3600, COMMUNITY_INVITATION_TTL_SECONDS: 604_800,
   CORS_ORIGIN: 'http://localhost:3001', SOCKET_PATH: '/socket.io', COOKIE_SECURE: false, TRUST_PROXY: false, PUBLIC_RATE_LIMIT_PER_MINUTE: 120, PUBLIC_LIVE_MODE: 'NORMAL', MIGRATE_ON_START: false,

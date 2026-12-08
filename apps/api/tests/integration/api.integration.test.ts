@@ -47,6 +47,7 @@ import { buildXlsx, ORDER_OF_PLAY_HEADER } from '../support/xlsx-fixture.js';
 
 const connection = createDatabase(testDatabaseUrl());
 const config: ApiConfig = {
+  OPEN_REGISTRATION: true,
   NODE_ENV: 'test',
   HOST: '127.0.0.1',
   PORT: 3001,
@@ -3666,6 +3667,23 @@ describe('permanent tournament deletion', () => {
     const refused = await request(app).post(`/api/v1/admin/tournaments/${active.tournamentId}/purge`).set({ ...mine, 'Idempotency-Key': randomUUID() }).send({ reason: 'Masih berjalan' });
     expect(refused.status).toBe(409);
     expect((await connection.db.select().from(matches).where(eq(matches.tournamentId, active.tournamentId))).length).toBe(1);
+  });
+});
+
+describe('registration by invitation only', () => {
+  it('refuses a stranger and lets the invited address create its account', async () => {
+    const owner = await seedMember('OWNER', `closed-${randomUUID()}@example.test`);
+    const headers = bearer((await login(owner.email, owner.password)).token);
+    const email = `new-${randomUUID()}@example.test`;
+    const invitation = await request(app).post(`/api/v1/communities/${owner.communityId}/invitations`).set(headers).send({ email, role: 'MEMBER' });
+    const invitationToken = invitation.body.data.token as string;
+    app = createApp(createApplicationContext({ ...config, OPEN_REGISTRATION: false }, connection.db, connection));
+    const register = (body: Record<string, unknown>) => request(app).post('/api/v1/auth/register').send({ email, password: 'a-long-password', fullName: 'New Person', ...body });
+
+    expect((await register({})).status).toBe(403);
+    expect((await register({ invitationToken: 'not-a-real-token' })).status).toBe(403);
+    expect((await register({ invitationToken, email: 'someone-else@example.test' })).status).toBe(403);
+    expect((await register({ invitationToken })).status).toBe(201);
   });
 });
 

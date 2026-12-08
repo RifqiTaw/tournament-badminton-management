@@ -28,11 +28,13 @@ export const loginRequestSchema = z.object({
 });
 export type LoginRequest = z.infer<typeof loginRequestSchema>;
 
-/** Public self-registration: identity only. Never accepts a role or community. */
+/** Self-registration: identity only. Never accepts a role or community. */
 export const registerRequestSchema = z.object({
   email: z.email(),
   password: z.string().min(8).max(256),
   fullName: nonEmptyTextSchema.max(200),
+  /** From the invitation link. Required unless the server has opened registration to anyone. */
+  invitationToken: z.string().min(1).max(200).optional(),
 });
 export type RegisterRequest = z.infer<typeof registerRequestSchema>;
 

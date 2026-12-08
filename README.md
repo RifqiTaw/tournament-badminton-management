@@ -103,6 +103,7 @@ Perintah seed aman dijalankan kembali. Seed turnamen hanya menambahkan data cont
 | `NEXT_PUBLIC_PUBLIC_LIVE` | Isi `polling` bila penonton publik tidak boleh membuka koneksi Socket.IO |
 | `NEXT_PUBLIC_ADMIN_LIVE` | Isi `polling` bila hosting membatasi permintaan bersamaan: layar admin bertanya tiap 2 detik, wasit dan monitor tetap realtime |
 | `PUBLIC_LIVE_MODE` | Saklar darurat skor live penonton untuk semua turnamen: `NORMAL` (bawaan), `SLOW`, atau `PAUSED` |
+| `OPEN_REGISTRATION` | `true` membuka pendaftaran akun untuk siapa pun; bawaan: hanya lewat link undangan |
 
 Setelah mengubah konfigurasi API atau Socket.IO, mulai ulang kedua server pengembangan.
 

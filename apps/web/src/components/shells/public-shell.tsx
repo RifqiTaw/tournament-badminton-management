@@ -58,10 +58,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           />
           <FooterLinks
             title="Panitia"
-            links={[
-              { href: "/login", label: "Masuk" },
-              { href: "/register", label: "Daftar akun" },
-            ]}
+            links={[{ href: "/login", label: "Masuk" }]}
           />
         </div>
         <div className="relative border-t border-white/10">

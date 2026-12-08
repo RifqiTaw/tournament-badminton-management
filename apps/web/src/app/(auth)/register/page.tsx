@@ -10,7 +10,7 @@ export default function RegisterPage() {
     <AuthLayout
       eyebrow="Akun baru"
       title="Buat akun baru"
-      description="Daftar, lalu buat atau gabung ke komunitas untuk mulai mengelola turnamen."
+      description="Untuk panitia dan wasit yang diundang ke komunitas."
     >
       <Suspense fallback={<p className="text-sm text-slate-500">Menyiapkan pendaftaran…</p>}>
         <RegisterForm />

@@ -48,6 +48,8 @@ export default defineConfig({
         CORS_ORIGIN: WEB_ORIGIN,
         SOCKET_PATH: '/socket.io',
         COOKIE_SECURE: 'false',
+        // Specs create their owners straight through the API.
+        OPEN_REGISTRATION: 'true',
       },
     },
     {

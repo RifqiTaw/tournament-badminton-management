@@ -50,6 +50,8 @@ const environmentSchema = z
      * their own switch too; viewers get the stricter of the two.
      */
     PUBLIC_LIVE_MODE: emptyAsUnset(z.preprocess((value) => (typeof value === 'string' ? value.trim().toUpperCase() : value), publicLiveModeSchema).default('NORMAL')),
+    /** "true" lets anyone create an account; otherwise only someone holding an invitation can. */
+    OPEN_REGISTRATION: emptyAsUnset(z.enum(['true', 'false']).default('false').transform((value) => value === 'true')),
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

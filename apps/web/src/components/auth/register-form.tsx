@@ -23,15 +23,28 @@ export function RegisterForm() {
   const form = useForm<RegisterRequest>({ resolver: zodResolver(registerRequestSchema), defaultValues: { email: '', password: '', fullName: '' } });
   const next = searchParams.get('next');
   const loginHref = next ? `/login?next=${encodeURIComponent(next)}` : '/login';
+  const invitationToken = next?.match(/^\/invitations\/([^/?#]+)$/)?.[1];
 
   async function onSubmit(values: RegisterRequest) {
     setError(null);
     try {
-      await register(values);
+      await register({ ...values, invitationToken });
       router.replace(next?.startsWith('/') ? next : '/communities');
     } catch (cause) {
       setError(cause instanceof ApiClientError ? cause.message : 'Gagal mendaftar. Periksa koneksi lalu coba lagi.');
     }
+  }
+
+  // Accounts are for event staff: without an invitation link there is nothing to fill in.
+  if (!invitationToken) {
+    return (
+      <div className="space-y-4">
+        <p className="rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
+          Akun hanya dibuat lewat link undangan. Minta panitia atau pemilik komunitas mengundang alamat email Anda, lalu buka link tersebut.
+        </p>
+        <Button asChild className="h-11 w-full rounded-xl"><Link href={loginHref}>Masuk</Link></Button>
+      </div>
+    );
   }
 
   return (

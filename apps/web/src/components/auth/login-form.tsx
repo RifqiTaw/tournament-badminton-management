@@ -22,7 +22,8 @@ export function LoginForm() {
   const [error, setError] = useState<string | null>(null);
   const form = useForm<LoginRequest>({ resolver: zodResolver(loginRequestSchema), defaultValues: { email: '', password: '' } });
   const next = searchParams.get('next');
-  const registerHref = next ? `/register?next=${encodeURIComponent(next)}` : '/register';
+  // Only someone who came from an invitation link can create an account.
+  const registerHref = next?.startsWith('/invitations/') ? `/register?next=${encodeURIComponent(next)}` : null;
 
   async function onSubmit(values: LoginRequest) {
     setError(null);
@@ -57,7 +58,9 @@ export function LoginForm() {
         </Button>
         <p className="text-center text-sm text-slate-500">
           Belum punya akun?{' '}
-          <Link className="font-semibold text-brand-700 hover:underline" href={registerHref}>Daftar sekarang</Link>
+          {registerHref
+            ? <Link className="font-semibold text-brand-700 hover:underline" href={registerHref}>Daftar sekarang</Link>
+            : 'Minta undangan dari panitia.'}
         </p>
       </form>
     </Form>

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import type { LoginRequest, RegisterRequest } from '@tournament/contracts';
-import { communities, communityMemberships, refreshSessions, scorerAssignments, users } from '@tournament/database';
+import { communities, communityInvitations, communityMemberships, refreshSessions, scorerAssignments, users } from '@tournament/database';
 import { and, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import { SignJWT, jwtVerify } from 'jose';
 
@@ -60,11 +60,25 @@ const REFRESH_REUSE_GRACE_MS = 60_000;
 export function createAuthService(context: ApplicationContext) {
   return {
     /**
-     * Public self-registration: identity only, never a role or a community (MC-4).
-     * There is no "first admin" bootstrap — a registered user gains authority only by
-     * creating or being invited into a community.
+     * Self-registration: identity only, never a role or a community (MC-4). There is no
+     * "first admin" bootstrap — a registered user gains authority only by creating or
+     * being invited into a community. Accounts are for event staff, so unless
+     * OPEN_REGISTRATION is set one needs a pending invitation sent to that email.
      */
     async register(input: RegisterRequest) {
+      if (!context.config.OPEN_REGISTRATION) {
+        const invitation = input.invitationToken === undefined ? undefined : (await context.db
+          .select({ email: communityInvitations.email })
+          .from(communityInvitations)
+          .where(and(
+            eq(communityInvitations.tokenHash, hashValue(input.invitationToken)),
+            eq(communityInvitations.status, 'PENDING'),
+            gt(communityInvitations.expiresAt, context.now().toISOString()),
+          )))[0];
+        if (invitation === undefined) fail('FORBIDDEN', 'Pendaftaran akun hanya lewat undangan panitia');
+        if (invitation.email !== input.email.toLowerCase()) fail('FORBIDDEN', 'Pakai alamat email yang diundang');
+      }
+
       const existing = await context.db.query.users.findFirst({
         where: (table, operators) => operators.eq(table.email, input.email.toLowerCase()),
       });
