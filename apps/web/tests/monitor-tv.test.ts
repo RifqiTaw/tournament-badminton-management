@@ -121,8 +121,8 @@ describe('TV court monitor', () => {
     expect(10.4 * 1.05 + 2 * 0.54).toBeCloseTo(12, 1);
     expect(script).not.toContain('fitNames');
     expect(css).not.toMatch(/\.name\.two/);
-    // Earlier games' points as large as the live points.
-    expect(/(?:^|\n)\.games\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]).toBe(/(?:^|\n)\.points\s*\{[^}]*font-size:\s*([\d.]+)vw/.exec(css)?.[1]);
+    // Earlier games: smaller than the live points, in columns of one width so "15" "0" never reads "150".
+    expect(css).toMatch(/\.games span\s*\{[^}]*width:\s*12\.5vw;[^}]*font-size:\s*10vw/);
   });
 
   it('writes names in capitals on one line, cut with an ellipsis when too long', () => {

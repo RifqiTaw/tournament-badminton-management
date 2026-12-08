@@ -126,19 +126,25 @@ a { color: #6ee7b7; }
   text-overflow: ellipsis;
 }
 /*
- * The earlier games' points, beside the points box, as large as the live points and in
- * the side's colour: no box of their own.
+ * The games already decided, beside the points box: one column each, equally wide
+ * whatever the digits, so "15" and "0" never read as "150" and the two rows line up.
+ * Smaller and dimmer than the live points, in the side's colour.
  */
 .games {
-  height: 16vw;
-  line-height: 15.2vw;
-  font-size: 13.4vw;
-  font-weight: bold;
-  margin: 0 0.6vw 0 1vw;
-  white-space: nowrap;
+  display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-flex: none; flex: none;
+  margin: 0 1vw;
 }
-/* As large as the live points, a little dimmer: the games already decided. */
-.games span { display: inline-block; padding: 0 0.6vw; opacity: 0.7; }
+.games span {
+  width: 12.5vw;
+  height: 16vw;
+  line-height: 15.6vw;
+  font-size: 10vw;
+  font-weight: bold;
+  text-align: center;
+  border-left: 0.3vw solid #4b5563;
+  opacity: 0.75;
+}
 .side.home .games { color: #fb923c; }
 .side.away .games { color: #4ade80; }
 .points {
