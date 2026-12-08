@@ -141,6 +141,7 @@ describe('TV court monitor', () => {
     /** Long polling: when set, the pulse is held until the test answers it. */
     let pulse: ((url: string, respond: (reply: Reply) => void) => void) | null = null;
     let sent: { method: string; url: string; body: string | null; auth: string | null }[];
+    let plays = 0;
 
     class FakeXhr {
       readyState = 0;
@@ -179,10 +180,14 @@ describe('TV court monitor', () => {
       document.body.innerHTML = '<div id="monitor-tv"></div>';
       window.history.replaceState(null, '', '/monitor/tv?tournamentId=t1&courtId=court-1');
       vi.stubGlobal('XMLHttpRequest', FakeXhr);
+      // jsdom plays no media; the keep-awake video only needs play() to exist.
+      plays = 0;
+      vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(() => { plays += 1; return Promise.resolve(); });
     });
     afterEach(() => {
       vi.useRealTimers();
       vi.unstubAllGlobals();
+      vi.restoreAllMocks();
     });
 
     const live = detail('m1', 'IN_PROGRESS', [
@@ -334,6 +339,75 @@ describe('TV court monitor', () => {
       expect(document.querySelector('.waiting-label')!.textContent).toBe('Dipanggil · #1');
       expect([...document.querySelectorAll('.waiting-team')].map((node) => node.textContent)).toEqual(['Andi / Budi', 'Candra / Dedi']);
       expect(document.querySelector('.footer')).toBeNull();
+    });
+
+    it('keeps the session when the network is down at start or mid-way, instead of asking to sign in', async () => {
+      // Woken from sleep before the Wi-Fi is back: no answer at all.
+      routes = { 'POST /api/v1/auth/refresh': { status: 0, body: null } };
+      serve();
+      load(false);
+      await vi.advanceTimersByTimeAsync(10);
+      expect(text()).toContain('Menyambung ulang ke server');
+      expect(text()).not.toContain('Masuk dengan akun');
+
+      // Back online: the saved session still works, with no sign-in.
+      routes['POST /api/v1/auth/refresh'] = { status: 200, body: { data: { accessToken: 'token-3' } } };
+      await vi.advanceTimersByTimeAsync(2100);
+      expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['12', '9']);
+
+      // The token expires while the server is restarting: a retry, not a sign-in.
+      routes['GET /api/v1/scorer/matches/m1'] = { status: 401, body: {} };
+      routes['POST /api/v1/auth/refresh'] = { status: 502, body: {} };
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(text()).not.toContain('Masuk dengan akun');
+      routes['GET /api/v1/scorer/matches/m1'] = { status: 200, body: { data: live } };
+      routes['POST /api/v1/auth/refresh'] = { status: 200, body: { data: { accessToken: 'token-4' } } };
+      await vi.advanceTimersByTimeAsync(20000);
+      expect(text()).not.toContain('Masuk dengan akun');
+      expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['12', '9']);
+    });
+
+    it('plays a tiny silent video to keep the TV awake, outside the board, unless ?awake=0', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-5' } } } };
+      serve();
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      const video = document.querySelector<HTMLVideoElement>('video.awake')!;
+      expect(video.getAttribute('src')).toBe('/monitor-tv/awake.mp4');
+      expect(video.muted && video.loop).toBe(true);
+      expect(document.getElementById('monitor-tv')!.contains(video)).toBe(false);
+      expect(plays).toBeGreaterThan(0);
+      // Redrawing the board leaves it alone.
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(document.querySelectorAll('video.awake')).toHaveLength(1);
+    });
+
+    it('catches up at once after the TV slept, and reloads about hourly only between matches', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-6' } } } };
+      serve();
+      const reload = vi.fn();
+      vi.stubGlobal('location', { ...window.location, pathname: '/monitor/tv', search: '?tournamentId=t1&courtId=court-1', reload });
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      const reads = () => sent.filter((call) => call.url.endsWith('/courts/court-1/queue')).length;
+
+      // Asleep: timers stand still, then the clock jumps ahead by minutes.
+      const before = reads();
+      vi.setSystemTime(Date.now() + 10 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(reads()).toBeGreaterThan(before);
+
+      // A match on court: no reload even past the hour.
+      vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+      await vi.advanceTimersByTimeAsync(15000);
+      await vi.advanceTimersByTimeAsync(15000);
+      expect(reload).not.toHaveBeenCalled();
+
+      // The court is free and the page loads: reload.
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 200, body: { data: [summary('m2', 'READY')] } };
+      routes['GET /monitor/tv?tournamentId=t1&courtId=court-1'] = { status: 200, body: {} };
+      await vi.advanceTimersByTimeAsync(31000);
+      expect(reload).toHaveBeenCalled();
     });
   });
 });

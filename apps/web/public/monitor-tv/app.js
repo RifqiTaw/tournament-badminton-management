@@ -24,6 +24,14 @@
   var SCORE_SAFETY_MS = 15000;
   var MAX_BACKOFF_MS = 15000;
   var STALE_MS = 60000;
+  // Staying up all day on a TV: a silent 1 KB video (16x16, 2 frames a second) keeps
+  // the screen from dozing off, and the page reloads about hourly, only between matches
+  // and only when the server answers, so it never ends on an error page.
+  var AWAKE_VIDEO = '/monitor-tv/awake.mp4';
+  var WATCH_EVERY_MS = 15000;
+  // A watchdog beat this late means the TV was asleep: catch up at once.
+  var SLEPT_AFTER_MS = 45000;
+  var RELOAD_EVERY_MS = 60 * 60 * 1000;
 
   // ---------------------------------------------------------------- helpers
   function first(list, test) {
@@ -154,26 +162,37 @@
     xhr.send(body === null ? null : JSON.stringify(body));
   }
 
-  /** Swaps the refresh cookie for an access token; concurrent callers share one call. */
+  /**
+   * Swaps the refresh cookie for an access token; concurrent callers share one call.
+   * Answers 'ok', 'denied' (the session is really over: sign in again) or 'offline'
+   * (no network or the server is restarting: the session is fine, try again later).
+   * Only 'denied' may ever show the sign-in screen.
+   */
   function refresh(done) {
     if (refreshing) { refreshing.push(done); return; }
     refreshing = [done];
     accessToken = null;
     request('POST', '/auth/refresh', {}, function (status, data) {
-      var ok = status === 200 && data && data.data && data.data.accessToken;
-      if (ok) accessToken = data.data.accessToken;
+      var result = 'offline';
+      if (status === 200 && data && data.data && data.data.accessToken) {
+        accessToken = data.data.accessToken;
+        result = 'ok';
+      } else if (status === 401 || status === 403) {
+        result = 'denied';
+      }
       var waiting = refreshing;
       refreshing = null;
-      for (var i = 0; i < waiting.length; i += 1) waiting[i](!!ok);
+      for (var i = 0; i < waiting.length; i += 1) waiting[i](result);
     });
   }
 
-  /** A signed-in GET: refreshes the token once on 401, then asks to sign in. */
+  /** A signed-in GET: refreshes the token once on 401; a failed refresh reads as no answer. */
   function get(path, done, timeoutMs) {
     request('GET', path, null, function (status, data) {
       if (status !== 401) { done(status, data); return; }
-      refresh(function (ok) {
-        if (!ok) { showLogin(null); return; }
+      refresh(function (result) {
+        if (result === 'denied') { showLogin(null); return; }
+        if (result === 'offline') { done(0, null); return; }
         request('GET', path, null, done, timeoutMs);
       });
     }, timeoutMs);
@@ -189,6 +208,7 @@
 
   function showLogin(message) {
     stopPolling();
+    mode = 'login';
     var panel = el('div', 'panel');
     panel.appendChild(el('h1', null, 'Monitor lapangan'));
     panel.appendChild(el('p', null, 'Masuk dengan akun panitia atau wasit. Cukup sekali di TV ini.'));
@@ -538,6 +558,7 @@
 
   function start() {
     stopPolling();
+    mode = 'court';
     state.tournamentId = query('tournamentId');
     state.courtId = query('courtId');
     if (!state.courtId || !state.tournamentId) { showCourts(state.tournamentId); return; }
@@ -554,11 +575,98 @@
 
   window.MonitorTv = { boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
 
+  // ------------------------------------------------------- awake all day
+  var mode = 'boot'; // 'boot', 'login' or 'court'
+  var loadedAt = Date.now();
+  var lastBeat = Date.now();
+  var awakeVideo = null;
+  var wakeLock = null;
+
+  function playAwakeVideo() {
+    if (!awakeVideo) {
+      var video = document.createElement('video');
+      video.className = 'awake';
+      video.muted = true;
+      video.loop = true;
+      video.setAttribute('muted', '');
+      video.setAttribute('loop', '');
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
+      video.setAttribute('aria-hidden', 'true');
+      video.setAttribute('preload', 'auto');
+      video.src = AWAKE_VIDEO;
+      // Engines that ignore loop.
+      video.addEventListener('ended', function () { video.currentTime = 0; playAwakeVideo(); }, false);
+      document.body.appendChild(video);
+      awakeVideo = video;
+    }
+    if (!awakeVideo.paused) return;
+    try {
+      var playing = awakeVideo.play();
+      if (playing && playing['catch']) playing['catch'](function () { /* tried again at the next beat */ });
+    } catch (error) { /* an engine without play(): nothing more to do */ }
+  }
+
+  /** The Screen Wake Lock where the browser has it; dropped by the browser when hidden. */
+  function requestWakeLock() {
+    var lock = window.navigator && window.navigator.wakeLock;
+    if (!lock || !lock.request || (wakeLock && !wakeLock.released)) return;
+    try {
+      lock.request('screen').then(function (granted) { wakeLock = granted; }, function () { wakeLock = null; });
+    } catch (error) { wakeLock = null; }
+  }
+
+  function keepAwake() {
+    if (query('awake') === '0') return;
+    playAwakeVideo();
+    requestWakeLock();
+  }
+
+  /** Reloads only when the page itself loads, so a dead network never ends on an error page. */
+  function reloadWhenReachable() {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', window.location.pathname + window.location.search, true);
+    xhr.setRequestHeader('Cache-Control', 'no-cache');
+    xhr.timeout = 10000;
+    xhr.onreadystatechange = function () {
+      if (xhr.readyState === 4 && xhr.status === 200) window.location.reload();
+    };
+    xhr.send(null);
+  }
+
+  /** Back from sleep (or a tab shown again): read the court afresh instead of waiting. */
+  function catchUp() {
+    keepAwake();
+    if (mode === 'court') start();
+  }
+
+  function watch() {
+    var now = Date.now();
+    var slept = now - lastBeat > SLEPT_AFTER_MS;
+    lastBeat = now;
+    if (slept) { catchUp(); return; }
+    keepAwake();
+    if (mode === 'court' && now - loadedAt > RELOAD_EVERY_MS && !state.shownId && state.failures === 0) reloadWhenReachable();
+  }
+
+  /** Signed in already (the refresh cookie)? Start. No session: sign in. No network: retry. */
+  function boot(attempt) {
+    refresh(function (result) {
+      if (result === 'ok') { start(); return; }
+      if (result === 'denied') { showLogin(null); return; }
+      showMessage('Menyambung ulang ke server…');
+      setTimeout(function () { boot(attempt + 1); }, Math.min(30000, 2000 * Math.pow(2, Math.min(attempt, 4))));
+    });
+  }
+
+  window.MonitorTv.boot = boot;
+
   if (window.MONITOR_TV_NO_START) return;
   root = document.getElementById('monitor-tv');
-  // Signed in already (the refresh cookie)? Start; otherwise ask to sign in.
-  refresh(function (ok) {
-    if (ok) start();
-    else showLogin(null);
-  });
+  keepAwake();
+  setInterval(watch, WATCH_EVERY_MS);
+  if (document.addEventListener) {
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) catchUp(); }, false);
+  }
+  boot(0);
 })();

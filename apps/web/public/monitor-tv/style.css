@@ -165,6 +165,12 @@ a { color: #6ee7b7; }
 .side.home.on .name, .side.home.on .points { background: #f97316; border-color: #f97316; }
 .side.away.on .name, .side.away.on .points { background: #16a34a; border-color: #16a34a; }
 
+/*
+ * The keep-awake video: playing, but not seen (black on black, two pixels in a corner).
+ * Not display:none or zero-sized, which some TVs treat as not playing.
+ */
+.awake { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; z-index: 0; }
+
 /* No focus or tap highlight from the TV's remote or browser on the board. */
 .screen *, .screen *:focus { outline: none; -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }
 

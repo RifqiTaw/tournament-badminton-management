@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 
 import type { LoginRequest, RegisterRequest } from '@tournament/contracts';
 import { communities, communityMemberships, refreshSessions, scorerAssignments, users } from '@tournament/database';
-import { and, eq, gt, isNull } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import { SignJWT, jwtVerify } from 'jose';
 
 import type { ApplicationContext, Principal } from './context.js';
@@ -54,6 +54,9 @@ async function createRefreshSession(
   return { id, token };
 }
 
+/** How long a just-replaced refresh token is still accepted (a lost answer, then a retry). */
+const REFRESH_REUSE_GRACE_MS = 60_000;
+
 export function createAuthService(context: ApplicationContext) {
   return {
     /**
@@ -103,13 +106,18 @@ export function createAuthService(context: ApplicationContext) {
     async refresh(token: string) {
       const now = context.now().toISOString();
       return context.db.transaction(async (transaction) => {
+        // A session just replaced still counts for a moment: the answer carrying its
+        // replacement can be lost (a TV dozing off, a dropped connection), and the
+        // client then retries with the token it still holds.
+        const graceStart = new Date(context.now().getTime() - REFRESH_REUSE_GRACE_MS).toISOString();
         const sessionRows = await transaction
           .select()
           .from(refreshSessions)
           .where(
             and(
               eq(refreshSessions.tokenHash, hashValue(token)),
-              isNull(refreshSessions.revokedAt),
+              // Only a rotation, never a sign-out: a signed-out session has no replacement.
+              or(isNull(refreshSessions.revokedAt), and(gt(refreshSessions.revokedAt, graceStart), isNotNull(refreshSessions.replacedById))),
               gt(refreshSessions.expiresAt, now),
             ),
           )
@@ -122,10 +130,14 @@ export function createAuthService(context: ApplicationContext) {
         if (user === undefined || !user.isActive) fail('UNAUTHORIZED', 'Akun ini tidak aktif');
 
         const replacement = await createRefreshSession(context, user.id, transaction);
-        await transaction
-          .update(refreshSessions)
-          .set({ revokedAt: now, replacedById: replacement.id })
-          .where(eq(refreshSessions.id, session.id));
+        // A reuse within the grace keeps the session's first revocation time, so the
+        // grace never stretches by being used.
+        if (session.revokedAt === null) {
+          await transaction
+            .update(refreshSessions)
+            .set({ revokedAt: now, replacedById: replacement.id })
+            .where(eq(refreshSessions.id, session.id));
+        }
         return {
           ...(await issueAccessToken(context, user)),
           user: publicUser(user),

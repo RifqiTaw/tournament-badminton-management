@@ -192,6 +192,27 @@ describe('authentication and authorization', () => {
     expect(sessions.filter((session) => session.revokedAt !== null)).toHaveLength(1);
   });
 
+  it('still accepts a refresh token for a moment after it was replaced, but never after sign-out or the grace', async () => {
+    const user = await seedMember('ADMIN', `grace-${randomUUID()}@example.test`);
+    const signedIn = await login(user.email, user.password);
+    // The answer carrying the new cookie was lost: the client retries with the old one.
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', signedIn.cookie)).status).toBe(200);
+    const retried = await request(app).post('/api/v1/auth/refresh').set('Cookie', signedIn.cookie);
+    expect(retried.status).toBe(200);
+    expect(retried.headers['set-cookie']).toBeDefined();
+
+    // Past the grace the old token is refused.
+    const sessions = await connection.db.select().from(refreshSessions).where(eq(refreshSessions.userId, user.id));
+    const longAgo = new Date(Date.now() - 120_000).toISOString();
+    for (const session of sessions) if (session.revokedAt !== null) await connection.db.update(refreshSessions).set({ revokedAt: longAgo }).where(eq(refreshSessions.id, session.id));
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', signedIn.cookie)).status).toBe(401);
+
+    // A signed-out session gets no grace at all.
+    const other = await login(user.email, user.password);
+    expect((await request(app).post('/api/v1/auth/logout').set('Cookie', other.cookie)).status).toBeLessThan(300);
+    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', other.cookie)).status).toBe(401);
+  });
+
   it('serves published category stages without authentication', async () => {
     const tournamentId = randomUUID();
     const categoryId = randomUUID();
