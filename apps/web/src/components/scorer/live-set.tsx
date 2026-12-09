@@ -2,9 +2,12 @@
 
 import type { ScorerMatch, ServiceState } from "@tournament/contracts";
 import { CheckCircle2, Minus, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Shuttlecock } from "@/components/public/court-art";
+import { IntroScript, introText } from "@/components/scorer/intro-script";
+import { RestCountdown } from "@/components/scorer/rest-countdown";
+import { atInterval, INTERVAL_SECONDS, isDecidingGame } from "@/lib/scorer/ends";
 import { gameStatus, serveFromRight, type GameStatus } from "@/lib/scorer/game-status";
 import type { Side } from "@/lib/scorer/local-rules";
 import { chooseService } from "@/lib/scorer/service";
@@ -250,7 +253,10 @@ export function LiveSet({
   onConfirm,
   onService,
   flipped = false,
+  tools,
 }: {
+  /** More small buttons for the row under the cards, away from where points are tapped. */
+  tools?: ReactNode;
   match: ScorerMatch;
   setNumber: number;
   canUndo: boolean;
@@ -314,9 +320,28 @@ export function LiveSet({
 
   // Choosing the first server (tracked matches only): required until chosen, or on request.
   const needsService = !set.serviceState && canTrackService;
+  // The side that won a game serves first in the next (BWF Law 10.4). In singles that
+  // settles it, so it is set at once; in doubles the winners still pick their server, and
+  // the other side its receiver, but only the winners' players can be picked to serve.
+  const previousWinner: Side | null =
+    setNumber > 1 ? match.sets.find((candidate) => candidate.setNumber === setNumber - 1)?.winner ?? null : null;
+  const opening = needsService && previousWinner !== null && set.homeScore + set.awayScore === 0;
+  const singles = info.HOME.players.length === 1 && info.AWAY.players.length === 1;
+  const autoServe = opening && singles ? previousWinner : null;
+  const served = useRef(false);
+  useEffect(() => {
+    if (autoServe === null || served.current) return;
+    served.current = true;
+    onService(chooseService(autoServe, 0, 0, { home: 0, away: 0 }));
+  }, [autoServe, onService]);
   const [correcting, setCorrecting] = useState(false);
   const [pickedServer, setPickedServer] = useState<{ side: Side; index: number } | null>(null);
-  const picking = (needsService || correcting) && won === null;
+  const picking = ((needsService && autoServe === null) || correcting) && won === null;
+  const serverSide: Side | null = opening && !correcting ? previousWinner : null;
+
+  // The interval: the leader has just reached it (8 in a game to 15, 11 in one to 21). In
+  // the deciding game the players change ends then too; the screen has already turned.
+  const interval = won === null && atInterval(setNumber, set.homeScore, set.awayScore, lastWinner, match.scoringRules);
   function finishPick(side: Side, server: number, receiver: number) {
     onService(chooseService(side, server as 0 | 1, receiver as 0 | 1, { home: set.homeScore, away: set.awayScore }));
     setPickedServer(null);
@@ -345,7 +370,13 @@ export function LiveSet({
     <section aria-label={`Gim ${setNumber}`} className="space-y-3">
       {picking ? (
         <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white">
-          <p className="font-semibold">{pickedServer === null ? "Ketuk pemain yang servis" : "Ketuk penerima servis"}</p>
+          <p className="font-semibold">
+            {pickedServer !== null
+              ? "Ketuk penerima servis"
+              : serverSide !== null
+                ? `${info[serverSide].label} menang gim ${setNumber - 1}, servis duluan: ketuk pemain yang servis`
+                : "Ketuk pemain yang servis"}
+          </p>
           {!needsService ? (
             <button type="button" onClick={() => { setCorrecting(false); setPickedServer(null); }} className="rounded-lg px-2 py-1 text-sm text-slate-300 underline">
               Batal
@@ -368,7 +399,7 @@ export function LiveSet({
               info={info[side]}
               step={pickedServer === null ? "server" : "receiver"}
               picked={pickedServer?.side === side ? pickedServer.index : null}
-              selectable={pickedServer === null || pickedServer.side !== side}
+              selectable={pickedServer === null ? serverSide === null || serverSide === side : pickedServer.side !== side}
               onPick={(index) => pick(side, index)}
             />
           ) : (
@@ -399,6 +430,28 @@ export function LiveSet({
       </div>
 
       {status.deuce ? <p className="text-center text-sm font-black tracking-widest text-amber-700">DEUCE</p> : null}
+
+      {/* Before the first rally of a game, what the umpire says. Under the cards, so they do not move when it goes. */}
+      {won === null && !picking && set.serviceState && set.homeScore + set.awayScore === 0 ? (
+        <IntroScript
+          text={introText({
+            match,
+            setNumber,
+            service: set.serviceState,
+            players: { HOME: info.HOME.players, AWAY: info.AWAY.players },
+            leftSide: order[0]!,
+          })}
+        />
+      ) : null}
+
+      {interval ? (
+        <RestCountdown
+          key={`interval-${setNumber}`}
+          title={`Interval · ${set.homeScore}–${set.awayScore}`}
+          seconds={INTERVAL_SECONDS}
+          {...(isDecidingGame(setNumber, match.scoringRules) ? { note: "Pindah tempat. Sisi di layar sudah ditukar otomatis." } : {})}
+        />
+      ) : null}
 
       {won !== null ? (
         <button
@@ -435,6 +488,7 @@ export function LiveSet({
             <Shuttlecock className="size-6" />
           </button>
         ) : null}
+        {tools}
       </div>
     </section>
   );

@@ -35,7 +35,13 @@
   --animate-score-bump: score-bump 0.3s cubic-bezier(0.22, 1, 0.36, 1);
   --animate-plus-one: plus-one 0.75s ease-out forwards;
   --animate-ring-pulse: ring-pulse 1.4s ease-in-out infinite;
+  /* A court calling the referee: a slow red blink (well under 3 a second), easy to spot across a desk. */
+  --animate-referee-call: referee-call 1.2s ease-in-out infinite;
 
+  @keyframes referee-call {
+    0%, 100% { background-color: rgb(254 226 226); box-shadow: 0 0 0 0 rgb(220 38 38 / 0.55); }
+    50% { background-color: rgb(252 165 165); box-shadow: 0 0 0 8px rgb(220 38 38 / 0); }
+  }
   @keyframes score-bump {
     0% { transform: scale(0.82); }
     55% { transform: scale(1.12); }

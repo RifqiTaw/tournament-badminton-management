@@ -44,6 +44,7 @@ import {
   resetCategoryResultsRequestSchema,
   resetMatchResultRequestSchema,
   reopenTournamentRequestSchema,
+  reportWalkoverRequestSchema,
   replaceConfigurationRequestSchema,
   replaceTeamPlayersRequestSchema,
   replaceTeamRosterRequestSchema,
@@ -267,6 +268,7 @@ export function adminRoutes(
   router.post('/matches/:id/queue', validate('params', idParams), validate('body', callMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.queue(String(request.params.id), request.body.courtId)));
   router.post('/matches/:id/unqueue', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.unqueue(String(request.params.id))));
   router.post('/matches/:id/uncall', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.uncall(String(request.params.id))));
+  router.post('/matches/:id/walkover', validate('params', idParams), validate('body', reportWalkoverRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.walkoverAtDesk(String(request.params.id), request.body.walkoverAgainstTeamId, request.body.expectedRevision, request.principal!, request.requestId)));
   // An order of play exported from Tournament Planner (PBSI): preview, then import.
   router.post('/tournaments/:id/schedule-import/preview', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), async (request, response) => success(response, await scheduleImport.preview(String(request.params.id), request.body)));
   router.post('/tournaments/:id/schedule-import', validate('params', idParams), validate('body', scheduleImportRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await scheduleImport.commit(String(request.params.id), request.body, request.principal!, request.requestId)));
@@ -287,6 +289,7 @@ export function adminRoutes(
   router.get('/tournaments/:id/courts', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await tournaments.listCourts(String(request.params.id))));
   router.post('/tournaments/:id/courts', validate('params', idParams), validate('body', createCourtRequestSchema), tenant('tournament'), async (request, response) => success(response, await tournaments.createCourt(String(request.params.id), request.body), 201));
   router.patch('/courts/:id', validate('params', idParams), validate('body', updateCourtRequestSchema), tenant('court'), async (request, response) => success(response, await tournaments.updateCourt(String(request.params.id), request.body)));
+  router.post('/courts/:id/referee-call/resolve', validate('params', idParams), tenant('court'), async (request, response) => success(response, await matches.resolveRefereeCall(String(request.params.id))));
   router.delete('/courts/:id', validate('params', idParams), tenant('court'), async (request, response) => { await tournaments.deleteCourt(String(request.params.id)); success(response, { deleted: true }); });
 
   router.post('/users/:id/assignments', validate('params', idParams), validate('body', createScorerAssignmentRequestSchema), tenant('tournament', { in: 'body', field: 'tournamentId' }), async (request, response) => success(response, await users.assign(String(request.params.id), request.body, request.communityId!), 201));

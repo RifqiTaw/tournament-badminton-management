@@ -167,6 +167,129 @@ describe('scorer workflow', () => {
     expect(order()).toEqual(['Poin untuk Alpha', 'Poin untuk Bravo']);
   });
 
+  it('turns the screen round by itself at a new game, and the winner of the last game serves (singles)', async () => {
+    const singles = {
+      ...liveMatch,
+      homeSetsWon: 1,
+      context: { ...liveMatch.context, players: { home: ['Alice'], away: ['Bob'] } },
+      sets: [
+        { setNumber: 1, homeScore: 21, awayScore: 15, status: 'COMPLETED' as const, winner: 'HOME' as const },
+        { setNumber: 2, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS' as const, winner: null },
+      ],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(singles);
+    const service = vi.spyOn(scorerApi, 'setService').mockImplementation(async (_api, _id, _set, state) => ({ ...singles, sets: [singles.sets[0]!, { ...singles.sets[1]!, serviceState: state }] }) as never);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    // Players changed ends after game 1: Bravo is now on the left, with no tap of the referee.
+    const order = () => screen.getAllByRole('button', { name: /^Poin untuk / }).map((card) => card.getAttribute('aria-label'));
+    expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']);
+    expect(screen.getByRole('button', { name: 'Tukar sisi lapangan' })).toHaveAttribute('aria-pressed', 'false');
+    // Alpha won game 1, so Alice serves: nothing to choose.
+    expect(screen.queryByText('Ketuk pemain yang servis')).not.toBeInTheDocument();
+    await waitFor(() => expect(service).toHaveBeenCalledWith(expect.anything(), 'match-1', 2, { side: 'HOME', playerIndex: 0, homeRight: 0, awayRight: 0 }, { home: 0, away: 0 }));
+  });
+
+  it('in doubles, only the pair that won the last game can be picked to serve first', async () => {
+    const doubles = {
+      ...liveMatch,
+      awaySetsWon: 1,
+      context: { ...liveMatch.context, players: { home: ['Alice', 'Anya'], away: ['Bob', 'Bima'] } },
+      sets: [
+        { setNumber: 1, homeScore: 18, awayScore: 21, status: 'COMPLETED' as const, winner: 'AWAY' as const },
+        { setNumber: 2, homeScore: 0, awayScore: 0, status: 'IN_PROGRESS' as const, winner: null },
+      ],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(doubles);
+    const service = vi.spyOn(scorerApi, 'setService');
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByText('Bravo menang gim 1, servis duluan: ketuk pemain yang servis')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Servis Alice' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Servis Bima' })).toBeEnabled();
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  it('marks the interval when the leader reaches 8 in a game to 15, and changes ends there in the deciding game', async () => {
+    const rules = { ...liveMatch.scoringRules, pointsToWin: 15, maxPoints: 21 };
+    const deciding = {
+      ...liveMatch,
+      scoringRules: rules,
+      homeSetsWon: 1,
+      awaySetsWon: 1,
+      sets: [
+        { setNumber: 1, homeScore: 15, awayScore: 10, status: 'COMPLETED' as const, winner: 'HOME' as const },
+        { setNumber: 2, homeScore: 9, awayScore: 15, status: 'COMPLETED' as const, winner: 'AWAY' as const },
+        { setNumber: 3, homeScore: 7, awayScore: 5, status: 'IN_PROGRESS' as const, winner: null },
+      ],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(deciding);
+    vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...deciding, sets: [deciding.sets[0]!, deciding.sets[1]!, { ...deciding.sets[2]!, homeScore: score.home, awayScore: score.away }] }) as never);
+    const tap = tapClock();
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const order = () => screen.getAllByRole('button', { name: /^Poin untuk / }).map((card) => card.getAttribute('aria-label'));
+    await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    // Two changes of ends so far (after games 1 and 2): back as in game 1.
+    expect(order()).toEqual(['Poin untuk Alpha', 'Poin untuk Bravo']);
+    expect(screen.queryByText(/^Interval/)).not.toBeInTheDocument();
+
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    expect(await screen.findByText('Interval · 8–5')).toBeInTheDocument();
+    expect(screen.getByText('Pindah tempat. Sisi di layar sudah ditukar otomatis.')).toBeInTheDocument();
+    expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']);
+
+    // Play goes on: the interval is over, the ends stay changed.
+    tap(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    expect(screen.queryByText(/^Interval/)).not.toBeInTheDocument();
+    expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']);
+  });
+
+  it('calls the tournament referee with a reason from a small button off the cards, and can take it back', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    const call = vi.spyOn(scorerApi, 'callReferee').mockResolvedValue({ reason: 'SHUTTLES', calledAt: new Date().toISOString() });
+    const cancel = vi.spyOn(scorerApi, 'cancelRefereeCall').mockResolvedValue(null);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Panggil referee' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Kok habis' }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'match-1', 'SHUTTLES'));
+    const lit = await screen.findByRole('button', { name: 'Referee dipanggil: Kok habis' });
+
+    fireEvent.click(lit);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Batalkan panggilan' }));
+    await waitFor(() => expect(cancel).toHaveBeenCalledWith(expect.anything(), 'match-1'));
+    expect(await screen.findByRole('button', { name: 'Panggil referee' })).toBeInTheDocument();
+  });
+
+  it('shows the umpire the opening words before the first rally, by where the sides stand on screen', async () => {
+    const opening = {
+      ...liveMatch,
+      context: { ...liveMatch.context, players: { home: ['Alice'], away: ['Bob'] }, clubs: { home: ['PB Happy'], away: ['Reborn BC'] } },
+      sets: [{ ...liveMatch.sets[0]!, homeScore: 0, awayScore: 0, serviceState: { side: 'AWAY' as const, playerIndex: 0, homeRight: 0 as const, awayRight: 0 as const } }],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(opening);
+    vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...opening, sets: [{ ...opening.sets[0]!, homeScore: score.home, awayScore: score.away }] }) as never);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const script = await screen.findByRole('region', { name: 'Teks pembuka wasit' });
+    // Alpha on the screen's left is on the umpire's left.
+    expect(script).toHaveTextContent('Hadirin sekalian, di sebelah kanan saya, Bob dari Reborn BC; di sebelah kiri saya, Alice dari PB Happy. Bob dari Reborn BC servis ke Alice dari PB Happy. Kosong sama, main!');
+    // The serve is read after a pause: its own paragraph, and "kosong sama" on a line of its own.
+    expect(script.querySelector('p')!.textContent).toContain('Alice dari PB Happy.\n\nBob dari Reborn BC servis ke Alice dari PB Happy.\nKosong sama, main!');
+    expect(script.querySelector('p')!.className).toMatch(/whitespace-pre-line/);
+    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
+    expect(script).toHaveTextContent('di sebelah kanan saya, Alice dari PB Happy; di sebelah kiri saya, Bob dari Reborn BC');
+
+    // Folded away, and remembered on this phone.
+    fireEvent.click(within(script).getByRole('button', { name: /Sembunyikan/ }));
+    expect(script).not.toHaveTextContent('Hadirin');
+    expect(window.localStorage.getItem('scorer-intro.v1')).toBe('hidden');
+    fireEvent.click(within(script).getByRole('button', { name: /Tampilkan/ }));
+
+    // Gone once play starts.
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    expect(screen.queryByRole('region', { name: 'Teks pembuka wasit' })).not.toBeInTheDocument();
+  });
+
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue({ ...liveMatch, scorerDeviceId: 'another-phone' });
     const claim = vi.spyOn(scorerApi, 'claim').mockResolvedValue({ ...liveMatch, scorerDeviceId: null });

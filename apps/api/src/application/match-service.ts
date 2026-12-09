@@ -1,5 +1,5 @@
 import { relayProjection } from './relay.js';
-import { serviceStateSchema, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
+import { refereeCallReasonSchema, serviceStateSchema, type RefereeCall, type RefereeCallReason, type RefereeCallState, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
@@ -65,6 +65,13 @@ import {
   syncRubberSides,
 } from './team-tie.js';
 import { getMembershipRole, resolveCommunityId } from './tenant-access.js';
+
+/** A court's open call for the tournament referee, from its two columns. */
+function refereeCallOf(court: { calledAt: string | null; reason: string | null } | undefined): RefereeCall | null {
+  if (court?.calledAt == null) return null;
+  const reason = refereeCallReasonSchema.safeParse(court.reason);
+  return { reason: reason.success ? reason.data : 'OTHER', calledAt: new Date(court.calledAt).toISOString() };
+}
 
 /** A tie is played through its rubbers; only these act on the tie itself. */
 const TIE_COMMANDS: ReadonlySet<MatchCommand['type']> = new Set(['reportWalkover', 'cancelMatch']);
@@ -231,7 +238,7 @@ export function createMatchService(context: ApplicationContext) {
     const [tournamentRows, categoryRows, courtRows, homeRows, awayRows] = await Promise.all([
       context.db.select({ id: tournaments.id, name: tournaments.name, slug: tournaments.slug }).from(tournaments).where(eq(tournaments.id, row.tournamentId)).limit(1),
       context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, code: tournamentCategories.code }).from(tournamentCategories).where(eq(tournamentCategories.id, row.categoryId)).limit(1),
-      row.courtId === null ? Promise.resolve([]) : context.db.select({ id: courts.id, name: courts.name }).from(courts).where(eq(courts.id, row.courtId)).limit(1),
+      row.courtId === null ? Promise.resolve([]) : context.db.select({ id: courts.id, name: courts.name, calledAt: courts.refereeCalledAt, reason: courts.refereeCallReason }).from(courts).where(eq(courts.id, row.courtId)).limit(1),
       row.homeTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName, clubName: teams.clubName }).from(teams).where(eq(teams.id, row.homeTeamId)).limit(1),
       row.awayTeamId === null ? Promise.resolve([]) : context.db.select({ id: teams.id, displayName: teams.displayName, clubName: teams.clubName }).from(teams).where(eq(teams.id, row.awayTeamId)).limit(1),
     ]);
@@ -263,7 +270,7 @@ export function createMatchService(context: ApplicationContext) {
     return {
       tournament,
       category,
-      court: courtRows[0] ?? null,
+      court: courtRows[0] === undefined ? null : { id: courtRows[0].id, name: courtRows[0].name, refereeCall: refereeCallOf(courtRows[0]) },
       homeTeam: teamOf(homeRows[0]),
       awayTeam: teamOf(awayRows[0]),
       ...rubber,
@@ -323,6 +330,12 @@ export function createMatchService(context: ApplicationContext) {
     const role = communityId === undefined ? undefined : await getMembershipRole(context.db, principal.id, communityId);
     if (role === undefined) fail('FORBIDDEN', 'Akun ini bukan anggota komunitas penyelenggara turnamen ini');
     return role === 'OWNER' || role === 'ADMIN';
+  }
+
+  async function clearRefereeCall(tournamentId: string, courtId: string) {
+    const cleared = await context.db.update(courts).set({ refereeCalledAt: null, refereeCallReason: null, updatedAt: context.now().toISOString() })
+      .where(and(eq(courts.id, courtId), isNotNull(courts.refereeCalledAt))).returning({ id: courts.id });
+    if (cleared.length > 0) await context.realtime.tournamentChanged(tournamentId);
   }
 
   /**
@@ -769,7 +782,7 @@ export function createMatchService(context: ApplicationContext) {
       const tournament = (await context.db.select({ id: tournaments.id, name: tournaments.name, slug: tournaments.slug }).from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1))[0];
       if (tournament === undefined) fail('NOT_FOUND', 'Turnamen tidak ditemukan');
       const [courtRows, categoryRows, rows] = await Promise.all([
-        context.db.select({ id: courts.id, name: courts.name, status: courts.status }).from(courts).where(and(eq(courts.tournamentId, tournamentId), isNull(courts.deletedAt))).orderBy(asc(courts.displayOrder), asc(courts.name)),
+        context.db.select({ id: courts.id, name: courts.name, status: courts.status, calledAt: courts.refereeCalledAt, reason: courts.refereeCallReason }).from(courts).where(and(eq(courts.tournamentId, tournamentId), isNull(courts.deletedAt))).orderBy(asc(courts.displayOrder), asc(courts.name)),
         context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, code: tournamentCategories.code }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId)),
         context.db.select().from(matches).where(and(eq(matches.tournamentId, tournamentId), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])))
           .orderBy(sql`${matches.scheduledAt} asc nulls last`, sql`${matches.playOrder} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber)),
@@ -826,7 +839,7 @@ export function createMatchService(context: ApplicationContext) {
           const live = playing.find((row) => row.courtId === court.id);
           const next = waiting.filter((row) => row.courtId === court.id).sort((a, b) => (a.calledAt ?? '').localeCompare(b.calledAt ?? ''))[0];
           const queued = lined.filter((row) => row.courtId === court.id).map((row) => ({ ...view(row), busy: busyReason(row) }));
-          return { id: court.id, name: court.name, status: court.status, playing: live ? view(live) : null, waiting: next ? view(next) : null, queued };
+          return { id: court.id, name: court.name, status: court.status, refereeCall: refereeCallOf(court), playing: live ? view(live) : null, waiting: next ? view(next) : null, queued };
         }),
         queue: queue.map((row) => ({ ...view(row), busy: busyReason(row) })),
       };
@@ -935,6 +948,46 @@ export function createMatchService(context: ApplicationContext) {
       return matchSummary(await loadMatch(id));
     },
 
+    /**
+     * "Panggil referee": the court's referee asks for the tournament referee (a protest,
+     * shuttles run out, an injury). Kept on the court until the desk marks it handled, so a
+     * desk that reloads still sees it; calling again updates the reason and the time.
+     */
+    async callReferee(id: string, reason: RefereeCallReason, principal: Principal): Promise<RefereeCallState> {
+      const row = await loadMatch(id);
+      await assertScorerAccess(principal, row);
+      if (row.courtId === null) fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini belum punya lapangan');
+      const calledAt = context.now().toISOString();
+      await context.db.update(courts).set({ refereeCalledAt: calledAt, refereeCallReason: reason, updatedAt: calledAt }).where(eq(courts.id, row.courtId));
+      await context.realtime.tournamentChanged(row.tournamentId);
+      return { refereeCall: { reason, calledAt } };
+    },
+
+    /** The court phone's view of its own call: still open, or handled by the desk. */
+    async refereeCallOf(id: string, principal: Principal): Promise<RefereeCallState> {
+      const row = await loadMatch(id);
+      await assertScorerAccess(principal, row);
+      if (row.courtId === null) return { refereeCall: null };
+      const court = (await context.db.select({ calledAt: courts.refereeCalledAt, reason: courts.refereeCallReason }).from(courts).where(eq(courts.id, row.courtId)).limit(1))[0];
+      return { refereeCall: refereeCallOf(court) };
+    },
+
+    /** The court's referee takes the call back (pressed by mistake, or sorted out on court). */
+    async cancelRefereeCall(id: string, principal: Principal): Promise<RefereeCallState> {
+      const row = await loadMatch(id);
+      await assertScorerAccess(principal, row);
+      if (row.courtId !== null) await clearRefereeCall(row.tournamentId, row.courtId);
+      return { refereeCall: null };
+    },
+
+    /** The desk: the tournament referee has gone to the court. */
+    async resolveRefereeCall(courtId: string): Promise<RefereeCallState> {
+      const court = (await context.db.select({ tournamentId: courts.tournamentId }).from(courts).where(and(eq(courts.id, courtId), isNull(courts.deletedAt))).limit(1))[0];
+      if (court === undefined) fail('NOT_FOUND', 'Lapangan tidak ditemukan');
+      await clearRefereeCall(court.tournamentId, courtId);
+      return { refereeCall: null };
+    },
+
     /** Moves a match to this device, e.g. when the phone that started it died. */
     async claim(id: string, principal: Principal, device: string) {
       const row = await loadMatch(id);
@@ -1016,6 +1069,17 @@ export function createMatchService(context: ApplicationContext) {
     },
     walkover(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);
+    },
+    /**
+     * A walkover recorded at the match desk, for a side that never came to court: the
+     * referee does not go on court then, so the desk settles it. Only before play starts;
+     * a match under way is the court phone's to end.
+     */
+    async walkoverAtDesk(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, requestId?: string) {
+      const row = await loadMatch(id);
+      if (row.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Catat walkover di pertandingan beregunya, bukan partainya');
+      if (row.status !== 'SCHEDULED' && row.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dimulai atau selesai. Walkover saat bermain dicatat dari HP wasit.');
+      return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, { action: 'WALKOVER', reason: 'Walkover dari meja panggil', requestId });
     },
     retire(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'reportRetirement', retiredTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);

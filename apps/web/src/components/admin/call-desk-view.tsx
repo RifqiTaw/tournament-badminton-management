@@ -2,12 +2,13 @@
 
 import { AdminViewerCount } from "@/components/viewer-count";
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
-import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, X } from "lucide-react";
+import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, Siren, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
 import { CallVoiceSettings } from "@/components/admin/call-voice-settings";
+import { DeskWalkover } from "@/components/admin/desk-walkover";
 import { ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { selectClassName } from "@/components/admin/form-field";
@@ -26,6 +27,8 @@ import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useCallVoice } from "@/hooks/use-call-voice";
 import { adminApi } from "@/lib/api/admin";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
+import { refereeCallReasonLabel } from "@/lib/labels";
+import { playRefereeAlert } from "@/lib/referee-alert";
 import { cn } from "@/lib/utils";
 
 type DeskCourt = CallDesk["courts"][number];
@@ -130,6 +133,25 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     };
   }, [realtime, tournamentId]);
 
+  // A court newly calling the referee: a chime, once per call (a repeat call chimes again).
+  const heard = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!desk.data) return;
+    const calls = new Map(desk.data.courts.flatMap((court) => (court.refereeCall ? [[court.id, court.refereeCall.calledAt] as const] : [])));
+    const fresh = [...calls].some(([courtId, calledAt]) => heard.current?.get(courtId) !== calledAt);
+    // On opening the desk a call already waiting chimes too: someone is waiting for the referee.
+    if (fresh) playRefereeAlert();
+    heard.current = calls;
+  }, [desk.data]);
+
+  async function resolveRefereeCall(court: DeskCourt) {
+    const result = await mutation.run(
+      () => adminApi.callDesk.resolveRefereeCall(api, court.id),
+      `Panggilan referee ${court.name} ditandai sudah ditangani.`,
+    );
+    if (result) await desk.reload();
+  }
+
   if (!desk.data)
     return desk.error ? (
       <ErrorState description={errorMessage(desk.error)} />
@@ -215,6 +237,14 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     if (result) await desk.reload();
   }
 
+  async function walkover(match: DeskMatch, absentTeamId: string) {
+    const result = await mutation.run(
+      () => adminApi.callDesk.walkover(api, match.id, absentTeamId, match.revision),
+      "Walkover dicatat.",
+    );
+    if (result) await desk.reload();
+  }
+
   const blocks: { key: string; matches: CallDesk["queue"] }[] = [];
   for (const match of showAll ? queue : queue.slice(0, SHOWN)) {
     const key = match.scheduledAt
@@ -277,12 +307,35 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
           return (
             <Card
               key={court.id}
+              data-referee-call={court.refereeCall ? "true" : undefined}
               className={cn(
                 "rounded-2xl shadow-sm",
                 state === "free" && "border-brand-400 ring-1 ring-brand-300",
+                court.refereeCall && "border-red-500 bg-red-100 ring-2 ring-red-500 motion-safe:animate-referee-call",
               )}
             >
               <CardContent className="space-y-2 p-4">
+                {court.refereeCall ? (
+                  <div role="alert" className="space-y-1.5 rounded-xl bg-red-600 p-2 text-white">
+                    <p className="flex items-center gap-1.5 text-sm font-black uppercase tracking-wide">
+                      <Siren aria-hidden="true" className="size-4 shrink-0" />
+                      Referee dipanggil
+                    </p>
+                    <p className="text-sm font-semibold">
+                      {refereeCallReasonLabel[court.refereeCall.reason]} ·{" "}
+                      {Math.max(0, Math.round((now - Date.parse(court.refereeCall.calledAt)) / 60_000))} menit lalu
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-8 w-full bg-white text-xs text-red-800 hover:bg-red-50"
+                      disabled={mutation.pending}
+                      onClick={() => void resolveRefereeCall(court)}
+                    >
+                      Sudah ditangani
+                    </Button>
+                  </div>
+                ) : null}
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-semibold text-slate-900">{court.name}</p>
                   <Badge
@@ -373,6 +426,11 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                       >
                         Batal panggil
                       </Button>
+                      <DeskWalkover
+                        match={court.waiting}
+                        pending={mutation.pending}
+                        onConfirm={(absent) => walkover(court.waiting!, absent)}
+                      />
                     </div>
                   </div>
                 ) : null}
@@ -424,6 +482,12 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                           >
                             Keluarkan
                           </Button>
+                          <DeskWalkover
+                            match={match}
+                            pending={mutation.pending}
+                            className="h-7"
+                            onConfirm={(absent) => walkover(match, absent)}
+                          />
                         </li>
                       ))}
                     </ol>
@@ -611,6 +675,12 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                           Semua lapangan ditutup
                         </span>
                       ) : null}
+                      <DeskWalkover
+                        match={match}
+                        pending={mutation.pending}
+                        className="h-auto min-h-9"
+                        onConfirm={(absent) => walkover(match, absent)}
+                      />
                       {match.externalRef !== null ? (
                         <ReasonAction
                           label="Hapus"

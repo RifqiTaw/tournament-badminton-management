@@ -122,6 +122,22 @@ export const matchDetailSchema = matchSummarySchema.extend({
 });
 export type MatchDetail = z.infer<typeof matchDetailSchema>;
 
+/** Why a court's referee calls the tournament referee ("Panggil referee"). */
+export const refereeCallReasonSchema = z.enum(['PROTEST', 'SHUTTLES', 'MEDICAL', 'OTHER']);
+export type RefereeCallReason = z.infer<typeof refereeCallReasonSchema>;
+
+/** A call for the tournament referee from a court, until the desk marks it handled. */
+export const refereeCallSchema = z.object({ reason: refereeCallReasonSchema, calledAt: isoDateTimeSchema });
+export type RefereeCall = z.infer<typeof refereeCallSchema>;
+
+/** `POST /scorer/matches/:id/referee-call`. */
+export const callRefereeRequestSchema = z.object({ reason: refereeCallReasonSchema });
+export type CallRefereeRequest = z.infer<typeof callRefereeRequestSchema>;
+
+/** The answer of the referee-call routes: the court's open call, or null. */
+export const refereeCallStateSchema = z.object({ refereeCall: refereeCallSchema.nullable() });
+export type RefereeCallState = z.infer<typeof refereeCallStateSchema>;
+
 /** The scorer's view adds nothing secret — it is the same detail projection. */
 export const scorerMatchContextSchema = z.object({
   tournament: z.object({
@@ -134,7 +150,12 @@ export const scorerMatchContextSchema = z.object({
     name: nonEmptyTextSchema,
     code: nonEmptyTextSchema,
   }),
-  court: z.object({ id: entityIdSchema, name: nonEmptyTextSchema }).nullable(),
+  court: z.object({
+    id: entityIdSchema,
+    name: nonEmptyTextSchema,
+    /** Only on the court phone's own read of a match. */
+    refereeCall: refereeCallSchema.nullable().optional(),
+  }).nullable(),
   homeTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
   awayTeam: z.object({ id: entityIdSchema, displayName: nonEmptyTextSchema }).nullable(),
   /** For a TEAM NORMAL rubber: how its tie stands. Null on any other match. */
@@ -174,6 +195,8 @@ export const callDeskSchema = z.object({
     id: entityIdSchema,
     name: nonEmptyTextSchema,
     status: z.enum(['AVAILABLE', 'IN_USE', 'UNAVAILABLE']),
+    /** The court's referee is calling the tournament referee: the desk flashes this court. */
+    refereeCall: refereeCallSchema.nullable().default(null),
     playing: scorerMatchSummarySchema.nullable(),
     /** Called and not started yet: next on this court. */
     waiting: scorerMatchSummarySchema.nullable(),

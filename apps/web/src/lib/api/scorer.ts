@@ -1,4 +1,6 @@
 import {
+  refereeCallStateSchema,
+  type RefereeCallReason,
   scorerMatchSchema,
   scorerMatchSummarySchema,
   scorerShuttlesSchema,
@@ -119,4 +121,11 @@ export const scorerApi = {
   complete: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/complete`, revision(expectedRevision)),
   walkover: (api: ApiClient, id: string, walkoverAgainstTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/walkover`, { walkoverAgainstTeamId, expectedRevision }),
   retire: (api: ApiClient, id: string, retiredTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/retire`, { retiredTeamId, expectedRevision }),
+  /** "Panggil referee": the court's open call, or null once the desk handled it. */
+  refereeCall: async (api: ApiClient, id: string) =>
+    (await api.request(`${matchPath(id)}/referee-call`, refereeCallStateSchema, { auth: true })).data.refereeCall,
+  callReferee: async (api: ApiClient, id: string, reason: RefereeCallReason) =>
+    (await api.request(`${matchPath(id)}/referee-call`, refereeCallStateSchema, { method: 'POST', body: { reason }, auth: true })).data.refereeCall,
+  cancelRefereeCall: async (api: ApiClient, id: string) =>
+    (await api.request(`${matchPath(id)}/referee-call`, refereeCallStateSchema, { method: 'DELETE', auth: true })).data.refereeCall,
 } as const;

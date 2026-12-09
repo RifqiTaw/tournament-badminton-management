@@ -3477,6 +3477,67 @@ describe('order of play import and match desk', () => {
     expect(desk.queue.map((match: { id: string }) => match.id)).toEqual([second!.id, firstMatch!.id]);
   });
 
+  it('records a walkover at the desk for a side that never came, before play only', async () => {
+    const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const [second, first] = await imported();
+    expect((await request(app).post(`/api/v1/admin/matches/${second!.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    const walkover = (matchId: string, body: Record<string, unknown>) =>
+      request(app).post(`/api/v1/admin/matches/${matchId}/walkover`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+
+    const called = (await connection.db.select().from(matches).where(eq(matches.id, second!.id)))[0]!;
+    const done = await walkover(called.id, { walkoverAgainstTeamId: called.awayTeamId, expectedRevision: called.revision });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.data).toMatchObject({ status: 'COMPLETED', resultType: 'WALKOVER', winnerTeamId: called.homeTeamId, walkoverAgainstTeamId: called.awayTeamId });
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, tournamentId), eq(auditLog.action, 'WALKOVER')));
+    expect(audit.map((entry) => [entry.entityId, entry.reason])).toEqual([[called.id, 'Walkover dari meja panggil']]);
+    // The court is free again.
+    const desk = (await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/call-desk`).set(headers)).body.data;
+    expect(desk.courts[0].waiting).toBeNull();
+
+    // A match under way is ended from the court phone, not the desk.
+    await connection.db.update(matches).set({ status: 'IN_PROGRESS', startedAt: new Date().toISOString() }).where(eq(matches.id, first!.id));
+    const refused = await walkover(first!.id, { walkoverAgainstTeamId: first!.awayTeamId });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error.code).toBe('INVALID_MATCH_TRANSITION');
+  });
+
+  it('a court phone calls the tournament referee; the desk sees it on that court until it is handled', async () => {
+    const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const [onCourt, loose] = await imported();
+    expect((await request(app).post(`/api/v1/admin/matches/${onCourt!.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    const deskCourt = async () => (await request(app).get(`/api/v1/admin/tournaments/${tournamentId}/call-desk`).set(headers)).body.data.courts[0];
+    const callPath = `/api/v1/scorer/matches/${onCourt!.id}/referee-call`;
+    expect((await deskCourt()).refereeCall).toBeNull();
+
+    const called = await request(app).post(callPath).set(headers).send({ reason: 'SHUTTLES' });
+    expect(called.status, JSON.stringify(called.body)).toBe(200);
+    expect(called.body.data.refereeCall).toMatchObject({ reason: 'SHUTTLES' });
+    expect((await deskCourt()).refereeCall).toMatchObject({ reason: 'SHUTTLES' });
+    // The phone reads it back, also inside its match view.
+    expect((await request(app).get(callPath).set(headers)).body.data.refereeCall).toMatchObject({ reason: 'SHUTTLES' });
+    expect((await request(app).get(`/api/v1/scorer/matches/${onCourt!.id}`).set(headers)).body.data.context.court.refereeCall).toMatchObject({ reason: 'SHUTTLES' });
+    expect((await request(app).post(callPath).set(headers).send({ reason: 'NOPE' })).status).toBe(400);
+    // A match without a court has nobody to send.
+    expect((await request(app).post(`/api/v1/scorer/matches/${loose!.id}/referee-call`).set(headers).send({ reason: 'PROTEST' })).status).toBe(409);
+
+    // The desk marks it handled; the phone sees it gone.
+    const resolved = await request(app).post(`/api/v1/admin/courts/${courtIds[0]}/referee-call/resolve`).set(headers).send({});
+    expect(resolved.status, JSON.stringify(resolved.body)).toBe(200);
+    expect((await deskCourt()).refereeCall).toBeNull();
+    expect((await request(app).get(callPath).set(headers)).body.data.refereeCall).toBeNull();
+
+    // Or the referee takes it back.
+    await request(app).post(callPath).set(headers).send({ reason: 'PROTEST' });
+    expect((await request(app).delete(callPath).set(headers)).body.data.refereeCall).toBeNull();
+    expect((await deskCourt()).refereeCall).toBeNull();
+  });
+
   it('deletes one unstarted imported match, or every unstarted one of a category, never one that started', async () => {
     const { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported } = await fixture();
     const fileBase64 = fileOf(ROWS);

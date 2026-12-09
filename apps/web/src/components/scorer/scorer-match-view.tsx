@@ -16,6 +16,8 @@ import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
 import { LiveSet } from "@/components/scorer/live-set";
 import { MatchClock, formatDuration } from "@/components/match-clock";
+import { RefereeCallButton } from "@/components/scorer/referee-call-button";
+import { RestCountdown } from "@/components/scorer/rest-countdown";
 import { ShuttleCounter } from "@/components/scorer/shuttle-counter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -42,6 +44,7 @@ import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { ApiClientError, ApiNetworkError } from "@/lib/api/client";
 import { scorerApi, scorerDeviceId } from "@/lib/api/scorer";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
+import { BETWEEN_GAMES_SECONDS, endChanges } from "@/lib/scorer/ends";
 
 const REALTIME_LABEL = {
   connected: "tersambung",
@@ -59,11 +62,13 @@ const NOT_SAVED: Record<LiveProblem, string> = {
 };
 
 /**
- * Which team the referee sees on the left. Players change ends between games, so the
- * referee flips the screen to match the court; the choice is kept per match on this phone.
+ * The referee's own flip of the screen, on top of the changes of ends the screen follows
+ * by itself (`endChanges`): for a match that started the other way round, or to put it
+ * right. Kept per match on this phone. (v1 stored the whole flip, made by hand after each
+ * game; it is not read, or it would now be applied twice.)
  */
 function useSidesFlipped(matchId: string) {
-  const key = `scorer-sides.v1.${matchId}`;
+  const key = `scorer-sides.v2.${matchId}`;
   const [flipped, setFlipped] = useState(false);
   useEffect(() => {
     try {
@@ -142,7 +147,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   }, []);
   const [pending, setPending] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [flipped, flipSides] = useSidesFlipped(matchId);
+  const [flippedByHand, flipSides] = useSidesFlipped(matchId);
   const locked = useRef(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -298,6 +303,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       </div>
     );
   const activeSet = match.sets.find((set) => set.status === "IN_PROGRESS");
+  // Players change ends after each game and midway through the deciding one: the screen
+  // follows by itself, and the referee's own flip comes on top.
+  const flipped = activeSet
+    ? flippedByHand !== (endChanges(activeSet.setNumber, activeSet.homeScore, activeSet.awayScore, match.scoringRules) % 2 === 1)
+    : flippedByHand;
   const home =
     match.context.homeTeam?.displayName ?? "Kandang / belum ditentukan";
   const away = match.context.awayTeam?.displayName ?? "Tamu / belum ditentukan";
@@ -316,6 +326,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   const canSubmit = !lockedElsewhere && match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
   const lastCompletedSet = [...match.sets].filter((set) => set.status === "COMPLETED").sort((a, b) => b.setNumber - a.setNumber)[0];
   const canStart = match.status === "SCHEDULED" || match.status === "READY";
+  // "Panggil referee": while the match is on its court (called, or being played).
+  const refereeCall = (className: string) =>
+    !isTerminal && !lockedElsewhere && match.context.court ? (
+      <RefereeCallButton matchId={match.id} initial={match.context.court.refereeCall} className={className} />
+    ) : null;
   // Between two games (or with the match won, waiting for the result to be confirmed).
   const betweenGames = match.status === "IN_PROGRESS" && activeSet === undefined && !lockedElsewhere;
   // A walkover or retirement settles the result on the server, after this phone's scores.
@@ -343,10 +358,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           <button
             type="button"
             aria-label="Tukar sisi lapangan"
-            aria-pressed={flipped}
-            title="Tukar sisi: tim kiri pindah ke kanan (setelah pindah tempat)"
+            aria-pressed={flippedByHand}
+            title="Tukar sisi layar. Pindah tempat antar gim dan di tengah gim penentuan sudah otomatis; pakai ini hanya bila layar tidak sesuai lapangan."
             onClick={flipSides}
-            className={`grid size-12 shrink-0 place-items-center rounded-full border shadow-sm active:scale-95 ${flipped ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-700"}`}
+            className={`grid size-12 shrink-0 place-items-center rounded-full border shadow-sm active:scale-95 ${flippedByHand ? "border-brand-300 bg-brand-50 text-brand-800" : "border-slate-200 bg-white text-slate-700"}`}
           >
             <ArrowLeftRight aria-hidden="true" className="size-5" />
           </button>
@@ -383,6 +398,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </Link>
         </Button>
         <div className="flex flex-wrap items-center gap-2">
+          {refereeCall("size-10")}
           {match.status === "IN_PROGRESS" || sync.pendingCount > 0 ? (
             <SyncStatus state={sync.state} pendingCount={sync.pendingCount} onRetry={sync.retryNow} />
           ) : null}
@@ -523,6 +539,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           onConfirm={sync.completeSet}
           onService={sync.setService}
           flipped={flipped}
+          tools={refereeCall("min-h-14 w-14")}
         />
       ) : null}
 
@@ -663,6 +680,14 @@ function BetweenGames({ match, home, away, last, pending, onStart }: {
         </p>
         <p className="min-w-0 break-words text-sm font-bold text-slate-800">{away}</p>
       </div>
+      {onStart ? (
+        <RestCountdown
+          key={`between-${last?.setNumber ?? 0}`}
+          title="Istirahat antar gim"
+          seconds={BETWEEN_GAMES_SECONDS}
+          note={`Pindah tempat. Di gim berikutnya sisi layar tertukar otomatis${lastWinner ? ` dan ${lastWinner} servis duluan` : ""}.`}
+        />
+      ) : null}
       {onStart ? (
         <Button size="lg" className="min-h-14 w-full rounded-2xl text-lg font-bold" disabled={pending} onClick={onStart}>
           Mulai gim berikutnya

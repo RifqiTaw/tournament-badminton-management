@@ -10,6 +10,7 @@ import {
   removeMatchesResponseSchema,
   resetResultsResponseSchema,
   callDeskSchema,
+  refereeCallStateSchema,
   publicLiveStateSchema,
   type UpdatePublicLiveRequest,
   shuttlePaymentSchema,
@@ -887,6 +888,25 @@ export const adminApi = {
         await api.request(`/admin/matches/${matchId}/uncall`, matchSummarySchema, {
           method: "POST",
           body: {},
+          auth: true,
+        })
+      ).data,
+    /** The tournament referee went to a court that called: its call is cleared. */
+    resolveRefereeCall: async (api: ApiClient, courtId: string) =>
+      (
+        await api.request(`/admin/courts/${courtId}/referee-call/resolve`, refereeCallStateSchema, {
+          method: "POST",
+          body: {},
+          auth: true,
+        })
+      ).data,
+    /** A side that never came to court: the desk records the walkover, before play starts. */
+    walkover: async (api: ApiClient, matchId: string, walkoverAgainstTeamId: string, expectedRevision: number) =>
+      (
+        await api.request(`/admin/matches/${matchId}/walkover`, adminMatchDetailSchema, {
+          method: "POST",
+          body: { walkoverAgainstTeamId, expectedRevision },
+          headers: idempotentHeaders(),
           auth: true,
         })
       ).data,

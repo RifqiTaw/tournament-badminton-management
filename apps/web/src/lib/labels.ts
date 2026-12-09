@@ -12,10 +12,19 @@ import type {
   QualificationStatus,
   RegistrationStatus,
   StageStatus,
+  RefereeCallReason,
   TeamStatus,
   TournamentConfiguration,
   TournamentStatus,
 } from '@tournament/contracts';
+
+/** Why a court calls the tournament referee ("Panggil referee"). */
+export const refereeCallReasonLabel: Record<RefereeCallReason, string> = {
+  PROTEST: 'Protes / masalah',
+  SHUTTLES: 'Kok habis',
+  MEDICAL: 'Cedera / medis',
+  OTHER: 'Lainnya',
+};
 
 /**
  * Indonesian display labels for the API's enum values. The values themselves stay

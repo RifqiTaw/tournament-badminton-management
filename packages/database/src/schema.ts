@@ -708,6 +708,9 @@ export const courts = pgTable(
     name: text('name').notNull(),
     displayOrder: integer('display_order').notNull().default(0),
     status: courtStatusEnum('status').notNull().default('AVAILABLE'),
+    /** The court's referee asked for the tournament referee ("Panggil referee"); cleared by the desk. */
+    refereeCalledAt: timestamp('referee_called_at', { withTimezone: true, mode: 'string' }),
+    refereeCallReason: text('referee_call_reason'),
     deletedAt: timestamp('deleted_at', { withTimezone: true, mode: 'string' }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

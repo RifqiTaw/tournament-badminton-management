@@ -1,4 +1,5 @@
 import {
+  callRefereeRequestSchema,
   relayCommandRequestSchema,
   completeMatchRequestSchema,
   completeSetRequestSchema,
@@ -83,6 +84,16 @@ export function scorerRoutes(matches: MatchService, shuttles: ShuttleService) {
   });
   router.post('/matches/:id/walkover', validate('params', idParams), validate('body', reportWalkoverRequestSchema), async (request, response) => {
     success(response, await matches.walkover(String(request.params.id), request.body.walkoverAgainstTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
+  });
+  // "Panggil referee": open (or update) the court's call, read it, or take it back.
+  router.get('/matches/:id/referee-call', validate('params', idParams), async (request, response) => {
+    success(response, await matches.refereeCallOf(String(request.params.id), request.principal!));
+  });
+  router.post('/matches/:id/referee-call', validate('params', idParams), validate('body', callRefereeRequestSchema), async (request, response) => {
+    success(response, await matches.callReferee(String(request.params.id), request.body.reason, request.principal!));
+  });
+  router.delete('/matches/:id/referee-call', validate('params', idParams), async (request, response) => {
+    success(response, await matches.cancelRefereeCall(String(request.params.id), request.principal!));
   });
   router.post('/matches/:id/retire', validate('params', idParams), validate('body', reportRetirementRequestSchema), async (request, response) => {
     success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
