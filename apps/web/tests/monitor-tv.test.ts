@@ -367,9 +367,19 @@ describe('TV court monitor', () => {
       expect([...document.querySelectorAll('.points')].map((node) => node.textContent)).toEqual(['12', '9']);
     });
 
-    it('plays a tiny silent video to keep the TV awake, outside the board, unless ?awake=0', async () => {
+    it('plays no video by default: a TV browser may lay it over the whole board', async () => {
       routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-5' } } } };
       serve();
+      load(false);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(document.querySelector('video')).toBeNull();
+      expect(plays).toBe(0);
+    });
+
+    it('plays a tiny silent video to keep the TV awake, outside the board, only with &awake=1', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-5' } } } };
+      serve();
+      window.history.replaceState(null, '', '/monitor/tv?tournamentId=t1&courtId=court-1&awake=1');
       load(false);
       await vi.advanceTimersByTimeAsync(50);
       const video = document.querySelector<HTMLVideoElement>('video.awake')!;
@@ -382,7 +392,7 @@ describe('TV court monitor', () => {
       expect(document.querySelectorAll('video.awake')).toHaveLength(1);
     });
 
-    it('catches up at once after the TV slept, and reloads about hourly only between matches', async () => {
+    it('catches up at once after the TV slept, and reloads only a page that stopped getting answers', async () => {
       routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-6' } } } };
       serve();
       const reload = vi.fn();
@@ -397,14 +407,24 @@ describe('TV court monitor', () => {
       await vi.advanceTimersByTimeAsync(15000);
       expect(reads()).toBeGreaterThan(before);
 
-      // A match on court: no reload even past the hour.
-      vi.setSystemTime(Date.now() + 61 * 60 * 1000);
-      await vi.advanceTimersByTimeAsync(15000);
-      await vi.advanceTimersByTimeAsync(15000);
+      // Healthy, however long it has been up: no reload, not even with the court free.
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 200, body: { data: [summary('m2', 'READY')] } };
+      routes['GET /monitor/tv?tournamentId=t1&courtId=court-1'] = { status: 200, body: {} };
+      for (let hour = 0; hour < 3; hour += 1) {
+        vi.setSystemTime(Date.now() + 61 * 60 * 1000);
+        await vi.advanceTimersByTimeAsync(40000);
+      }
       expect(reload).not.toHaveBeenCalled();
 
-      // The court is free and the page loads: reload.
-      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 200, body: { data: [summary('m2', 'READY')] } };
+      // The server stops answering and the page cannot load either: it waits.
+      const unavailable = { status: 502, body: {} };
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = unavailable;
+      routes['GET /api/v1/scorer/matches/m1'] = unavailable;
+      routes['GET /monitor/tv?tournamentId=t1&courtId=court-1'] = { status: 0, body: {} };
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      expect(reload).not.toHaveBeenCalled();
+
+      // The page loads again while the answers are still missing: it reloads itself.
       routes['GET /monitor/tv?tournamentId=t1&courtId=court-1'] = { status: 200, body: {} };
       await vi.advanceTimersByTimeAsync(31000);
       expect(reload).toHaveBeenCalled();

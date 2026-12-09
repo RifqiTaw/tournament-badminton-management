@@ -24,14 +24,17 @@
   var SCORE_SAFETY_MS = 15000;
   var MAX_BACKOFF_MS = 15000;
   var STALE_MS = 60000;
-  // Staying up all day on a TV: a silent 1 KB video (16x16, 2 frames a second) keeps
-  // the screen from dozing off, and the page reloads about hourly, only between matches
-  // and only when the server answers, so it never ends on an error page.
+  // Staying up all day on a TV. Off unless the address ends in &awake=1: a silent 1 KB
+  // video (16x16, 2 frames a second) keeps some TVs from dozing off, but LG's browser
+  // can lay a video over the whole screen (black, while the board is still there).
+  // A TV that stops getting answers reloads itself, only when the server answers, so it
+  // never ends on an error page.
   var AWAKE_VIDEO = '/monitor-tv/awake.mp4';
   var WATCH_EVERY_MS = 15000;
   // A watchdog beat this late means the TV was asleep: catch up at once.
   var SLEPT_AFTER_MS = 45000;
-  var RELOAD_EVERY_MS = 60 * 60 * 1000;
+  // No successful answer for this long: the page is stuck, reload it.
+  var STUCK_AFTER_MS = 2 * 60 * 1000;
 
   // ---------------------------------------------------------------- helpers
   function first(list, test) {
@@ -141,6 +144,7 @@
   var accessToken = null;
   var refreshing = null; // callbacks waiting for one refresh in flight
   var clockSkew = 0; // server time minus TV time, from the Date header
+  var lastOkAt = Date.now(); // the last successful answer from the server
 
   function request(method, path, body, done, timeoutMs) {
     var xhr = new XMLHttpRequest();
@@ -154,6 +158,7 @@
       if (xhr.readyState !== 4) return;
       var server = Date.parse(xhr.getResponseHeader('Date') || '');
       if (!isNaN(server)) clockSkew = server - Date.now();
+      if (xhr.status === 200) lastOkAt = Date.now();
       var data = null;
       try { data = JSON.parse(xhr.responseText); } catch (error) { data = null; }
       done(xhr.status, data);
@@ -577,7 +582,6 @@
 
   // ------------------------------------------------------- awake all day
   var mode = 'boot'; // 'boot', 'login' or 'court'
-  var loadedAt = Date.now();
   var lastBeat = Date.now();
   var awakeVideo = null;
   var wakeLock = null;
@@ -617,19 +621,24 @@
   }
 
   function keepAwake() {
-    if (query('awake') === '0') return;
+    if (query('awake') !== '1') return;
     playAwakeVideo();
     requestWakeLock();
   }
 
   /** Reloads only when the page itself loads, so a dead network never ends on an error page. */
+  var probing = false;
   function reloadWhenReachable() {
+    if (probing) return;
+    probing = true;
     var xhr = new XMLHttpRequest();
     xhr.open('GET', window.location.pathname + window.location.search, true);
     xhr.setRequestHeader('Cache-Control', 'no-cache');
     xhr.timeout = 10000;
     xhr.onreadystatechange = function () {
-      if (xhr.readyState === 4 && xhr.status === 200) window.location.reload();
+      if (xhr.readyState !== 4) return;
+      probing = false;
+      if (xhr.status === 200) window.location.reload();
     };
     xhr.send(null);
   }
@@ -646,7 +655,7 @@
     lastBeat = now;
     if (slept) { catchUp(); return; }
     keepAwake();
-    if (mode === 'court' && now - loadedAt > RELOAD_EVERY_MS && !state.shownId && state.failures === 0) reloadWhenReachable();
+    if (mode === 'court' && now - lastOkAt > STUCK_AFTER_MS) reloadWhenReachable();
   }
 
   /** Signed in already (the refresh cookie)? Start. No session: sign in. No network: retry. */
