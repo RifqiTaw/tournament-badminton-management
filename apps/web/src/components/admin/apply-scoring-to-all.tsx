@@ -36,7 +36,6 @@ export function ApplyScoringToAll({
 }) {
   const mutation = useAdminMutation();
   const [result, setResult] = useState<ApplyScoringResult | null>(null);
-  const rounds = configuration.knockout.roundOverrides.length;
 
   async function apply() {
     setResult(null);
@@ -50,8 +49,8 @@ export function ApplyScoringToAll({
         <div>
           <p className="text-sm font-semibold text-slate-900">Terapkan aturan skor ke semua kategori</p>
           <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            Menyalin {scoringSummary(configuration.scoring)} ke kategori lain di turnamen ini. Format, grup, dan bagan tiap
-            kategori tidak diubah.
+            Menyalin {scoringSummary(configuration.scoring)} ke kategori lain di turnamen ini. Format, grup, bagan, dan
+            aturan skor per babak tiap kategori tidak diubah.
           </p>
           {!ready ? <p className="mt-1 text-xs text-amber-800">Simpan pengaturan kategori ini dulu.</p> : null}
         </div>
@@ -59,7 +58,7 @@ export function ApplyScoringToAll({
           <ConfirmAction
             label="Terapkan ke semua"
             title="Terapkan aturan skor ke semua kategori?"
-            description={`Semua kategori lain akan memakai: ${scoringSummary(configuration.scoring)}. ${rounds > 0 ? `Aturan per babak (${rounds}) ikut disalin.` : "Aturan per babak di kategori lain dikosongkan."} Pertandingan yang sedang atau sudah dimainkan tidak berubah.`}
+            description={`Semua kategori lain akan memakai: ${scoringSummary(configuration.scoring)}. Aturan skor per babak di tiap kategori tidak diubah. Pertandingan yang sedang atau sudah dimainkan tidak berubah.`}
             pending={mutation.pending}
             onConfirm={apply}
           />

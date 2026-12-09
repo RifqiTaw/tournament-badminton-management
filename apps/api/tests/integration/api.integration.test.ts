@@ -3019,7 +3019,7 @@ describe('replacing a pair\'s players (admin "Ganti pemain")', () => {
 });
 
 describe('applying one category\'s scoring rules to all', () => {
-  it('copies scoring and rules per round, keeps formats, updates unplayed imported matches and skips running draws', async () => {
+  it('copies the main scoring only, keeps formats and rules per round, updates unplayed imported matches and skips running draws', async () => {
     const admin = await seedMember('ADMIN', `rules-${randomUUID()}@example.test`);
     const headers = bearer((await login(admin.email, admin.password)).token);
     const idem = () => ({ ...headers, 'Idempotency-Key': randomUUID() });
@@ -3052,11 +3052,12 @@ describe('applying one category\'s scoring rules to all', () => {
     expect(applied.body.data).toEqual({ updated: ['TPI'], unchanged: [], skipped: [{ name: 'TRA', reason: expect.stringContaining('sudah berjalan') }] });
     const target = (await request(app).get(`/api/v1/admin/categories/${plain}/configuration`).set(headers)).body.data;
     expect(target.scoring).toMatchObject({ pointsToWin: 15, maxPoints: 21 });
-    expect(target.knockout.roundOverrides).toEqual([expect.objectContaining({ roundNumber: 107, pointsToWin: 21 })]);
+    // The source's rule for round 107 is not copied: round numbers differ between categories.
+    expect(target.knockout.roundOverrides).toEqual([]);
     expect((await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, plain)))[0]).toMatchObject({ formatChosen: false });
-    // The unplayed imported match (a final, round 107) plays by the new rule for its round.
+    // The unplayed imported match (a final) plays by the copied main scoring.
     const imported = (await connection.db.select().from(matches).where(eq(matches.categoryId, plain)))[0]!;
-    expect(imported.scoringRulesSnapshot).toMatchObject({ pointsToWin: 21, maxPoints: 30 });
+    expect(imported.scoringRulesSnapshot).toMatchObject({ pointsToWin: 15, maxPoints: 21 });
     expect((await apply()).body.data).toMatchObject({ updated: [], unchanged: ['TPI'] });
   });
 });

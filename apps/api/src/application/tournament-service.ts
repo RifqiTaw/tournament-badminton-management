@@ -628,10 +628,12 @@ export function createTournamentService(context: ApplicationContext) {
     },
 
     /**
-     * Copies one category's saved scoring rules and rules per round to the tournament's
-     * other categories. Each keeps its own format, groups and bracket (and stays without
-     * a chosen format if it had none). A category whose draw is already running here is
-     * left alone; matches being played or finished keep the rules they started with.
+     * Copies one category's main scoring rules to the tournament's other categories. Each
+     * keeps its own format, groups, bracket and its own rules per round: round numbers
+     * differ between categories (an imported schedule numbers its rounds from 101, an app
+     * bracket from 1, and brackets have different lengths), so copying them would leave
+     * rules pointing at rounds that do not exist. A category whose draw is already running
+     * here is left alone; matches being played or finished keep the rules they started with.
      */
     async applyScoringToAll(sourceId: string, actor: Principal, requestId?: string): Promise<ApplyScoringResult> {
       const source = await loadCategory(sourceId);
@@ -652,12 +654,8 @@ export function createTournamentService(context: ApplicationContext) {
         if (category.teamMatchFormat === 'RELAY') { skip('Estafet memakai checkpoint, bukan skor per gim'); continue; }
         if (category.scheduleSource !== 'IMPORT' && started.has(category.id)) { skip('Undiannya sudah berjalan; ubah di kategori itu sendiri bila perlu'); continue; }
         const current = await effectiveConfiguration(source.tournamentId, category.id);
-        const next: TournamentConfiguration = {
-          ...current,
-          scoring: wanted.scoring,
-          knockout: current.knockout.enabled ? { ...current.knockout, roundOverrides: wanted.knockout.roundOverrides } : current.knockout,
-        };
-        if (sameJson(current.scoring, next.scoring) && sameJson(current.knockout, next.knockout)) { result.unchanged.push(category.name); continue; }
+        const next: TournamentConfiguration = { ...current, scoring: wanted.scoring };
+        if (sameJson(current.scoring, next.scoring)) { result.unchanged.push(category.name); continue; }
         const parsed = tournamentConfigurationSchema.safeParse(next);
         if (!parsed.success) { skip(parsed.error.issues[0]?.message ?? 'Aturan tidak cocok dengan pengaturan kategori ini'); continue; }
         const structure = validateStructure(parsed.data);

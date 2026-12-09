@@ -230,7 +230,8 @@ export type ReplaceConfigurationRequest = z.infer<typeof replaceConfigurationReq
 
 /**
  * `POST /admin/categories/:id/configuration/apply-scoring` — copies this category's saved
- * scoring rules (and rules per round) to every other category of the tournament.
+ * main scoring rules to every other category of the tournament. Rules per round are not
+ * copied: round numbers differ between categories.
  */
 export const applyScoringResultSchema = z.object({
   updated: z.array(z.string()),
