@@ -126,10 +126,12 @@ describe('court monitor', () => {
 
     queue.mockResolvedValue(collection([nextUp]));
     act(() => realtime.listeners.forEach((listener) => listener(scored(9, 21, 15, 'COMPLETED'))));
-    // The points of the last game stay up big; games won are in the line under them.
-    expect(await screen.findByText('Pertandingan selesai · gim 1–0')).toBeInTheDocument();
+    // The points of the last game stay up big, the header says it is over, and the winner is lit.
+    expect(await screen.findByText('SELESAI')).toBeInTheDocument();
     expect(points('Alpha')).toHaveTextContent('21');
     expect(points('Bravo')).toHaveTextContent('15');
+    expect(points('Alpha').closest('.tvb-side')).toHaveClass('on');
+    expect(points('Bravo').closest('.tvb-side')).not.toHaveClass('on');
     expect(screen.getByText(/Berikutnya · #8/)).toBeInTheDocument();
   });
 
@@ -140,7 +142,7 @@ describe('court monitor', () => {
     renderBoard();
     await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
     const clubs = [...document.querySelectorAll('[data-club]')].map((node) => [node.getAttribute('data-club'), node.textContent]);
-    expect(clubs).toEqual([['home', 'PB Bedahulu'], ['away', 'Happy BC · WBH']]);
+    expect(clubs).toEqual([['home', 'PB Bedahulu'], ['away', 'Happy BC / WBH']]);
   });
 
   it('shows no club line when the match carries no club names', async () => {
@@ -149,6 +151,44 @@ describe('court monitor', () => {
     renderBoard();
     await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
     expect(document.querySelector('[data-club]')).toBeNull();
+  });
+
+  it('is the TV board: court and game in the header, a row per side, earlier games in their own columns, the side that served lit', async () => {
+    const twoGames = {
+      ...liveMatch,
+      homeSetsWon: 1,
+      context: { ...liveMatch.context, players: { home: ['Alice'], away: ['Bob'] } },
+      sets: [
+        { setNumber: 1, homeScore: 21, awayScore: 15, status: 'COMPLETED' as const, winner: 'HOME' as const },
+        { setNumber: 2, homeScore: 3, awayScore: 5, status: 'IN_PROGRESS' as const, winner: null, serviceState: { side: 'AWAY' as const, playerIndex: 0, homeRight: 0 as const, awayRight: 0 as const } },
+      ],
+    };
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([{ ...playing, context: { ...twoGames.context } }, nextUp]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(twoGames);
+    renderBoard();
+    await waitFor(() => expect(points('Bravo')).toHaveTextContent('5'));
+    const board = screen.getByRole('region', { name: 'Lapangan 1' });
+    expect(within(board).getByText('GIM 2')).toBeInTheDocument();
+    // The earlier game is a small column on each row; the live game is the big box.
+    const rows = [...board.querySelectorAll('.tvb-side')];
+    expect(rows.map((row) => [row.classList[1], row.querySelector('.tvb-games')!.textContent, row.querySelector('.tvb-points')!.textContent])).toEqual([
+      ['home', '21', '3'],
+      ['away', '15', '5'],
+    ]);
+    // Bravo won the last rally (it serves): its row is lit.
+    expect(rows[1]).toHaveClass('on');
+    expect(rows[0]).not.toHaveClass('on');
+    expect(screen.getByLabelText('Bob sedang servis')).toBeInTheDocument();
+    expect(screen.getByText('Tersambung')).toBeInTheDocument();
+  });
+
+  it('shows what comes next, large, while nothing is on court', async () => {
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([nextUp]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    renderBoard();
+    expect(await screen.findByText('Menunggu pertandingan selanjutnya')).toBeInTheDocument();
+    expect(screen.getByText('Charlie')).toHaveClass('tvb-waiting-team', 'home');
+    expect(screen.getByText('Delta')).toHaveClass('tvb-waiting-team', 'away');
   });
 
   it('takes the score straight from the scorer screen on the same device', async () => {
