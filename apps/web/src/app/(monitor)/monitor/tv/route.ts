@@ -16,6 +16,7 @@ const PAGE = `<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
 <title>Monitor lapangan (TV)</title>
 <link rel="stylesheet" href="/monitor-tv/style.css?v=${VERSION}">
 </head>

@@ -179,7 +179,7 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
  * drop layered rules, which is all of Tailwind, and ones before 108 do not know dvh. So
  * the screen is pinned to the viewport instead of being given a height.
  */
-.tvb-screen, .tvb-wall { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #000; color: #fff; }
+.tvb-screen, .tvb-wall { position: fixed; top: 0; right: 0; bottom: 0; left: 0; background: #000; color: #fff; color-scheme: dark; }
 .tvb-wall { display: flex; flex-direction: column; overflow: auto; padding: 8px; }
 .tvb-wall-header { margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; }
 .tvb-wall-header > div { display: flex; align-items: center; }
@@ -241,7 +241,7 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
 .tvb-wait { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; text-align: center; }
 .tvb-wait p { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .tvb-wait-logos { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; margin-bottom: calc(var(--u) * 1.8); }
-.tvb-wait-logo { display: block; height: calc(var(--u) * 10); max-width: calc(var(--u) * 21); margin: calc(var(--u) * 0.3) calc(var(--u) * 1); padding: calc(var(--u) * 1) calc(var(--u) * 1.4); border-radius: calc(var(--u) * 1.2); background: #e9eef5; object-fit: contain; }
+.tvb-wait-logo { display: block; height: calc(var(--u) * 10); max-width: calc(var(--u) * 21); margin: calc(var(--u) * 0.3) calc(var(--u) * 1); padding: calc(var(--u) * 1) calc(var(--u) * 1.4); border-radius: calc(var(--u) * 1.2); background: #e9eef5 url("/monitor-tv/plate.png") 0 0 / 100% 100%; object-fit: contain; } /* A picture as well: a TV's dark mode darkens plain colours, never pictures. */
 .tvb-wait.big .tvb-wait-logo { height: calc(var(--u) * 18); max-width: calc(var(--u) * 40); }
 .tvb-wait .tvb-wait-name { margin-bottom: calc(var(--u) * 1); font-size: calc(var(--u) * 2.8); line-height: 1.2; font-weight: 700; color: #fff; }
 .tvb-wait.big .tvb-wait-name { font-size: calc(var(--u) * 4.4); }

@@ -211,7 +211,9 @@ a { color: #6ee7b7; }
   margin: 0 1vw;
   padding: 1.2vw 1.6vw;
   border-radius: 1.4vw;
-  background: #e9eef5;
+  /* A picture as well: a TV's dark mode darkens plain colours, never pictures. */
+  background: #e9eef5 url("/monitor-tv/plate.png");
+  -webkit-background-size: 100% 100%; background-size: 100% 100%;
 }
 .logo { display: block; -webkit-flex: none; flex: none; }
 .idle-tournament { text-align: center; font-size: 2.8vw; font-weight: bold; color: #ffffff; margin: 0 0 1.4vw; }
