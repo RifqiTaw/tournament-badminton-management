@@ -4,6 +4,7 @@ import type {
   RealtimeMatchScore,
   ScorerMatch,
   ScorerMatchSummary,
+  ServiceState,
 } from "@tournament/contracts";
 import {
   ArrowLeft,
@@ -11,6 +12,8 @@ import {
   LayoutGrid,
   Maximize2,
   MonitorPlay,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -18,16 +21,33 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorMessage } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
-import { TvBoard, type BoardConnection } from "@/components/monitor/tv-board";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import { savedScorerCourt, scorerApi } from "@/lib/api/scorer";
-import { bestColumns, type BoardScore } from "@/lib/monitor-board";
 import { subscribeLocalScore } from "@/lib/scorer/local-channel";
+import { Shuttlecock } from "@/components/public/court-art";
+import { MatchClock } from "@/components/match-clock";
 
-export type { BoardScore };
+/** What the board needs of a match's score, from whichever source is newest. */
+export interface BoardScore {
+  revision: number;
+  status: ScorerMatch["status"];
+  homeSetsWon: number;
+  awaySetsWon: number;
+  winnerTeamId: string | null;
+  /** For the match clock; events do not carry it, so it is kept from the last full read. */
+  startedAt?: string | null;
+  completedAt?: string | null;
+  sets: {
+    setNumber: number;
+    homeScore: number;
+    awayScore: number;
+    status: string;
+    serviceState?: ServiceState | null;
+  }[];
+}
 
 /** While the scorer's screen on this device keeps talking, it is ahead of the server. */
 const LOCAL_FRESH_MS = 15_000;
@@ -197,10 +217,8 @@ export function useCourtMonitor(tournamentId: string, courtId: string) {
     );
     return () => clearInterval(timer);
   }, [api, keep, playingId, socketDown]);
-  // Only the "is the scorer still talking" checks need a clock, and they work in minutes
-  // and seconds: the match clock ticks by itself, so the board is not redrawn every second.
   useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 5000);
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -331,29 +349,6 @@ function CourtPicker({ tournamentId }: { tournamentId?: string }) {
   );
 }
 
-/** The size of an element, kept up to date (a default until it has been measured). */
-function useElementSize() {
-  const [node, setNode] = useState<HTMLElement | null>(null);
-  const [size, setSize] = useState({ width: 1920, height: 1080 });
-  useEffect(() => {
-    if (node === null) return;
-    const read = () => {
-      const { clientWidth: width, clientHeight: height } = node;
-      if (width === 0 || height === 0) return;
-      setSize((current) => (current.width === width && current.height === height ? current : { width, height }));
-    };
-    read();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(read);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [node]);
-  return [setNode, size] as const;
-}
-
-const fullscreen = () =>
-  void document.documentElement.requestFullscreen?.().catch(() => undefined);
-
 export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
   const { api } = useAuth();
   const courts = useAdminResource(
@@ -361,7 +356,6 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
     [api],
   );
   const [visible, setVisible] = useState<Record<string, boolean>>({});
-  const [gridRef, gridSize] = useElementSize();
   useWakeLock(true);
   const onVisibility = useCallback((id: string, show: boolean) => {
     setVisible((current) =>
@@ -372,24 +366,22 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
   const count =
     tournament?.courts.filter((court) => visible[court.id] !== false).length ??
     0;
-  // Each board keeps its 16:9 shape: split the screen the way that leaves them biggest.
-  const columns = bestColumns(count, gridSize.width, gridSize.height);
   return (
-    <main className="flex h-dvh min-h-0 flex-col gap-2 bg-black p-2 text-white">
-      <header className="flex flex-wrap items-center justify-between gap-3 px-1">
+    <main className="flex min-h-dvh flex-col gap-4 bg-slate-950 p-3 text-white sm:p-5">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Link
             href="/monitor"
             aria-label="Kembali ke monitor"
-            className="rounded-xl border border-white/10 p-2 text-slate-300 opacity-40 hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-400"
+            className="rounded-xl border border-white/10 p-2.5 text-slate-300 hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand-400"
           >
-            <ArrowLeft className="size-4" />
+            <ArrowLeft className="size-5" />
           </Link>
           <div className="min-w-0">
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-brand-300">
               Live scoreboard
             </p>
-            <h1 className="break-words text-base font-bold leading-tight">
+            <h1 className="break-words text-lg font-bold sm:text-xl">
               {tournament?.name ?? "Semua lapangan"}
             </h1>
           </div>
@@ -400,8 +392,12 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
           </span>
           <button
             type="button"
-            onClick={fullscreen}
-            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold opacity-40 hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-400"
+            onClick={() =>
+              void document.documentElement
+                .requestFullscreen?.()
+                .catch(() => undefined)
+            }
+            className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 text-sm font-semibold hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-brand-400"
           >
             <Maximize2 aria-hidden="true" className="size-4" /> Layar penuh
           </button>
@@ -436,13 +432,12 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
             </div>
           ) : null}
           <div
-            ref={gridRef}
             aria-label="Semua lapangan"
-            style={{
-              gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))`,
-              gridAutoRows: "minmax(0, 1fr)",
-            }}
-            className={count === 0 ? "hidden" : "grid min-h-0 min-w-0 flex-1 gap-1"}
+            className={
+              count === 0
+                ? "hidden"
+                : `grid min-w-0 flex-1 auto-rows-fr gap-3 sm:gap-4 ${count > 1 ? "md:grid-cols-2" : "grid-cols-1"} ${count > 4 ? "xl:grid-cols-3" : ""}`
+            }
           >
             {tournament.courts.map((court) => (
               <Scoreboard
@@ -451,6 +446,7 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
                 courtId={court.id}
                 courtLabel={court.name}
                 embedded
+                dense={count > 2}
                 onVisibility={onVisibility}
               />
             ))}
@@ -461,21 +457,19 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
   );
 }
 
-/**
- * One court's board: the match on court (or what comes next), drawn like the TV-browser
- * page. Full screen on its own; one cell of the grid when `embedded` (all courts).
- */
 export function Scoreboard({
   tournamentId,
   courtId,
   courtLabel,
   embedded = false,
+  dense = false,
   onVisibility,
 }: {
   tournamentId: string;
   courtId: string;
   courtLabel?: string;
   embedded?: boolean;
+  dense?: boolean;
   onVisibility?: (id: string, show: boolean) => void;
 }) {
   const monitor = useCourtMonitor(tournamentId, courtId);
@@ -489,7 +483,7 @@ export function Scoreboard({
 
   if (monitor.loading)
     return (
-      <div className="flex h-full min-h-40 flex-col justify-center rounded-2xl bg-slate-900 p-5">
+      <div className="rounded-2xl bg-slate-900 p-5">
         {courtLabel ? <p className="mb-3 font-semibold">{courtLabel}</p> : null}
         {monitor.error ? (
           <ErrorState description={errorMessage(monitor.error)} />
@@ -504,54 +498,285 @@ export function Scoreboard({
     shown?.context.court?.name ??
     next?.context.court?.name ??
     "Lapangan";
+  const active =
+    score?.sets.find((set) => set.status === "IN_PROGRESS") ??
+    score?.sets.at(-1) ??
+    null;
+  const finished = score?.status === "COMPLETED";
+  // The last game is over (between games, or the match is won): its points stay up big.
+  const gameOver = active !== null && active.status === "COMPLETED";
   const stale =
     monitor.lastUpdate !== null &&
     monitor.now - monitor.lastUpdate > 60_000 &&
     score?.status === "IN_PROGRESS";
-  const connection: BoardConnection = monitor.sameDevice
-    ? "device"
-    : monitor.connected
-      ? "live"
-      : "down";
-  const tools = embedded ? (
-    <Link
-      href={`/monitor?tournamentId=${tournamentId}&courtId=${courtId}`}
-      aria-label={`Buka monitor ${courtName}`}
+  const Container = embedded ? "section" : "main";
+
+  return (
+    <Container
+      aria-label={embedded ? courtName : undefined}
+      style={embedded ? { containerType: "inline-size" } : undefined}
+      className={
+        embedded
+          ? `flex ${dense ? "min-h-[18rem]" : "min-h-[22rem]"} min-w-0 flex-col overflow-hidden rounded-3xl border border-white/10 bg-slate-900 p-4 text-white shadow-xl`
+          : "flex min-h-screen flex-col bg-slate-950 p-4 text-white sm:p-8"
+      }
     >
-      <ArrowUpRight aria-hidden="true" />
-    </Link>
-  ) : (
-    <>
-      <Link
-        href={`/monitor?tournamentId=${tournamentId}`}
-        aria-label="Semua lapangan"
-        title="Semua lapangan"
+      <header
+        className={
+          embedded
+            ? "flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3 text-xs text-slate-400"
+            : "flex items-center justify-between gap-4 text-sm text-slate-300 sm:text-lg"
+        }
       >
-        <LayoutGrid aria-hidden="true" />
-      </Link>
-      {/* A plain page for TV browsers this one does not run on (LG webOS and the like). */}
-      <a
-        href={`/monitor/tv?tournamentId=${tournamentId}&courtId=${courtId}`}
-        title="Versi ringan untuk browser TV (LG webOS, dll.)"
+        <p className="font-semibold text-white">{courtName}</p>
+        <p className="truncate">
+          {shown
+            ? `${shown.context.category.name} · ${shown.roundLabel}${shown.matchNumber ? ` · #${shown.matchNumber}` : ""}`
+            : ""}
+        </p>
+        {shown && score ? <MatchClock startedAt={score.startedAt} endedAt={score.completedAt} className={embedded ? "text-xs text-slate-300" : "text-base text-slate-200 sm:text-2xl"} /> : null}
+        <div className="flex items-center gap-3">
+          {!embedded ? (
+            <Link
+              href={`/monitor?tournamentId=${tournamentId}`}
+              aria-label="Semua lapangan"
+              title="Semua lapangan"
+              className="rounded-lg p-2 hover:bg-white/10"
+            >
+              <LayoutGrid className="size-5" />
+            </Link>
+          ) : null}
+          {!embedded ? (
+            // A plain page for TV browsers this one does not run on (LG webOS and the like).
+            <a
+              href={`/monitor/tv?tournamentId=${tournamentId}&courtId=${courtId}`}
+              title="Versi ringan untuk browser TV (LG webOS, dll.)"
+              className="rounded-lg px-2 py-1 text-sm hover:bg-white/10"
+            >
+              Versi TV
+            </a>
+          ) : null}
+          <span
+            className={`inline-flex items-center gap-1.5 ${monitor.connected || monitor.sameDevice ? "text-emerald-400" : "text-amber-400"}`}
+          >
+            {monitor.connected || monitor.sameDevice ? (
+              <Wifi className="size-4" />
+            ) : (
+              <WifiOff className="size-4" />
+            )}
+            {monitor.sameDevice
+              ? "Langsung dari HP wasit"
+              : monitor.connected
+                ? "Tersambung"
+                : "Menyambung ulang…"}
+          </span>
+          {embedded ? (
+            <Link
+              href={`/monitor?tournamentId=${tournamentId}&courtId=${courtId}`}
+              aria-label={`Buka monitor ${courtName}`}
+              className="rounded-lg p-2 hover:bg-white/10"
+            >
+              <ArrowUpRight className="size-4" />
+            </Link>
+          ) : (
+            <button
+              type="button"
+              aria-label="Layar penuh"
+              className="rounded-lg p-2 hover:bg-white/10"
+              onClick={() =>
+                void document.documentElement
+                  .requestFullscreen?.()
+                  .catch(() => undefined)
+              }
+            >
+              <Maximize2 className="size-5" />
+            </button>
+          )}
+        </div>
+      </header>
+
+      {shown && score ? (
+        <section
+          aria-label="Skor"
+          className={
+            embedded
+              ? "flex flex-1 flex-col justify-center gap-2 py-3"
+              : "flex flex-1 flex-col justify-center gap-6 py-6"
+          }
+        >
+          {[
+            {
+              side: "home" as const,
+              team: shown.context.homeTeam,
+              games: score.homeSetsWon,
+              id: shown.homeTeamId,
+            },
+            {
+              side: "away" as const,
+              team: shown.context.awayTeam,
+              games: score.awaySetsWon,
+              id: shown.awayTeamId,
+            },
+          ].map((row) => {
+            const points = active
+              ? row.side === "home"
+                ? active.homeScore
+                : active.awayScore
+              : 0;
+            const won =
+              finished &&
+              score.winnerTeamId !== null &&
+              score.winnerTeamId === row.id;
+            return (
+              <div
+                key={row.side}
+                className={`grid items-center rounded-2xl ${embedded ? "grid-cols-[minmax(0,1fr)_auto] gap-2 px-3 py-2" : "grid-cols-[minmax(0,1fr)_auto_auto] gap-4 px-4 py-3 sm:gap-8 sm:px-8"} ${won ? "bg-brand-700/40 ring-1 ring-brand-400/40" : "bg-white/5"}`}
+              >
+                <div
+                  className={
+                    embedded
+                      ? "min-w-0 space-y-1 text-[clamp(1rem,3cqw,2.75rem)] font-bold leading-tight"
+                      : "min-w-0 space-y-1 text-2xl font-bold leading-tight sm:text-5xl"
+                  }
+                >
+                  {(shown.context.players?.[row.side]?.length
+                    ? shown.context.players[row.side]
+                    : [row.team?.displayName ?? "Belum ditentukan"]
+                  ).map((name, index) => (
+                    <p key={index} className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 break-words">{name}</span>
+                      {!finished &&
+                      shown.context.players?.[row.side]?.[index] &&
+                      active?.serviceState?.side === row.side.toUpperCase() &&
+                      active.serviceState.playerIndex === index ? (
+                        <span
+                          aria-label={`${name} sedang servis`}
+                          className="shrink-0 text-amber-300"
+                        >
+                          <Shuttlecock
+                            className={
+                              embedded ? "size-5" : "size-6 sm:size-10"
+                            }
+                          />
+                        </span>
+                      ) : null}
+                    </p>
+                  ))}
+                  {/* The club, small: it identifies the side without competing with the score. */}
+                  {shown.context.clubs?.[row.side]?.length ? (
+                    <p
+                      data-club={row.side}
+                      title={shown.context.clubs[row.side].join(" · ")}
+                      className={
+                        embedded
+                          ? "truncate text-[clamp(0.6rem,1.6cqw,1rem)] font-medium leading-tight text-slate-400"
+                          : "truncate text-sm font-medium leading-tight text-slate-400 sm:text-2xl"
+                      }
+                    >
+                      {shown.context.clubs[row.side].join(" · ")}
+                    </p>
+                  ) : null}
+                </div>
+                <div
+                  className={
+                    embedded
+                      ? "col-start-1 row-start-2 flex flex-wrap gap-2 text-xs tabular-nums text-slate-400"
+                      : "flex gap-2 text-xl tabular-nums text-slate-400 sm:text-4xl"
+                  }
+                >
+                  {score.sets
+                    .filter((set) => set !== active)
+                    .map((set) => (
+                      <span
+                        key={set.setNumber}
+                        className="min-w-[2ch] text-center"
+                      >
+                        {embedded ? `G${set.setNumber}: ` : ""}
+                        {row.side === "home" ? set.homeScore : set.awayScore}
+                      </span>
+                    ))}
+                </div>
+                <p
+                  aria-label={`Poin ${row.team?.displayName ?? ""}`}
+                  className={
+                    embedded
+                      ? `col-start-2 row-span-2 row-start-1 min-w-[2ch] text-right ${dense ? "text-[clamp(3rem,min(13cqw,9dvh),7rem)]" : "text-[clamp(3.5rem,13cqw,10rem)]"} font-black leading-none tracking-tight tabular-nums`
+                      : "min-w-[2ch] text-right text-7xl font-black tabular-nums sm:text-[11rem] sm:leading-none"
+                  }
+                >
+                  {points}
+                </p>
+              </div>
+            );
+          })}
+          <p
+            role="status"
+            className={`text-center ${embedded ? "text-sm" : "text-lg sm:text-2xl"} ${gameOver ? "font-bold text-amber-300" : embedded ? "font-medium text-brand-200" : "text-slate-300"}`}
+          >
+            {finished
+              ? `Pertandingan selesai · gim ${score.homeSetsWon}–${score.awaySetsWon}`
+              : gameOver
+                ? `Gim ${active.setNumber} selesai · gim ${score.homeSetsWon}–${score.awaySetsWon}`
+                : active
+                  ? `Gim ${active.setNumber} · gim ${score.homeSetsWon}–${score.awaySetsWon}`
+                  : "Menunggu gim dimulai"}
+          </p>
+          {stale ? (
+            <p role="status" className="text-center text-sm text-amber-300">
+              Skor terakhir masuk{" "}
+              {Math.round((monitor.now - monitor.lastUpdate!) / 60_000)} menit
+              lalu · menunggu sinkron dari HP wasit
+            </p>
+          ) : null}
+        </section>
+      ) : (
+        <section className="flex flex-1 items-center justify-center">
+          <p className="text-center text-2xl text-slate-300 sm:text-4xl">
+            Belum ada pertandingan berlangsung di lapangan ini
+          </p>
+        </section>
+      )}
+
+      <footer
+        className={
+          embedded
+            ? "rounded-xl border border-white/5 bg-slate-950/50 px-3 py-3 text-sm"
+            : "rounded-2xl bg-white/5 px-4 py-4 text-lg sm:px-6 sm:py-5 sm:text-3xl"
+        }
       >
-        Versi TV
-      </a>
-      <button type="button" aria-label="Layar penuh" onClick={fullscreen}>
-        <Maximize2 aria-hidden="true" />
-      </button>
-    </>
+        {next ? (
+          <p className="line-clamp-2 break-words leading-snug">
+            <span
+              className={
+                next.calledAt
+                  ? "font-semibold text-amber-300"
+                  : "text-slate-400"
+              }
+            >
+              {next.calledAt ? "Dipanggil" : "Berikutnya"}
+              {next.matchNumber ? ` · #${next.matchNumber}` : ""}:{" "}
+            </span>
+            <span className="font-semibold">
+              {next.context.homeTeam?.displayName ?? "Belum ditentukan"}
+            </span>
+            <span className="text-slate-400"> vs </span>
+            <span className="font-semibold">
+              {next.context.awayTeam?.displayName ?? "Belum ditentukan"}
+            </span>
+            <span className="text-slate-400">
+              {" · "}
+              {next.context.category.name}
+              {next.scheduledAt
+                ? ` · ${new Date(next.scheduledAt).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}`
+                : ""}
+            </span>
+          </p>
+        ) : (
+          <p className="text-slate-400">
+            Tidak ada pertandingan berikutnya di lapangan ini.
+          </p>
+        )}
+      </footer>
+    </Container>
   );
-  const board = (
-    <TvBoard
-      courtName={courtName}
-      shown={shown}
-      score={score}
-      next={next}
-      connection={connection}
-      staleMinutes={stale ? Math.round((monitor.now - monitor.lastUpdate!) / 60_000) : null}
-      tools={tools}
-      className={embedded ? "rounded-sm outline outline-1 outline-slate-800" : undefined}
-    />
-  );
-  return embedded ? board : <main className="h-dvh bg-black">{board}</main>;
 }

@@ -23,13 +23,10 @@ export function MatchClock({
   startedAt,
   endedAt,
   className,
-  bare = false,
 }: {
   startedAt: string | null | undefined;
   endedAt?: string | null;
   className?: string;
-  /** Only the time, without the stopwatch icon (a scoreboard has its own look). */
-  bare?: boolean;
 }) {
   const start = startedAt ? Date.parse(startedAt) : NaN;
   const end = endedAt ? Date.parse(endedAt) : NaN;
@@ -48,7 +45,7 @@ export function MatchClock({
       aria-label={`Durasi pertandingan ${formatDuration(elapsed)}`}
       className={cn("inline-flex items-center gap-1 font-semibold tabular-nums", className)}
     >
-      {bare ? null : <Timer aria-hidden="true" className="size-3.5 shrink-0" />}
+      <Timer aria-hidden="true" className="size-3.5 shrink-0" />
       {formatDuration(elapsed)}
     </span>
   );
