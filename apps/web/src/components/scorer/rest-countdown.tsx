@@ -5,7 +5,22 @@ import { useEffect, useState } from "react";
 
 import { cn } from "@/lib/utils";
 
-const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+
+/** Seconds left, counted from when the component appears. */
+export function useCountdown(seconds: number): number {
+  const [left, setLeft] = useState(seconds);
+  useEffect(() => {
+    const started = Date.now();
+    const tick = setInterval(() => {
+      const next = Math.max(0, seconds - Math.floor((Date.now() - started) / 1000));
+      setLeft(next);
+      if (next === 0) clearInterval(tick);
+    }, 250);
+    return () => clearInterval(tick);
+  }, [seconds]);
+  return left;
+}
 
 /**
  * A rest the referee times: the interval within a game, or the break between games.
@@ -23,16 +38,7 @@ export function RestCountdown({
   note?: string;
   className?: string;
 }) {
-  const [left, setLeft] = useState(seconds);
-  useEffect(() => {
-    const started = Date.now();
-    const tick = setInterval(() => {
-      const next = Math.max(0, seconds - Math.floor((Date.now() - started) / 1000));
-      setLeft(next);
-      if (next === 0) clearInterval(tick);
-    }, 250);
-    return () => clearInterval(tick);
-  }, [seconds]);
+  const left = useCountdown(seconds);
   const over = left === 0;
   return (
     <div

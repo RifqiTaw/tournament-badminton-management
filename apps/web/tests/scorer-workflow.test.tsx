@@ -233,7 +233,28 @@ describe('scorer workflow', () => {
     expect(screen.queryByText(/^Interval/)).not.toBeInTheDocument();
 
     tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
-    expect(await screen.findByText('Interval · 8–5')).toBeInTheDocument();
+    // A pop-up over the court, until the referee closes it; taking the point off does too.
+    let popup = await screen.findByRole('dialog', { name: 'Interval' });
+    expect(within(popup).getByText('5 – 8')).toBeInTheDocument();
+    expect(within(popup).getByText('Pindah tempat')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Poin untuk / })).not.toBeInTheDocument();
+    fireEvent.keyDown(popup, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: 'Interval' })).toBeInTheDocument();
+    const undo = within(popup).getByRole('button', { name: 'Urungkan poin terakhir' });
+    // The bounce of the scoring tap does nothing.
+    expect(undo).toBeDisabled();
+    await waitFor(() => expect(undo).toBeEnabled(), { timeout: 2000 });
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(order()).toEqual(['Poin untuk Alpha', 'Poin untuk Bravo']);
+
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    popup = await screen.findByRole('dialog', { name: 'Interval' });
+    const resume = within(popup).getByRole('button', { name: 'Lanjutkan main' });
+    await waitFor(() => expect(resume).toBeEnabled(), { timeout: 2000 });
+    fireEvent.click(resume);
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByText('Interval · 8–5')).toBeInTheDocument();
     expect(screen.getByText('Pindah tempat. Sisi di layar sudah ditukar otomatis.')).toBeInTheDocument();
     expect(order()).toEqual(['Poin untuk Bravo', 'Poin untuk Alpha']);
 

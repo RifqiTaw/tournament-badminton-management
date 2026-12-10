@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Shuttlecock } from "@/components/public/court-art";
 import { IntroScript, introText } from "@/components/scorer/intro-script";
+import { IntervalPopup } from "@/components/scorer/interval-popup";
 import { RestCountdown } from "@/components/scorer/rest-countdown";
 import { atInterval, INTERVAL_SECONDS, isDecidingGame } from "@/lib/scorer/ends";
 import { gameStatus, serveFromRight, type GameStatus } from "@/lib/scorer/game-status";
@@ -351,6 +352,11 @@ export function LiveSet({
   // The interval: the leader has just reached it (8 in a game to 15, 11 in one to 21). In
   // the deciding game the players change ends then too; the screen has already turned.
   const interval = won === null && atInterval(setNumber, set.homeScore, set.awayScore, lastWinner, match.scoringRules);
+  // Closed by the referee; asked again if the point is taken off and the interval reached anew.
+  const [intervalSeen, setIntervalSeen] = useState(false);
+  useEffect(() => {
+    if (!interval) setIntervalSeen(false);
+  }, [interval]);
   function finishPick(side: Side, server: number, receiver: number) {
     onService(chooseService(side, server as 0 | 1, receiver as 0 | 1, { home: set.homeScore, away: set.awayScore }));
     setPickedServer(null);
@@ -467,6 +473,18 @@ export function LiveSet({
           title={`Interval · ${set.homeScore}–${set.awayScore}`}
           seconds={INTERVAL_SECONDS}
           {...(isDecidingGame(setNumber, match.scoringRules) ? { note: "Pindah tempat. Sisi di layar sudah ditukar otomatis." } : {})}
+        />
+      ) : null}
+
+      {interval && !intervalSeen ? (
+        <IntervalPopup
+          key={`interval-popup-${setNumber}`}
+          score={`${info[order[0]!].score} – ${info[order[1]!].score}`}
+          seconds={INTERVAL_SECONDS}
+          changeEnds={isDecidingGame(setNumber, match.scoringRules)}
+          canUndo={canUndo}
+          onContinue={() => setIntervalSeen(true)}
+          onUndo={onUndo}
         />
       ) : null}
 
