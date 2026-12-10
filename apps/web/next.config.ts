@@ -4,6 +4,8 @@ const apiOrigin = (process.env.API_ORIGIN ?? 'http://localhost:3002').replace(/\
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
+  // Development only: lets a phone or TV on the same Wi-Fi open the dev server.
+  allowedDevOrigins: ['192.168.*.*'],
   transpilePackages: ['@tournament/contracts'],
   async headers() {
     return [
