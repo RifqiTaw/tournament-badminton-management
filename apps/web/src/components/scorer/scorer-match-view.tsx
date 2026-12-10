@@ -14,6 +14,7 @@ import { errorMessage, Feedback } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
+import { IncidentPanel, SuspensionBanner, suspensionOf } from "@/components/scorer/incident-panel";
 import { LiveSet } from "@/components/scorer/live-set";
 import { MatchClock, formatDuration } from "@/components/match-clock";
 import { RefereeCallButton } from "@/components/scorer/referee-call-button";
@@ -45,6 +46,7 @@ import { ApiClientError, ApiNetworkError } from "@/lib/api/client";
 import { scorerApi, scorerDeviceId } from "@/lib/api/scorer";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
 import { BETWEEN_GAMES_SECONDS, endChanges } from "@/lib/scorer/ends";
+import { setWinner } from "@/lib/scorer/local-rules";
 
 const REALTIME_LABEL = {
   connected: "tersambung",
@@ -326,10 +328,39 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   const canSubmit = !lockedElsewhere && match.status === "IN_PROGRESS" && !activeSet && Math.max(match.homeSetsWon, match.awaySetsWon) >= targetWins;
   const lastCompletedSet = [...match.sets].filter((set) => set.status === "COMPLETED").sort((a, b) => b.setNumber - a.setNumber)[0];
   const canStart = match.status === "SCHEDULED" || match.status === "READY";
-  // "Panggil referee": while the match is on its court (called, or being played).
+  // Play stopped by the referee: no points until it goes on.
+  const suspension = match.status === "IN_PROGRESS" && !lockedElsewhere ? suspensionOf(match.incidents) : null;
+  // "Panggil referee" while the match is on its court (called, or being played), and the
+  // cards and incidents while it is being played.
   const refereeCall = (className: string) =>
-    !isTerminal && !lockedElsewhere && match.context.court ? (
-      <RefereeCallButton matchId={match.id} initial={match.context.court.refereeCall} className={className} />
+    !isTerminal && !lockedElsewhere && (match.context.court || match.status === "IN_PROGRESS") ? (
+      <RefereeCallButton matchId={match.id} initial={match.context.court?.refereeCall} canCall={match.context.court !== null} className={className}>
+        {match.status === "IN_PROGRESS" ? (close) => (
+          <IncidentPanel
+            match={match}
+            gameRunning={activeSet !== undefined && setWinner(activeSet.setNumber, activeSet.homeScore, activeSet.awayScore, match.scoringRules) === null}
+            canDisqualify={canReportOutcome && !pending}
+            onRecord={sync.recordIncident}
+            onRemove={sync.removeIncident}
+            onDisqualify={(side, playerName) =>
+              void mutate(
+                () =>
+                  scorerApi.disqualify(api, matchId, {
+                    id: crypto.randomUUID(),
+                    side,
+                    playerName,
+                    setNumber: activeSet?.setNumber ?? null,
+                    homeScore: activeSet?.homeScore ?? 0,
+                    awayScore: activeSet?.awayScore ?? 0,
+                    occurredAt: new Date().toISOString(),
+                  }),
+                "Diskualifikasi dicatat.",
+              )
+            }
+            onDone={close}
+          />
+        ) : undefined}
+      </RefereeCallButton>
     ) : null;
   // Between two games (or with the match won, waiting for the result to be confirmed).
   const betweenGames = match.status === "IN_PROGRESS" && activeSet === undefined && !lockedElsewhere;
@@ -431,7 +462,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           home={home}
           away={away}
           last={lastCompletedSet}
-          pending={pending}
+          pending={pending || suspension !== null}
           onStart={canSubmit ? null : sync.startSet}
         />
       ) : isTerminal ? (
@@ -526,6 +557,10 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
       ) : null}
 
 
+      {suspension ? (
+        <SuspensionBanner since={suspension.occurredAt} onResume={() => sync.recordIncident("RESUME", null, null)} />
+      ) : null}
+
       {match.status === "IN_PROGRESS" && activeSet && !lockedElsewhere ? (
         <LiveSet
           key={activeSet.setNumber}
@@ -539,6 +574,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           onConfirm={sync.completeSet}
           onService={sync.setService}
           flipped={flipped}
+          serviceOver={sync.serviceOver}
+          suspended={suspension !== null}
           tools={refereeCall("min-h-14 w-14")}
         />
       ) : null}

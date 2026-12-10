@@ -3538,6 +3538,55 @@ describe('order of play import and match desk', () => {
     expect((await deskCourt()).refereeCall).toBeNull();
   });
 
+  it('notes cards once per id, takes one back, and a black card ends the match', async () => {
+    const { headers, tournamentId, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const row = (await imported())[0]!;
+    const base = `/api/v1/scorer/matches/${row.id}`;
+    const phone = { ...headers, 'X-Scorer-Device': 'phone-court-1' };
+    const note = (kind: string, extra: Record<string, unknown> = {}) => ({ id: randomUUID(), kind, side: 'HOME', playerName: 'Alice', setNumber: 1, homeScore: 0, awayScore: 0, occurredAt: new Date().toISOString(), ...extra });
+
+    // Only while it is being played.
+    expect((await request(app).post(`${base}/incidents`).set(phone).send(note('WARNING'))).status).toBe(409);
+    expect((await request(app).post(`/api/v1/admin/matches/${row.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    expect((await request(app).post(`${base}/start`).set(phone).send({})).status).toBe(200);
+
+    const yellow = note('WARNING');
+    const first = await request(app).post(`${base}/incidents`).set(phone).send(yellow);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data.incidents).toEqual([yellow]);
+    const again = await request(app).post(`${base}/incidents`).set(phone).send(yellow);
+    expect(again.status).toBe(200);
+    expect(again.body.data.incidents).toHaveLength(1);
+    expect(again.body.data.revision).toBe(first.body.data.revision);
+
+    // Another phone may not; a card needs its player; a black card has its own route.
+    expect((await request(app).post(`${base}/incidents`).set({ ...headers, 'X-Scorer-Device': 'phone-other' }).send(note('INJURY'))).status).toBe(409);
+    expect((await request(app).post(`${base}/incidents`).set(phone).send(note('FAULT', { side: null, playerName: null }))).status).toBe(400);
+    expect((await request(app).post(`${base}/incidents`).set(phone).send(note('DISQUALIFICATION'))).status).toBe(400);
+
+    const stop = note('SUSPENSION', { side: null, playerName: null });
+    expect((await request(app).post(`${base}/incidents`).set(phone).send(stop)).status).toBe(200);
+    const removed = await request(app).delete(`${base}/incidents/${yellow.id}`).set(phone);
+    expect(removed.body.data.incidents).toEqual([stop]);
+    expect((await request(app).delete(`${base}/incidents/${yellow.id}`).set(phone)).status).toBe(200);
+    const audit = await connection.db.select().from(auditLog).where(and(eq(auditLog.tournamentId, tournamentId), eq(auditLog.action, 'REMOVE_INCIDENT')));
+    expect(audit).toHaveLength(1);
+
+    const incident = note('DISQUALIFICATION', { side: 'AWAY', playerName: 'Bob' });
+    const black = await request(app).post(`${base}/disqualify`).set(phone).send({ incident });
+    expect(black.status, JSON.stringify(black.body)).toBe(200);
+    expect(black.body.data).toMatchObject({ status: 'COMPLETED', resultType: 'DISQUALIFICATION', winnerTeamId: row.homeTeamId, retiredTeamId: row.awayTeamId });
+    const admin = (await request(app).get(`/api/v1/admin/matches/${row.id}`).set(headers)).body.data;
+    expect(admin.incidents.map((entry: { kind: string; playerName: string | null }) => [entry.kind, entry.playerName])).toEqual([['SUSPENSION', null], ['DISQUALIFICATION', 'Bob']]);
+
+    // Emptying the result takes the notes with it.
+    expect((await request(app).post(`/api/v1/admin/matches/${row.id}/reset-result`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' })).status).toBe(200);
+    expect((await request(app).get(`/api/v1/admin/matches/${row.id}`).set(headers)).body.data.incidents).toEqual([]);
+  });
+
   it('deletes one unstarted imported match, or every unstarted one of a category, never one that started', async () => {
     const { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported } = await fixture();
     const fileBase64 = fileOf(ROWS);
@@ -3997,6 +4046,53 @@ describe('public live list', () => {
     }
     expect(live.body.data[0].sets.map((set: { setNumber: number }) => set.setNumber)).toEqual([1, 2]);
     expect(() => matchDetailSchema.parse(live.body.data[0])).not.toThrow();
+  });
+});
+
+describe('tournament logos', () => {
+  it('lets admins keep up to four pictures in order, members read them, and strangers neither', async () => {
+    const owner = await seedMember('ADMIN', `logos-${randomUUID()}@example.test`);
+    const stranger = await seedMember('ADMIN', `logos-x-${randomUUID()}@example.test`);
+    const referee = await seedUser(`logos-r-${randomUUID()}@example.test`);
+    await grantMembership(owner.communityId, referee.id, 'MEMBER');
+    const tournamentId = randomUUID();
+    const otherId = randomUUID();
+    await connection.db.insert(tournaments).values([
+      { id: tournamentId, communityId: owner.communityId, slug: `logos-${tournamentId.slice(0, 8)}`, name: 'Logos', drawSeed: 1 },
+      { id: otherId, communityId: owner.communityId, slug: `logos-${otherId.slice(0, 8)}`, name: 'Other', drawSeed: 1 },
+    ]);
+    const headers = bearer((await login(owner.email, owner.password)).token);
+    const member = bearer((await login(referee.email, referee.password)).token);
+    const outside = bearer((await login(stranger.email, stranger.password)).token);
+    const path = `/api/v1/admin/tournaments/${tournamentId}/logos`;
+    const read = `/api/v1/scorer/tournaments/${tournamentId}/logos`;
+    const png = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]).toString('base64')}`;
+    const add = (name: string, dataUrl = png) => request(app).post(path).set(headers).send({ name, dataUrl });
+
+    // Not a picture, whatever it claims; nor a type that can carry script.
+    expect((await add('x', `data:image/png;base64,${Buffer.from('<svg>').toString('base64')}`)).status).toBe(400);
+    expect((await add('x', 'data:image/svg+xml;base64,AAAA')).status).toBe(400);
+    for (const name of ['a', 'b', 'c', 'd']) expect((await add(name)).status).toBe(200);
+    expect((await add('e')).status).toBe(400);
+
+    const ids: string[] = (await request(app).get(path).set(headers)).body.data.map((item: { id: string }) => item.id);
+    const reversed = [...ids].reverse();
+    const ordered = await request(app).put(`${path}/order`).set(headers).send({ ids: reversed });
+    expect(ordered.body.data.map((item: { name: string }) => item.name)).toEqual(['d', 'c', 'b', 'a']);
+    expect((await request(app).put(`${path}/order`).set(headers).send({ ids: ids.slice(1) })).status).toBe(400);
+    const removed = await request(app).delete(`${path}/${ids[3]}`).set(headers);
+    expect(removed.body.data.map((item: { name: string }) => item.name)).toEqual(['c', 'b', 'a']);
+    expect((await add('e')).body.data.map((item: { name: string }) => item.name)).toEqual(['c', 'b', 'a', 'e']);
+
+    // A referee's account (the TV) reads them; only this tournament's, and no stranger does.
+    const refs = await request(app).get(read).set(member);
+    expect(refs.body.data.slice(0, 3)).toEqual([{ id: ids[2] }, { id: ids[1] }, { id: ids[0] }]);
+    expect((await request(app).get(`${read}/${ids[0]}`).set(member)).body.data).toEqual({ id: ids[0], name: 'a', dataUrl: png });
+    expect((await request(app).get(`/api/v1/scorer/tournaments/${otherId}/logos/${ids[0]}`).set(member)).status).toBe(404);
+    expect((await request(app).delete(`/api/v1/admin/tournaments/${otherId}/logos/${ids[0]}`).set(headers)).status).toBe(404);
+    expect((await request(app).get(read).set(outside)).status).toBe(403);
+    expect((await request(app).post(path).set(member).send({ name: 'x', dataUrl: png })).status).toBe(403);
+    expect((await request(app).post(path).send({ name: 'x', dataUrl: png })).status).toBe(401);
   });
 });
 

@@ -1,6 +1,6 @@
 'use client';
 
-import type { ScorerMatch, ServiceState } from '@tournament/contracts';
+import type { MatchIncident, MatchIncidentKind, ScorerMatch, ServiceState } from '@tournament/contracts';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useAuth } from '@/components/auth/auth-provider';
@@ -30,6 +30,8 @@ export type SyncOp =
   | { readonly id: string; readonly kind: 'service'; readonly setNumber: number; readonly serviceState: ServiceState; readonly home: number; readonly away: number }
   | { readonly id: string; readonly kind: 'completeSet'; readonly setNumber: number }
   | { readonly id: string; readonly kind: 'startSet'; readonly setNumber: number }
+  | { readonly id: string; readonly kind: 'incident'; readonly incident: MatchIncident }
+  | { readonly id: string; readonly kind: 'removeIncident'; readonly incidentId: string }
   | { readonly id: string; readonly kind: 'completeMatch' };
 
 interface SyncRecord {
@@ -201,6 +203,10 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
         return scorerApi.completeSetReplayable(api, id, op.setNumber);
       case 'startSet':
         return scorerApi.startSetNumbered(api, id, op.setNumber);
+      case 'incident':
+        return scorerApi.recordIncident(api, id, op.incident);
+      case 'removeIncident':
+        return scorerApi.removeIncident(api, id, op.incidentId);
       case 'completeMatch':
         return scorerApi.completeReplayable(api, id);
     }
@@ -362,7 +368,8 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
 
   const activeSet = (current: SyncRecord) => current.view.sets.find((set) => set.status === 'IN_PROGRESS');
 
-  const point = useCallback((side: Side) => change((current) => {
+  /** One more point for a side; null when the running game takes none. */
+  const addPoint = (current: SyncRecord, side: Side): SyncRecord | null => {
     const set = activeSet(current);
     if (!set || setWinner(set.setNumber, set.homeScore, set.awayScore, current.view.scoringRules) !== null) return null;
     const home = set.homeScore + (side === 'HOME' ? 1 : 0);
@@ -373,7 +380,41 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
       ? afterRally(set.serviceState, side, { home, away }, { home: (current.view.context.players?.home.length ?? 0) > 1, away: (current.view.context.players?.away.length ?? 0) > 1 })
       : set.serviceState;
     return withScore(current, set.setNumber, home, away, [...(current.taps[set.setNumber] ?? []), side], serviceState, [...beforeOf(current, set.setNumber), set.serviceState ?? null]);
+  };
+
+  const point = useCallback((side: Side) => change((current) => addPoint(current, side)), [change]);
+
+  /**
+   * Notes a card, an injury or a stoppage at the score as it stands. A red card also gives
+   * the other side a point (and with it the service), like any rally it won; between games
+   * there is no game to give it in, so only the card is noted.
+   */
+  const recordIncident = useCallback((kind: Exclude<MatchIncidentKind, 'DISQUALIFICATION'>, side: Side | null, playerName: string | null) => change((current) => {
+    const set = activeSet(current);
+    const incident: MatchIncident = {
+      id: newId(),
+      kind,
+      side,
+      playerName,
+      setNumber: set?.setNumber ?? null,
+      homeScore: set?.homeScore ?? 0,
+      awayScore: set?.awayScore ?? 0,
+      occurredAt: new Date().toISOString(),
+    };
+    const scored = kind === 'FAULT' && side !== null ? addPoint(current, side === 'HOME' ? 'AWAY' : 'HOME') ?? current : current;
+    return {
+      ...scored,
+      view: { ...scored.view, incidents: [...(scored.view.incidents ?? []), incident] },
+      ops: [...scored.ops, { id: newId(), kind: 'incident', incident }],
+    };
   }), [change]);
+
+  /** Takes back an incident noted by mistake; the score stays as it is. */
+  const removeIncident = useCallback((incidentId: string) => change((current) => ({
+    ...current,
+    view: { ...current.view, incidents: (current.view.incidents ?? []).filter((incident) => incident.id !== incidentId) },
+    ops: [...current.ops, { id: newId(), kind: 'removeIncident', incidentId }],
+  })), [change]);
 
   /** Takes one point off a side — for a point given to the wrong side. */
   const minus = useCallback((side: Side) => change((current) => {
@@ -457,6 +498,10 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
 
   const view = record?.view.id === server?.id ? record?.view ?? server : server;
   const active = view?.sets.find((set) => set.status === 'IN_PROGRESS');
+  const history = active === undefined ? [] : record?.taps[active.setNumber] ?? [];
+  const lastPoint = history.at(-1) ?? null;
+  // Who served the last rally: as tracked, else (rally-point scoring) whoever won the one before.
+  const servedLast = (active === undefined ? undefined : record?.serviceBefore?.[active.setNumber]?.at(-1)?.side) ?? history.at(-2) ?? null;
   return {
     view,
     pendingCount: record?.ops.length ?? 0,
@@ -465,7 +510,11 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
     dismissNotice: () => setNotice(null),
     canUndo: active !== undefined && (record?.taps[active.setNumber]?.length ?? 0) > 0,
     /** Who won the last rally of the running game — the one serving next (rally-point scoring). */
-    lastPoint: active === undefined ? null : record?.taps[active.setNumber]?.at(-1) ?? null,
+    lastPoint,
+    /** The last rally was won by the side that was receiving: service passed to it. */
+    serviceOver: lastPoint !== null && servedLast !== null && servedLast !== lastPoint,
+    recordIncident,
+    removeIncident,
     point,
     minus,
     undo,

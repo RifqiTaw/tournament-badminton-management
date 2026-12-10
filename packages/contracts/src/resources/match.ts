@@ -138,6 +138,43 @@ export type CallRefereeRequest = z.infer<typeof callRefereeRequestSchema>;
 export const refereeCallStateSchema = z.object({ refereeCall: refereeCallSchema.nullable() });
 export type RefereeCallState = z.infer<typeof refereeCallStateSchema>;
 
+/**
+ * What the court's referee notes during a match: cards (yellow, red, black), an injury, and
+ * play stopped and resumed. A red card's point goes through the score like any other; a
+ * black card ends the match (`POST /scorer/matches/:id/disqualify`). Kept from the public.
+ */
+export const matchIncidentKindSchema = z.enum(['WARNING', 'FAULT', 'DISQUALIFICATION', 'INJURY', 'SUSPENSION', 'RESUME']);
+export type MatchIncidentKind = z.infer<typeof matchIncidentKindSchema>;
+
+const incidentFields = {
+  /** Made by the court phone, so a resend after a lost connection is one incident. */
+  id: z.uuid(),
+  /** Whose player; null for play stopped or resumed. */
+  side: sideSchema.nullable(),
+  /** The player as shown on the court phone. */
+  playerName: z.string().trim().min(1).max(200).nullable(),
+  /** The game and score when it happened; null between games. */
+  setNumber: positiveIntSchema.max(99).nullable(),
+  homeScore: countSchema.max(999),
+  awayScore: countSchema.max(999),
+  occurredAt: isoDateTimeSchema,
+};
+export const matchIncidentSchema = z.object({ ...incidentFields, kind: matchIncidentKindSchema });
+export type MatchIncident = z.infer<typeof matchIncidentSchema>;
+
+/** `POST /scorer/matches/:id/incidents`. A black card has its own route: it ends the match. */
+export const recordIncidentRequestSchema = matchIncidentSchema.refine((incident) => incident.kind !== 'DISQUALIFICATION', {
+  message: 'Kartu hitam dicatat lewat diskualifikasi',
+  path: ['kind'],
+}).refine((incident) => incident.kind === 'SUSPENSION' || incident.kind === 'RESUME' || (incident.side !== null && incident.playerName !== null), {
+  message: 'Pilih pemainnya',
+  path: ['side'],
+});
+export type RecordIncidentRequest = z.infer<typeof recordIncidentRequestSchema>;
+
+/** Path of one incident: `DELETE /scorer/matches/:id/incidents/:incidentId`. */
+export const matchIncidentParamsSchema = z.object({ id: entityIdSchema, incidentId: z.uuid() });
+
 /** The scorer's view adds nothing secret — it is the same detail projection. */
 export const scorerMatchContextSchema = z.object({
   tournament: z.object({
@@ -231,11 +268,15 @@ export type ScorerTournamentCourts = z.infer<typeof scorerTournamentCourtsSchema
 export const scorerMatchSchema = matchDetailSchema.extend({
   context: scorerMatchContextSchema,
   scorerDeviceId: z.string().nullable().optional(),
+  /** Oldest first. */
+  incidents: z.array(matchIncidentSchema).optional(),
 });
 export type ScorerMatch = z.infer<typeof scorerMatchSchema>;
 
 export const adminMatchDetailSchema = matchDetailSchema.extend({
   assignedScorerId: entityIdSchema.nullable(),
+  /** Oldest first. */
+  incidents: z.array(matchIncidentSchema).optional(),
 });
 export type AdminMatchDetail = z.infer<typeof adminMatchDetailSchema>;
 
@@ -337,6 +378,12 @@ export const reportRetirementRequestSchema = revisionGuardSchema.extend({
   reason: reasonSchema.optional(),
 });
 export type ReportRetirementRequest = z.infer<typeof reportRetirementRequestSchema>;
+
+/** `POST /scorer/matches/:id/disqualify`: a black card, which ends the match. */
+export const disqualifyRequestSchema = revisionGuardSchema.extend({
+  incident: z.object({ ...incidentFields, side: sideSchema, playerName: z.string().trim().min(1).max(200) }),
+});
+export type DisqualifyRequest = z.infer<typeof disqualifyRequestSchema>;
 
 /** Path parameters for the set-scoped scorer endpoints. */
 export const matchSetParamsSchema = z.object({

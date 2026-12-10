@@ -37,3 +37,4 @@ export * from './realtime.js';
 export * from './resources/relay.js';
 export * from './resources/public-live.js';
 export * from './resources/shuttle.js';
+export * from './resources/tournament-logo.js';

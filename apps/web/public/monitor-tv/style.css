@@ -186,21 +186,54 @@ a { color: #6ee7b7; }
 .empty { text-align: center; font-size: 3vw; color: #cbd5e1; }
 
 /* Nothing on court, also right after a match ends: what comes next, large. */
-.waiting { text-align: center; font-size: 4.6vw; font-weight: bold; color: #fcd34d; text-transform: uppercase; margin: 0 0 3vw; }
-.waiting-label { text-align: center; font-size: 2.6vw; color: #9ca3af; margin: 0 0 1.2vw; }
+/*
+ * The waiting screen: dark, as a white one dazzles a hall. The logos, made for white
+ * paper, each sit on a small light plate.
+ */
+.screen.idle {
+  background: #0a1424;
+  background: -webkit-linear-gradient(top, #14284a, #070d18);
+  background: linear-gradient(to bottom, #14284a, #070d18);
+  color: #ffffff;
+  position: relative;
+}
+.idle .conn.bad { position: absolute; top: 1.6vw; right: 2.4vw; color: #111827; background: #fbbf24; font-weight: bold; font-size: 1.4vw; padding: 0.4vw 1vw; }
+.logos {
+  display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  margin-bottom: 2.4vw;
+}
+.plate {
+  display: -webkit-box; display: -webkit-flex; display: flex;
+  -webkit-box-align: center; -webkit-align-items: center; align-items: center;
+  -webkit-flex: none; flex: none;
+  margin: 0 1vw;
+  padding: 1.2vw 1.6vw;
+  border-radius: 1.4vw;
+  background: #e9eef5;
+}
+.logo { display: block; -webkit-flex: none; flex: none; }
+.idle-tournament { text-align: center; font-size: 2.8vw; font-weight: bold; color: #ffffff; margin: 0 0 1.4vw; }
+.idle-tournament.big { font-size: 4.4vw; }
+.idle-court { text-align: center; font-size: 5vw; font-weight: bold; text-transform: uppercase; color: #fcd34d; margin: 0 0 1.2vw; }
+.waiting { text-align: center; font-size: 3vw; color: #a9b8cf; margin: 0; }
+.waiting-label { text-align: center; font-size: 3.2vw; font-weight: bold; color: #a9b8cf; text-transform: uppercase; margin: 0 0 1.8vw; }
+.waiting-label.called { color: #fcd34d; }
+/* A long pair takes a second line, so its partner is never cut off. */
 .waiting-team {
   text-align: center;
-  font-size: 5.4vw;
+  font-size: 5.2vw;
+  line-height: 1.15;
+  max-height: 2.3em;
   font-weight: bold;
   text-transform: uppercase;
   margin: 0;
-  white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
 }
 .waiting-team.home { color: #fb923c; }
 .waiting-team.away { color: #4ade80; }
-.waiting-vs { text-align: center; font-size: 2.6vw; color: #9ca3af; margin: 0.6vw 0; }
+.waiting-vs { text-align: center; font-size: 2.6vw; color: #a9b8cf; margin: 0.4vw 0; }
 
 /* Footer: the next match on this court. */
 .footer {

@@ -17,6 +17,7 @@ import { RelayPanel } from "@/components/relay-panel";
 import { ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
+import { IncidentList } from "@/components/scorer/incident-panel";
 import { loadMatchLookups } from "@/components/admin/matches-view";
 import {
   RubberTieBanner,
@@ -345,6 +346,17 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
             </CardContent>
           </Card>
           )}
+          {match.incidents && match.incidents.length > 0 ? (
+            <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
+              <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
+                <CardTitle>Kartu dan kejadian</CardTitle>
+                <CardDescription>Dicatat wasit dari HP lapangan. Tidak tampil di halaman publik.</CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5">
+                <IncidentList incidents={match.incidents} />
+              </CardContent>
+            </Card>
+          ) : null}
         </div>
         <div className="min-w-0 space-y-6">
           {isRubberMatch ? (

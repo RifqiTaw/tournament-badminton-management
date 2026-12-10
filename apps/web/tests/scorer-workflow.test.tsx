@@ -250,7 +250,7 @@ describe('scorer workflow', () => {
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
     await screen.findByRole('button', { name: 'Poin untuk Alpha' });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Panggil referee' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Referee dan kartu' }));
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Kok habis' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'match-1', 'SHUTTLES'));
     const lit = await screen.findByRole('button', { name: 'Referee dipanggil: Kok habis' });
@@ -258,7 +258,117 @@ describe('scorer workflow', () => {
     fireEvent.click(lit);
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Batalkan panggilan' }));
     await waitFor(() => expect(cancel).toHaveBeenCalledWith(expect.anything(), 'match-1'));
-    expect(await screen.findByRole('button', { name: 'Panggil referee' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Referee dan kartu' })).toBeInTheDocument();
+  });
+
+  /** A server that keeps the score and the incidents it is sent. */
+  function incidentServer(start: typeof liveMatch = liveMatch) {
+    let state = start;
+    vi.spyOn(scorerApi, 'get').mockImplementation(async () => state);
+    const score = vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, next) => {
+      state = { ...state, revision: state.revision + 1, sets: [{ ...state.sets[0]!, homeScore: next.home, awayScore: next.away }] };
+      return state as never;
+    });
+    const record = vi.spyOn(scorerApi, 'recordIncident').mockImplementation(async (_api, _id, incident) => {
+      state = { ...state, revision: state.revision + 1, incidents: [...(state.incidents ?? []), incident] };
+      return state;
+    });
+    const remove = vi.spyOn(scorerApi, 'removeIncident').mockImplementation(async (_api, _id, incidentId) => {
+      state = { ...state, revision: state.revision + 1, incidents: (state.incidents ?? []).filter((incident) => incident.id !== incidentId) };
+      return state as never;
+    });
+    return { score, record, remove };
+  }
+  const openReferee = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Referee dan kartu' }));
+    return within(await screen.findByRole('dialog'));
+  };
+
+  it('notes a yellow card without touching the score, and can take it back', async () => {
+    const { score, record, remove } = incidentServer();
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    let dialog = await openReferee();
+    fireEvent.click(dialog.getByRole('button', { name: 'Kartu kuning' }));
+    // Nothing is noted before the player is picked.
+    expect(dialog.getByRole('button', { name: 'Catat kartu kuning' })).toBeDisabled();
+    fireEvent.click(dialog.getByRole('button', { name: 'Bravo' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Catat kartu kuning' }));
+    await waitFor(() => expect(record).toHaveBeenCalledWith(expect.anything(), 'match-1', expect.objectContaining({ kind: 'WARNING', side: 'AWAY', playerName: 'Bravo', setNumber: 1, homeScore: 4, awayScore: 3 })));
+    expect(score).not.toHaveBeenCalled();
+    dialog = await openReferee();
+    expect(dialog.getByText('Gim 1 · 4–3', { exact: false })).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole('button', { name: 'Hapus Kartu kuning Bravo' }));
+    await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(dialog.queryByRole('list')).not.toBeInTheDocument());
+  });
+
+  it('gives the other side a point with a red card', async () => {
+    const { score, record } = incidentServer();
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const dialog = await openReferee();
+    fireEvent.click(dialog.getByRole('button', { name: 'Kartu merah' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Bravo' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Catat kartu merah' }));
+    expect(await screen.findByRole('button', { name: 'Poin untuk Alpha' })).toHaveTextContent('5');
+    await waitFor(() => expect(record).toHaveBeenCalledWith(expect.anything(), 'match-1', expect.objectContaining({ kind: 'FAULT', side: 'AWAY', homeScore: 4, awayScore: 3 })));
+    expect(score).toHaveBeenCalledWith(expect.anything(), 'match-1', 1, expect.objectContaining({ home: 5, away: 3 }), { home: 4, away: 3 });
+  });
+
+  it('ends the match with a black card', async () => {
+    incidentServer();
+    const disqualify = vi.spyOn(scorerApi, 'disqualify').mockResolvedValue({ ...liveMatch, revision: 9, status: 'COMPLETED', resultType: 'DISQUALIFICATION', winnerTeamId: 'team-a', retiredTeamId: 'team-b' });
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const dialog = await openReferee();
+    fireEvent.click(dialog.getByRole('button', { name: 'Kartu hitam' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Bravo' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Diskualifikasi' }));
+    await waitFor(() => expect(disqualify).toHaveBeenCalledWith(expect.anything(), 'match-1', expect.objectContaining({ side: 'AWAY', playerName: 'Bravo' })));
+    expect(await screen.findByText(/Pemenang: Alpha · Diskualifikasi/)).toBeInTheDocument();
+  });
+
+  it('stops play, taking no points until it goes on', async () => {
+    const { record } = incidentServer();
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const dialog = await openReferee();
+    fireEvent.click(dialog.getByRole('button', { name: 'Hentikan laga sementara' }));
+    expect(await screen.findByText('Laga dihentikan')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Lanjutkan' }));
+    expect(screen.queryByText('Laga dihentikan')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toBeEnabled();
+    await waitFor(() => expect(record.mock.calls.map((call) => call[2].kind)).toEqual(['SUSPENSION', 'RESUME']));
+  });
+
+  it('keeps an incident noted offline and sends the same one when the server can be reached', async () => {
+    const { record } = incidentServer();
+    record.mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'Koneksi terputus.'));
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const dialog = await openReferee();
+    fireEvent.click(dialog.getByRole('button', { name: 'Cedera' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Alpha' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Catat cedera' }));
+    fireEvent.click(await screen.findByRole('button', { name: /1 perubahan menunggu/ }));
+    await waitFor(() => expect(record).toHaveBeenCalledTimes(2));
+    expect(record.mock.calls[1]![2].id).toBe(record.mock.calls[0]![2].id);
+  });
+
+  it('says "Pindah bola" when the receiving side wins the rally, until the next one', async () => {
+    incidentServer();
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const alpha = await screen.findByRole('button', { name: 'Poin untuk Alpha' });
+    const bravo = screen.getByRole('button', { name: 'Poin untuk Bravo' });
+    const tap = tapClock();
+    tap(alpha);
+    // Who served before the first tap is not known here: nothing is claimed.
+    expect(screen.queryByText('PINDAH BOLA')).not.toBeInTheDocument();
+    tap(bravo);
+    expect(screen.getByText('PINDAH BOLA')).toBeInTheDocument();
+    tap(bravo);
+    expect(screen.queryByText('PINDAH BOLA')).not.toBeInTheDocument();
+    tap(alpha);
+    expect(screen.getByText('PINDAH BOLA')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin terakhir' }));
+    expect(screen.queryByText('PINDAH BOLA')).not.toBeInTheDocument();
   });
 
   it('shows the umpire the opening words before the first rally, by where the sides stand on screen', async () => {

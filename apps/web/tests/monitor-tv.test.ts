@@ -311,7 +311,7 @@ describe('TV court monitor', () => {
       expect(reads()).toBe(readsBefore);
     });
 
-    it('turns to "Menunggu pertandingan selanjutnya" the moment a match ends, without waiting for the next one to start', async () => {
+    it('turns to the waiting screen the moment a match ends, without waiting for the next one to start', async () => {
       routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-4' } } } };
       serve();
       let held: ((reply: Reply) => void) | null = null;
@@ -334,11 +334,44 @@ describe('TV court monitor', () => {
       }] } } });
       await vi.advanceTimersByTimeAsync(10);
       expect(document.querySelector('.points')).toBeNull();
-      expect(document.querySelector('.waiting')!.textContent).toBe('Menunggu pertandingan selanjutnya');
+      expect(document.querySelector('.idle-tournament')!.textContent).toBe('WBH');
       // The match called next, large: label and both pairs.
-      expect(document.querySelector('.waiting-label')!.textContent).toBe('Dipanggil · #1');
+      expect(document.querySelector('.waiting-label')!.textContent).toBe('Court 1 · Dipanggil · #1');
       expect([...document.querySelectorAll('.waiting-team')].map((node) => node.textContent)).toEqual(['Andi / Budi', 'Candra / Dedi']);
       expect(document.querySelector('.footer')).toBeNull();
+    });
+
+    it('shows the tournament logos while waiting, keeps their nodes between redraws, and follows a change', async () => {
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-l' } } } };
+      serve();
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-1/queue'] = { status: 200, body: { data: [] } };
+      routes['GET /api/v1/scorer/tournaments/t1/logos'] = { status: 200, body: { data: [{ id: 'l1' }, { id: 'l2' }] } };
+      for (const id of ['l1', 'l2']) routes[`GET /api/v1/scorer/tournaments/t1/logos/${id}`] = { status: 200, body: { data: { id, name: id, dataUrl: `data:image/png;base64,${id}` } } };
+      // jsdom decodes no pictures: call them loaded, except the broken l2.
+      vi.spyOn(window.HTMLImageElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLImageElement, value: string) {
+        this.setAttribute('src', value);
+        if (!value.endsWith('l2')) setTimeout(() => this.onload?.(new Event('load')), 0);
+      });
+      let held: ((reply: Reply) => void) | null = null;
+      pulse = (url, respond) => {
+        if (!url.includes('after=')) respond({ status: 200, body: { data: { boot: 'b1', seq: 0, reset: false, events: [] } } });
+        else held = respond;
+      };
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      const sources = () => [...document.querySelectorAll('img')].map((node) => node.getAttribute('src'));
+      expect(sources()).toEqual(['data:image/png;base64,l1']);
+      expect(text()).toBe('WBHCourt 1Menunggu pertandingan');
+      const node = document.querySelector('img');
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(document.querySelector('img')).toBe(node);
+
+      // The admin takes the logos away; the pictures already read are not asked again.
+      routes['GET /api/v1/scorer/tournaments/t1/logos'] = { status: 200, body: { data: [] } };
+      held!({ status: 200, body: { data: { boot: 'b1', seq: 1, reset: false, events: [{ version: 1, type: 'tournament.changed', tournamentId: 't1', occurredAt: '2026-12-10T10:00:00.000Z' }] } } });
+      await vi.advanceTimersByTimeAsync(50);
+      expect(sources()).toEqual([]);
+      expect(sent.filter((call) => call.url.endsWith('/logos/l1'))).toHaveLength(1);
     });
 
     it('keeps the session when the network is down at start or mid-way, instead of asking to sign in', async () => {

@@ -12,6 +12,8 @@ import {
   callDeskSchema,
   refereeCallStateSchema,
   publicLiveStateSchema,
+  tournamentLogoSchema,
+  type UploadTournamentLogoRequest,
   type UpdatePublicLiveRequest,
   shuttlePaymentSchema,
   shuttleReportSchema,
@@ -835,6 +837,17 @@ export const adminApi = {
           { method: "POST", body, headers: idempotentHeaders(), auth: true, timeoutMs: IMPORT_TIMEOUT_MS },
         )
       ).data,
+  },
+  /** Logos on the court monitors' waiting screen; each change answers with the new list. */
+  logos: {
+    list: async (api: ApiClient, tournamentId: string) =>
+      (await api.collection(`/admin/tournaments/${tournamentId}/logos`, tournamentLogoSchema, { auth: true })).data,
+    upload: async (api: ApiClient, tournamentId: string, body: UploadTournamentLogoRequest) =>
+      (await api.collection(`/admin/tournaments/${tournamentId}/logos`, tournamentLogoSchema, { method: "POST", body, auth: true })).data,
+    order: async (api: ApiClient, tournamentId: string, ids: string[]) =>
+      (await api.collection(`/admin/tournaments/${tournamentId}/logos/order`, tournamentLogoSchema, { method: "PUT", body: { ids }, auth: true })).data,
+    remove: async (api: ApiClient, tournamentId: string, logoId: string) =>
+      (await api.collection(`/admin/tournaments/${tournamentId}/logos/${logoId}`, tournamentLogoSchema, { method: "DELETE", auth: true })).data,
   },
   /** The emergency switch for public live scores. */
   publicLive: {

@@ -253,8 +253,14 @@ export function LiveSet({
   onConfirm,
   onService,
   flipped = false,
+  serviceOver = false,
+  suspended = false,
   tools,
 }: {
+  /** The last rally moved the service to the other side. */
+  serviceOver?: boolean;
+  /** Play is stopped: no points until it goes on. */
+  suspended?: boolean;
   /** More small buttons for the row under the cards, away from where points are tapped. */
   tools?: ReactNode;
   match: ScorerMatch;
@@ -339,6 +345,9 @@ export function LiveSet({
   const picking = ((needsService && autoServe === null) || correcting) && won === null;
   const serverSide: Side | null = opening && !correcting ? previousWinner : null;
 
+  // Not once the server was put right by hand, which is no change of service.
+  const showServiceOver = serviceOver && won === null && !picking && serving === lastPoint;
+
   // The interval: the leader has just reached it (8 in a game to 15, 11 in one to 21). In
   // the deciding game the players change ends then too; the screen has already turned.
   const interval = won === null && atInterval(setNumber, set.homeScore, set.awayScore, lastWinner, match.scoringRules);
@@ -385,7 +394,15 @@ export function LiveSet({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-0 gap-y-2">
+      <div className="relative grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-x-0 gap-y-2">
+        {/* Over the net, so the cards never move under the referee's finger. */}
+        <span role="status" className="pointer-events-none absolute inset-x-0 top-2 z-10 flex justify-center">
+          {showServiceOver ? (
+            <span key={`${set.homeScore}-${set.awayScore}`} className="rounded-full bg-amber-300 px-2.5 py-1 text-xs font-black tracking-wide text-slate-950 shadow-lg motion-safe:animate-scale-in">
+              PINDAH BOLA
+            </span>
+          ) : null}
+        </span>
         {order.flatMap((side, index) => [
           index === 1 ? (
             <span key="net" aria-hidden="true" className={cn("relative w-2.5 border-y-2 border-slate-300 bg-white [background-image:repeating-linear-gradient(0deg,#94a3b8_0_1px,transparent_1px_5px)]", CARD_HEIGHT)}>
@@ -411,7 +428,7 @@ export function LiveSet({
                 scored={lastWinner === side}
                 badge={status[side === "HOME" ? "home" : "away"]}
                 dimmed={won !== null && won !== side}
-                disabled={won !== null}
+                disabled={won !== null || suspended}
                 onTap={() => tap(side)}
               />
               {/* A point given to the wrong side comes off at once, right under its card. */}

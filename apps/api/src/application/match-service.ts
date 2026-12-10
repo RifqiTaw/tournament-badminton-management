@@ -1,5 +1,5 @@
 import { relayProjection } from './relay.js';
-import { refereeCallReasonSchema, serviceStateSchema, type RefereeCall, type RefereeCallReason, type RefereeCallState, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
+import { refereeCallReasonSchema, serviceStateSchema, type RefereeCall, type RefereeCallReason, type RefereeCallState, type DisqualifyRequest, type MatchIncident, type RecordIncidentRequest, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
@@ -17,6 +17,7 @@ import {
   lockMatchById,
   matchFromPersistence,
   matches,
+  matchIncidents,
   matchSets,
   relayStates,
   readRelayState,
@@ -209,7 +210,49 @@ export function createMatchService(context: ApplicationContext) {
       return { row: latest, relay: await relayProjection(transaction, latest) };
     });
     const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, projection.row.id)).orderBy(asc(matchSets.setNumber));
-    return detailOf(projection.row, projection.relay, sets, admin);
+    const base = detailOf(projection.row, projection.relay, sets, admin);
+    // Cards and injuries are the organisers' business: never in the public's answer.
+    return admin ? { ...base, incidents: await incidentsOf(projection.row.id) } : base;
+  }
+
+  async function incidentsOf(matchId: string): Promise<MatchIncident[]> {
+    const rows = await context.db.select().from(matchIncidents).where(eq(matchIncidents.matchId, matchId)).orderBy(asc(matchIncidents.createdAt));
+    return rows.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      side: row.side,
+      playerName: row.playerName,
+      setNumber: row.setNumber,
+      homeScore: row.homeScore,
+      awayScore: row.awayScore,
+      occurredAt: new Date(row.occurredAt).toISOString(),
+    }));
+  }
+
+  /** Stores an incident under the court phone's own id; false when it is already there. */
+  async function insertIncident(transaction: Transaction, matchId: string, incident: MatchIncident, principal: Principal): Promise<boolean> {
+    const inserted = await transaction.insert(matchIncidents)
+      .values({ ...incident, matchId, recordedBy: principal.id, createdAt: context.now().toISOString() })
+      .onConflictDoNothing().returning({ id: matchIncidents.id });
+    return inserted.length > 0;
+  }
+
+  /** Changes a match's incidents from its court phone; the match moves to a new revision. */
+  async function changeIncidents(id: string, principal: Principal, device: string | undefined, change: (transaction: Transaction, row: typeof matches.$inferSelect) => Promise<boolean>) {
+    const current = await loadMatch(id);
+    await assertScorerAccess(principal, current);
+    await assertNotRelay(id);
+    const result = await context.db.transaction(async (transaction) => {
+      const row = await lockMatchById(transaction, id);
+      if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
+      assertDeviceMayScore(row, device);
+      if (!(await change(transaction, row))) return { row, changed: false };
+      await claimForDevice(transaction, row, device);
+      const [next] = await transaction.update(matches).set({ revision: sql`${matches.revision} + 1`, updatedAt: context.now().toISOString() }).where(eq(matches.id, id)).returning();
+      return { row: next!, changed: true };
+    });
+    if (result.changed) await context.realtime.matchChanged(id);
+    return scorerDetail(result.row);
   }
 
   /** The full match as `get` returns it, from rows already read. */
@@ -316,7 +359,7 @@ export function createMatchService(context: ApplicationContext) {
 
   async function scorerDetail(row: typeof matches.$inferSelect) {
     const fresh = (await context.db.select({ scorerDeviceId: matches.scorerDeviceId }).from(matches).where(eq(matches.id, row.id)))[0];
-    return { ...await detail(row), context: await scorerContext(row), scorerDeviceId: fresh?.scorerDeviceId ?? row.scorerDeviceId };
+    return { ...await detail(row), incidents: await incidentsOf(row.id), context: await scorerContext(row), scorerDeviceId: fresh?.scorerDeviceId ?? row.scorerDeviceId };
   }
 
   /**
@@ -455,6 +498,8 @@ export function createMatchService(context: ApplicationContext) {
     device?: string,
     guard?: (row: typeof matches.$inferSelect, sets: (typeof matchSets.$inferSelect)[]) => 'noop' | void,
     serviceState?: ServiceState | null,
+    /** More to store with the command, in its transaction. */
+    also?: (transaction: Transaction) => Promise<unknown>,
   ) {
     const current = await loadMatch(id);
     const isCommunityAdmin = await assertScorerAccess(principal, current);
@@ -516,6 +561,7 @@ export function createMatchService(context: ApplicationContext) {
       if (serviceState !== undefined && setNumber !== undefined) {
         await transaction.update(matchSets).set({ serviceState }).where(and(eq(matchSets.matchId, id), eq(matchSets.setNumber, setNumber)));
       }
+      await also?.(transaction);
       // A rubber has no bracket slot, so this never advances anything for a rubber;
       // only its tie, below, can.
       if (next.status === 'COMPLETED' && row.status !== 'COMPLETED') {
@@ -567,6 +613,7 @@ export function createMatchService(context: ApplicationContext) {
     for (const row of rows) {
       const sets = await transaction.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
       await transaction.delete(matchSets).where(eq(matchSets.matchId, row.id));
+      await transaction.delete(matchIncidents).where(eq(matchIncidents.matchId, row.id));
       await transaction.update(matches).set({
         status: 'SCHEDULED',
         resultType: null,
@@ -1083,6 +1130,48 @@ export function createMatchService(context: ApplicationContext) {
     },
     retire(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {
       return command(id, { type: 'reportRetirement', retiredTeamId: teamId }, expectedRevision, principal, undefined, undefined, true, device);
+    },
+    /** A card, an injury, or play stopped and resumed. A resend changes nothing. */
+    recordIncident(id: string, input: RecordIncidentRequest, principal: Principal, device?: string) {
+      return changeIncidents(id, principal, device, async (transaction, row) => {
+        const known = await transaction.select({ matchId: matchIncidents.matchId }).from(matchIncidents).where(eq(matchIncidents.id, input.id));
+        if (known[0] !== undefined) {
+          if (known[0].matchId !== id) fail('VALIDATION_FAILED', 'ID catatan sudah dipakai pertandingan lain');
+          return false;
+        }
+        if (row.status !== 'IN_PROGRESS') fail('INVALID_MATCH_TRANSITION', 'Kartu dan kejadian hanya bisa dicatat saat pertandingan berlangsung');
+        return insertIncident(transaction, id, input, principal);
+      });
+    },
+    /** Takes back one noted by mistake. The score stays: a red card's point comes off like any other. */
+    removeIncident(id: string, incidentId: string, principal: Principal, device?: string, requestId?: string) {
+      return changeIncidents(id, principal, device, async (transaction, row) => {
+        const [removed] = await transaction.select().from(matchIncidents).where(and(eq(matchIncidents.id, incidentId), eq(matchIncidents.matchId, id)));
+        if (removed === undefined) return false;
+        if (row.status !== 'IN_PROGRESS') fail('INVALID_MATCH_TRANSITION', 'Catatan hanya bisa dihapus saat pertandingan berlangsung');
+        await transaction.delete(matchIncidents).where(eq(matchIncidents.id, incidentId));
+        await writeAudit(context, transaction, principal, { action: 'REMOVE_INCIDENT', entityType: 'MATCH', entityId: id, tournamentId: row.tournamentId, categoryId: row.categoryId, beforeState: removed, reason: 'Dihapus wasit dari HP lapangan', requestId });
+        return true;
+      });
+    },
+    /** A black card: noted, and the match ends for the other side. */
+    async disqualify(id: string, input: DisqualifyRequest, principal: Principal, device?: string, requestId?: string) {
+      const row = await loadMatch(id);
+      const teamId = input.incident.side === 'HOME' ? row.homeTeamId : row.awayTeamId;
+      if (row.status !== 'IN_PROGRESS' || teamId === null) fail('INVALID_MATCH_TRANSITION', 'Diskualifikasi hanya bisa dicatat saat pertandingan berlangsung');
+      return command(
+        id,
+        { type: 'reportDisqualification', disqualifiedTeamId: teamId },
+        input.expectedRevision,
+        principal,
+        undefined,
+        { action: 'DISQUALIFY', reason: `Kartu hitam: ${input.incident.playerName}`, requestId },
+        true,
+        device,
+        undefined,
+        undefined,
+        (transaction) => insertIncident(transaction, id, { ...input.incident, kind: 'DISQUALIFICATION' }, principal),
+      );
     },
 
     async schedule(id: string, input: ScheduleMatchRequest) {

@@ -162,6 +162,20 @@
       "when": 1796816166824,
       "tag": "0022_referee_call",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796889133208,
+      "tag": "0023_match_incidents",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796892176662,
+      "tag": "0024_tournament_logos",
+      "breakpoints": true
     }
   ]
 }

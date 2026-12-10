@@ -6,6 +6,7 @@ import type {
   CourtStatus,
   Discipline,
   InvitationStatus,
+  MatchIncidentKind,
   MatchResultType,
   MatchStatus,
   PaymentStatus,
@@ -24,6 +25,16 @@ export const refereeCallReasonLabel: Record<RefereeCallReason, string> = {
   SHUTTLES: 'Kok habis',
   MEDICAL: 'Cedera / medis',
   OTHER: 'Lainnya',
+};
+
+/** What the court's referee notes during a match. */
+export const incidentKindLabel: Record<MatchIncidentKind, string> = {
+  WARNING: 'Kartu kuning',
+  FAULT: 'Kartu merah',
+  DISQUALIFICATION: 'Kartu hitam',
+  INJURY: 'Cedera',
+  SUSPENSION: 'Laga dihentikan',
+  RESUME: 'Laga dilanjutkan',
 };
 
 /**

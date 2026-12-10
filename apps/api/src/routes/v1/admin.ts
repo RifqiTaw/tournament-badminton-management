@@ -68,12 +68,15 @@ import {
   validateCategoryRequestSchema,
   withdrawTeamRequestSchema,
   updatePublicLiveRequestSchema,
+  uploadTournamentLogoRequestSchema,
+  orderTournamentLogosRequestSchema,
 } from '@tournament/contracts';
 import { Router } from 'express';
 import { z } from 'zod';
 
 import type { ApplicationContext } from '../../application/context.js';
 import type { MatchService } from '../../application/match-service.js';
+import { createTournamentLogoService } from '../../application/tournament-logo-service.js';
 import type { PublicLiveService } from '../../application/public-live-service.js';
 import type { ViewerCounter } from '../../realtime/viewers.js';
 import type { PlayerDirectoryService } from '../../application/player-directory-service.js';
@@ -124,6 +127,7 @@ export function adminRoutes(
   const scheduleImport = createScheduleImportService(context);
   const participantImport = createParticipantImportService(context, tournaments, registrations);
   const shuttles = createShuttleService(context);
+  const logos = createTournamentLogoService(context);
   const tenant = (kind: Parameters<typeof requireTenantAdmin>[1], source?: Parameters<typeof requireTenantAdmin>[2]) =>
     requireTenantAdmin(context, kind, source);
   const community = (source?: Parameters<typeof requireCommunityRole>[2]) =>
@@ -261,6 +265,11 @@ export function adminRoutes(
   router.post('/tournaments/:id/schedule/auto/preview', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, false)));
   router.post('/tournaments/:id/schedule/auto', validate('params', idParams), validate('body', autoScheduleTournamentRequestSchema), tenant('tournament'), idem, async (request, response) => success(response, await matches.autoScheduleTournament(String(request.params.id), request.body, true)));
   // Match desk: call a waiting match to a court; that court's phone shows it at once.
+  // Logos for the waiting screen of the court monitors.
+  router.get('/tournaments/:id/logos', validate('params', idParams), tenant('tournament'), async (request, response) => collection(response, await logos.list(String(request.params.id))));
+  router.post('/tournaments/:id/logos', validate('params', idParams), validate('body', uploadTournamentLogoRequestSchema), tenant('tournament'), async (request, response) => collection(response, await logos.upload(String(request.params.id), request.body, request.principal!, request.requestId)));
+  router.put('/tournaments/:id/logos/order', validate('params', idParams), validate('body', orderTournamentLogosRequestSchema), tenant('tournament'), async (request, response) => collection(response, await logos.order(String(request.params.id), request.body.ids, request.principal!, request.requestId)));
+  router.delete('/tournaments/:id/logos/:logoId', validate('params', idParams.extend({ logoId: entityIdSchema })), tenant('tournament'), async (request, response) => collection(response, await logos.remove(String(request.params.id), String(request.params.logoId), request.principal!, request.requestId)));
   router.get('/tournaments/:id/public-live', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await publicLive.get(String(request.params.id))));
   router.put('/tournaments/:id/public-live', validate('params', idParams), validate('body', updatePublicLiveRequestSchema), tenant('tournament'), async (request, response) => success(response, await publicLive.update(String(request.params.id), request.body, request.principal!, request.requestId)));
   router.get('/tournaments/:id/call-desk', validate('params', idParams), tenant('tournament'), async (request, response) => success(response, await matches.callDesk(String(request.params.id))));

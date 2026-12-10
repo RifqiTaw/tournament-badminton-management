@@ -2,7 +2,7 @@
 
 import type { RefereeCall, RefereeCallReason } from "@tournament/contracts";
 import { Siren } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { errorMessage } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
@@ -27,13 +27,20 @@ const REASONS: RefereeCallReason[] = ["PROTEST", "SHUTTLES", "MEDICAL", "OTHER"]
 /**
  * "Panggil referee": a small button off the score cards. The court's referee picks why,
  * and the match desk's card for this court flashes (with a sound) until the desk marks it
- * handled; the button stays lit meanwhile, and the call can be taken back.
+ * handled; the button stays lit meanwhile, and the call can be taken back. The same dialog
+ * holds the cards and incidents of the match (`children`).
  */
 export function RefereeCallButton({
   matchId,
   initial,
   className,
+  canCall = true,
+  children,
 }: {
+  /** False for a match without a court: there is nobody to call, only cards to note. */
+  canCall?: boolean;
+  /** More of the dialog, given how to close it. */
+  children?: ((close: () => void) => ReactNode) | undefined;
   matchId: string;
   /** The call open when the match was read (the court's, whoever made it). */
   initial: RefereeCall | null | undefined;
@@ -87,8 +94,8 @@ export function RefereeCallButton({
       <DialogTrigger asChild>
         <button
           type="button"
-          aria-label={call ? `Referee dipanggil: ${refereeCallReasonLabel[call.reason]}` : "Panggil referee"}
-          title={call ? "Referee sudah dipanggil, menunggu meja" : "Panggil referee"}
+          aria-label={call ? `Referee dipanggil: ${refereeCallReasonLabel[call.reason]}` : "Referee dan kartu"}
+          title={call ? "Referee sudah dipanggil, menunggu meja" : "Panggil referee, kartu, dan kejadian"}
           className={cn(
             "grid place-items-center rounded-2xl border active:scale-[0.98]",
             call
@@ -100,13 +107,14 @@ export function RefereeCallButton({
           <Siren aria-hidden="true" className="size-6" />
         </button>
       </DialogTrigger>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto">
+        {canCall ? <>
         <DialogHeader>
           <DialogTitle>{call ? "Referee sudah dipanggil" : "Panggil referee"}</DialogTitle>
           <DialogDescription>
             {call
               ? `Alasan: ${refereeCallReasonLabel[call.reason]}. Meja panggil melihat lapangan ini berkedip sampai referee datang. Pilih alasan lain untuk memanggil ulang.`
-              : "Pilih alasannya. Kartu lapangan ini di meja panggil langsung berkedip dan berbunyi."}
+              : "Pilih alasannya. Lapangan ini di meja panggil langsung berkedip dan berbunyi."}
           </DialogDescription>
         </DialogHeader>
         <div className="grid grid-cols-2 gap-2">
@@ -132,6 +140,13 @@ export function RefereeCallButton({
           </Button>
         ) : null}
         {failure ? <p role="alert" className="text-sm text-red-700">{failure}</p> : null}
+        </> : (
+          <DialogHeader>
+            <DialogTitle>Kartu dan kejadian</DialogTitle>
+            <DialogDescription>Partai ini belum punya lapangan, jadi referee tidak bisa dipanggil dari sini.</DialogDescription>
+          </DialogHeader>
+        )}
+        {children?.(() => setOpen(false))}
       </DialogContent>
     </Dialog>
   );

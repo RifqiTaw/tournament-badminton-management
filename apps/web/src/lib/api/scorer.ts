@@ -1,5 +1,8 @@
 import {
   refereeCallStateSchema,
+  tournamentLogoRefSchema,
+  tournamentLogoSchema,
+  type MatchIncident,
   type RefereeCallReason,
   scorerMatchSchema,
   scorerMatchSummarySchema,
@@ -73,6 +76,9 @@ const matchPath = (id: string) => `/scorer/matches/${encodeURIComponent(id)}`;
 
 export const scorerApi = {
   courts: (api: ApiClient) => api.collection('/scorer/courts', scorerTournamentCourtsSchema, { auth: true }),
+  /** Logos for a monitor's waiting screen: which ones, then each picture by its id. */
+  logos: (api: ApiClient, tournamentId: string) => api.collection(`/scorer/tournaments/${encodeURIComponent(tournamentId)}/logos`, tournamentLogoRefSchema, { auth: true }),
+  logo: async (api: ApiClient, tournamentId: string, id: string) => (await api.request(`/scorer/tournaments/${encodeURIComponent(tournamentId)}/logos/${encodeURIComponent(id)}`, tournamentLogoSchema, { auth: true })).data,
   queue: (api: ApiClient, tournamentId: string, courtId: string) => api.collection(
     `/scorer/tournaments/${encodeURIComponent(tournamentId)}/courts/${encodeURIComponent(courtId)}/queue`,
     scorerMatchSummarySchema,
@@ -121,6 +127,13 @@ export const scorerApi = {
   complete: (api: ApiClient, id: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/complete`, revision(expectedRevision)),
   walkover: (api: ApiClient, id: string, walkoverAgainstTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/walkover`, { walkoverAgainstTeamId, expectedRevision }),
   retire: (api: ApiClient, id: string, retiredTeamId: string, expectedRevision: number) => mutation(api, `${matchPath(id)}/retire`, { retiredTeamId, expectedRevision }),
+  /** Cards, injuries and stoppages. The id is this phone's, so a resend is harmless. */
+  recordIncident: (api: ApiClient, id: string, incident: MatchIncident) => mutation(api, `${matchPath(id)}/incidents`, incident),
+  removeIncident: async (api: ApiClient, id: string, incidentId: string) => (
+    await api.request(`${matchPath(id)}/incidents/${encodeURIComponent(incidentId)}`, scorerMatchSchema, { method: 'DELETE', auth: true, headers: deviceHeaders() })
+  ).data,
+  /** A black card: the match ends for the other side. */
+  disqualify: (api: ApiClient, id: string, incident: Omit<MatchIncident, 'kind'>) => mutation(api, `${matchPath(id)}/disqualify`, { incident }),
   /** "Panggil referee": the court's open call, or null once the desk handled it. */
   refereeCall: async (api: ApiClient, id: string) =>
     (await api.request(`${matchPath(id)}/referee-call`, refereeCallStateSchema, { auth: true })).data.refereeCall,

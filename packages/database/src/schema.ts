@@ -989,6 +989,30 @@ export const matchSets = pgTable(
   ],
 );
 
+/**
+ * Cards, injuries and stoppages noted by the court's referee (migration 0023). The id comes
+ * from the court phone, so a resend is harmless; `createdAt` gives their order.
+ */
+export const matchIncidentKindEnum = pgEnum('match_incident_kind', ['WARNING', 'FAULT', 'DISQUALIFICATION', 'INJURY', 'SUSPENSION', 'RESUME']);
+export const matchIncidents = pgTable(
+  'match_incidents',
+  {
+    id: uuid('id').primaryKey(),
+    matchId: uuid('match_id').notNull().references(() => matches.id, { onDelete: 'cascade' }),
+    kind: matchIncidentKindEnum('kind').notNull(),
+    side: sideEnum('side'),
+    playerName: text('player_name'),
+    setNumber: smallint('set_number'),
+    homeScore: smallint('home_score').notNull(),
+    awayScore: smallint('away_score').notNull(),
+    /** When it happened, by the court phone's clock: it may reach the server later. */
+    occurredAt: timestamp('occurred_at', { withTimezone: true, mode: 'string' }).notNull(),
+    recordedBy: uuid('recorded_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: createdAt(),
+  },
+  (table) => [index('idx_match_incidents_match').on(table.matchId, table.createdAt)],
+);
+
 export const standingsSnapshots = pgTable(
   'standings_snapshots',
   {
@@ -1105,6 +1129,22 @@ export const shuttlePayments = pgTable(
     index('idx_shuttle_payments_tournament').on(table.tournamentId),
     index('idx_shuttle_payments_team').on(table.teamId),
   ],
+);
+
+/** Logos for the waiting screen of the court monitors; kept here so backups carry them. */
+export const tournamentLogos = pgTable(
+  'tournament_logos',
+  {
+    id: uuid('id').primaryKey(),
+    tournamentId: uuid('tournament_id').notNull().references(() => tournaments.id, { onDelete: 'cascade' }),
+    position: smallint('position').notNull(),
+    /** The uploaded file's name. */
+    name: text('name').notNull(),
+    /** The picture itself, PNG or JPEG, shrunk by the browser that uploaded it. */
+    dataUrl: text('data_url').notNull(),
+    createdAt: createdAt(),
+  },
+  (table) => [index('idx_tournament_logos_tournament').on(table.tournamentId, table.position)],
 );
 
 export const auditLog = pgTable(

@@ -22,6 +22,9 @@
   var SCORE_EVERY_MS = 2500;
   var QUEUE_SAFETY_MS = 30000;
   var SCORE_SAFETY_MS = 15000;
+  // Logos are re-read on every tournament change; this only catches a missed one.
+  var LOGOS_EVERY_MS = 5 * 60 * 1000;
+  var LOGOS_RETRY_MS = 30000;
   var MAX_BACKOFF_MS = 15000;
   var STALE_MS = 60000;
   // Staying up all day on a TV. Off unless the address ends in &awake=1: a silent 1 KB
@@ -288,9 +291,9 @@
   }
 
   // ----------------------------------------------------------- one court
-  var state = { tournamentId: null, courtId: null, courtName: null, timeZone: 'Asia/Makassar', queue: null, detail: null, shownId: null, lastUpdate: null, failures: 0, cursor: null, live: false, pulseFailures: 0 };
+  var state = { tournamentId: null, courtId: null, courtName: null, tournamentName: null, logoIds: [], timeZone: 'Asia/Makassar', queue: null, detail: null, shownId: null, lastUpdate: null, failures: 0, cursor: null, live: false, pulseFailures: 0 };
   // One timer per job, so a job asked for early never runs twice in parallel.
-  var jobs = { queue: null, score: null, pulse: null, tick: null };
+  var jobs = { queue: null, score: null, pulse: null, tick: null, logos: null };
   var busy = { queue: false, score: false };
   var again = { queue: false, score: false };
   // Bumped on every (re)start, so answers to an older run's requests are dropped.
@@ -395,7 +398,11 @@
     var readScore = false;
     for (var i = 0; i < events.length; i += 1) {
       var event = events[i];
-      if (event.type !== 'match.changed') { readQueue = true; continue; }
+      if (event.type !== 'match.changed') {
+        readQueue = true;
+        if (event.type === 'tournament.changed') pollLogos();
+        continue;
+      }
       var score = event.score;
       var shown = state.detail && state.detail.id === event.matchId && event.matchId === state.shownId ? state.detail : null;
       if (shown && score) {
@@ -440,7 +447,7 @@
         state.cursor = { boot: answer.boot, seq: answer.seq };
         state.live = true;
         state.pulseFailures = 0;
-        if (answer.reset) { pollQueue(); pollScore(); }
+        if (answer.reset) { pollQueue(); pollScore(); pollLogos(); }
         else onEvents(answer.events || []);
         // Live again: the safety-net reads can slow down.
         if (!wasLive) { schedule('queue', pollQueue, queueEvery()); if (state.shownId) schedule('score', pollScore, scoreEvery()); }
@@ -456,10 +463,103 @@
     }, PULSE_TIMEOUT_MS);
   }
 
+  // Pictures already read, by logo id. A logo never changes, and one image node is kept
+  // per logo and moved from redraw to redraw, so logos neither download twice nor flicker.
+  var pictures = {};
+
+  /** Reads one logo's picture; it joins the screen once decoded, or never if broken. */
+  function loadPicture(id) {
+    if (pictures[id]) return;
+    var picture = { img: null, ratio: 1 };
+    pictures[id] = picture;
+    get('/scorer/tournaments/' + encodeURIComponent(state.tournamentId) + '/logos/' + encodeURIComponent(id), function (status, data) {
+      // Not read: forget it, and ask again soon.
+      if (status !== 200 || !data || !data.data) { delete pictures[id]; if (mode === 'court') schedule('logos', pollLogos, LOGOS_RETRY_MS); return; }
+      var img = el('img', 'logo');
+      img.alt = '';
+      img.onload = function () {
+        picture.img = img;
+        picture.ratio = img.naturalWidth / img.naturalHeight || 1;
+        if (mode === 'court' && state.queue !== null && !boardModel(state.queue, state.detail).shown) draw();
+      };
+      img.src = data.data.dataUrl;
+    });
+  }
+
+  /** Which logos to show, in order. Failures stay quiet: the screen works without logos. */
+  function pollLogos() {
+    var run = generation;
+    get('/scorer/tournaments/' + encodeURIComponent(state.tournamentId) + '/logos', function (status, data) {
+      if (run !== generation) return;
+      var failed = status !== 200 || !data || !data.data;
+      schedule('logos', pollLogos, failed ? LOGOS_RETRY_MS : LOGOS_EVERY_MS);
+      if (failed) return;
+      var ids = [];
+      for (var i = 0; i < data.data.length; i += 1) {
+        ids.push(data.data[i].id);
+        loadPicture(data.data[i].id);
+      }
+      var changed = ids.join() !== state.logoIds.join();
+      state.logoIds = ids;
+      if (changed) draw();
+    });
+  }
+
+  /** The logos in a row, each as large as fits a box `height` vw tall; null without any. */
+  function logoRow(height) {
+    var ready = [];
+    for (var i = 0; i < state.logoIds.length; i += 1) {
+      var picture = pictures[state.logoIds[i]];
+      if (picture && picture.img) ready.push(picture);
+    }
+    if (ready.length === 0) return null;
+    var row = el('div', 'logos');
+    // Every plate as tall, whatever the shape of its logo.
+    var widest = 92 / ready.length - 6;
+    for (var j = 0; j < ready.length; j += 1) {
+      // Sized here: old engines lack object-fit, and small pictures must grow too.
+      var width = Math.min(widest, height * ready[j].ratio);
+      ready[j].img.style.width = width.toFixed(2) + 'vw';
+      ready[j].img.style.height = (width / ready[j].ratio).toFixed(2) + 'vw';
+      var plate = el('div', 'plate');
+      plate.style.height = (height + 2.4) + 'vw';
+      plate.appendChild(ready[j].img);
+      row.appendChild(plate);
+    }
+    return row;
+  }
+
+  /**
+   * Nothing on court (also right after a match ends): the tournament's logos on light
+   * plates over a dark screen, and what comes next, large.
+   */
+  function drawWaiting(coming) {
+    var screen = el('div', 'screen idle');
+    // Only a problem is worth showing here.
+    if (state.failures > 0) screen.appendChild(el('span', 'conn bad', 'Gangguan koneksi, mencoba lagi…'));
+    var board = el('div', 'board');
+    var courtName = state.courtName || (coming && coming.context.court && coming.context.court.name) || 'Lapangan';
+    var logos = logoRow(coming ? 8.6 : 16);
+    if (logos) board.appendChild(logos);
+    if (state.tournamentName) board.appendChild(el('p', coming ? 'idle-tournament' : 'idle-tournament big', state.tournamentName));
+    if (coming) {
+      board.appendChild(el('p', coming.calledAt ? 'waiting-label called' : 'waiting-label', courtName + ' · ' + (coming.calledAt ? 'Dipanggil' : 'Berikutnya') + (coming.matchNumber ? ' · #' + coming.matchNumber : '') + (coming.scheduledAt ? ' · ' + clockTime(coming.scheduledAt, state.timeZone) : '')));
+      board.appendChild(el('p', 'waiting-team home', coming.context.homeTeam ? coming.context.homeTeam.displayName : 'Belum ditentukan'));
+      board.appendChild(el('p', 'waiting-vs', 'vs'));
+      board.appendChild(el('p', 'waiting-team away', coming.context.awayTeam ? coming.context.awayTeam.displayName : 'Belum ditentukan'));
+    } else {
+      board.appendChild(el('p', 'idle-court', courtName));
+      board.appendChild(el('p', 'waiting', 'Menunggu pertandingan'));
+    }
+    screen.appendChild(board);
+    render(screen);
+  }
+
   function draw() {
     if (state.queue === null) { showMessage('Menyambungkan ke lapangan…'); return; }
     var model = boardModel(state.queue, state.detail);
     var shown = model.shown;
+    if (!shown) { drawWaiting(model.next); return; }
     var screen = el('div', 'screen');
 
     // Header.
@@ -513,23 +613,10 @@
       if (!finished && state.lastUpdate && Date.now() - state.lastUpdate > STALE_MS) {
         board.appendChild(el('p', 'stale', 'Skor terakhir masuk ' + Math.round((Date.now() - state.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'));
       }
-    } else if (shown) {
-      board.appendChild(el('p', 'empty', 'Memuat skor…'));
     } else {
-      // Nothing on court (also right after a match ends): what comes next, large.
-      board.appendChild(el('p', 'waiting', 'Menunggu pertandingan selanjutnya'));
-      var coming = model.next;
-      if (coming) {
-        board.appendChild(el('p', 'waiting-label', (coming.calledAt ? 'Dipanggil' : 'Berikutnya') + (coming.matchNumber ? ' · #' + coming.matchNumber : '') + (coming.scheduledAt ? ' · ' + clockTime(coming.scheduledAt, state.timeZone) : '')));
-        board.appendChild(el('p', 'waiting-team home', coming.context.homeTeam ? coming.context.homeTeam.displayName : 'Belum ditentukan'));
-        board.appendChild(el('p', 'waiting-vs', 'vs'));
-        board.appendChild(el('p', 'waiting-team away', coming.context.awayTeam ? coming.context.awayTeam.displayName : 'Belum ditentukan'));
-      } else {
-        board.appendChild(el('p', 'waiting-label', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
-      }
+      board.appendChild(el('p', 'empty', 'Memuat skor…'));
     }
     screen.appendChild(board);
-    if (!shown) { render(screen); return; }
 
     // Footer.
     var footer = el('div', 'footer');
@@ -554,6 +641,7 @@
       if (run !== generation || status !== 200 || !data) return;
       var tournament = first(data.data, function (item) { return item.id === state.tournamentId; });
       if (!tournament) return;
+      state.tournamentName = tournament.name;
       state.timeZone = tournament.timezone || state.timeZone;
       var court = first(tournament.courts, function (item) { return item.id === state.courtId; });
       if (court) state.courtName = court.name;
@@ -571,6 +659,7 @@
     state.live = false;
     showMessage('Menyambungkan ke lapangan…');
     loadCourtInfo();
+    pollLogos();
     pollQueue();
     pulse();
     // The match clock ticks every second.

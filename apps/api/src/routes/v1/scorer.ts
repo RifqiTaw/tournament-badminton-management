@@ -1,5 +1,8 @@
 import {
   callRefereeRequestSchema,
+  disqualifyRequestSchema,
+  matchIncidentParamsSchema,
+  recordIncidentRequestSchema,
   relayCommandRequestSchema,
   completeMatchRequestSchema,
   completeSetRequestSchema,
@@ -21,11 +24,14 @@ import { z } from 'zod';
 
 import type { MatchService } from '../../application/match-service.js';
 import type { ShuttleService } from '../../application/shuttle-service.js';
+import type { TournamentLogoService } from '../../application/tournament-logo-service.js';
 import { fail } from '../../application/errors.js';
 import { collection, success } from '../../http/responses.js';
 import { validate } from '../../middleware/validation.js';
 
 const idParams = z.object({ id: entityIdSchema });
+const logosParams = z.object({ tournamentId: entityIdSchema });
+const logoParams = z.object({ tournamentId: entityIdSchema, logoId: entityIdSchema });
 const queueParams = z.object({ tournamentId: entityIdSchema, courtId: entityIdSchema });
 
 /** The court phone's own id, kept in its browser; it is what locks a live match to one phone. */
@@ -38,13 +44,20 @@ const deviceOf = (request: Request): string | undefined => {
   return parsed.data;
 };
 
-export function scorerRoutes(matches: MatchService, shuttles: ShuttleService) {
+export function scorerRoutes(matches: MatchService, shuttles: ShuttleService, logos: TournamentLogoService) {
   const router = Router();
   router.get('/courts', async (request, response) => {
     collection(response, await matches.scorerCourts(request.principal!));
   });
   router.get('/tournaments/:tournamentId/courts/:courtId/queue', validate('params', queueParams), async (request, response) => {
     collection(response, await matches.courtQueue(request.principal!, String(request.params.tournamentId), String(request.params.courtId)));
+  });
+  // For the monitors' waiting screen.
+  router.get('/tournaments/:tournamentId/logos', validate('params', logosParams), async (request, response) => {
+    collection(response, await logos.refs(request.principal!, String(request.params.tournamentId)));
+  });
+  router.get('/tournaments/:tournamentId/logos/:logoId', validate('params', logoParams), async (request, response) => {
+    success(response, await logos.read(request.principal!, String(request.params.tournamentId), String(request.params.logoId)));
   });
   router.get('/matches/:id', validate('params', idParams), async (request, response) => {
     success(response, await matches.getForScorer(String(request.params.id), request.principal!));
@@ -97,6 +110,16 @@ export function scorerRoutes(matches: MatchService, shuttles: ShuttleService) {
   });
   router.post('/matches/:id/retire', validate('params', idParams), validate('body', reportRetirementRequestSchema), async (request, response) => {
     success(response, await matches.retire(String(request.params.id), request.body.retiredTeamId, request.body.expectedRevision, request.principal!, deviceOf(request)));
+  });
+  // Cards, injuries and stoppages; the id comes from the phone, so a resend is harmless.
+  router.post('/matches/:id/incidents', validate('params', idParams), validate('body', recordIncidentRequestSchema), async (request, response) => {
+    success(response, await matches.recordIncident(String(request.params.id), request.body, request.principal!, deviceOf(request)));
+  });
+  router.delete('/matches/:id/incidents/:incidentId', validate('params', matchIncidentParamsSchema), async (request, response) => {
+    success(response, await matches.removeIncident(String(request.params.id), String(request.params.incidentId), request.principal!, deviceOf(request), request.requestId));
+  });
+  router.post('/matches/:id/disqualify', validate('params', idParams), validate('body', disqualifyRequestSchema), async (request, response) => {
+    success(response, await matches.disqualify(String(request.params.id), request.body, request.principal!, deviceOf(request), request.requestId));
   });
   // Shuttles used, sent as a total so a resend after a lost connection is harmless.
   router.get('/matches/:id/shuttles', validate('params', idParams), async (request, response) => {
