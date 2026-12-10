@@ -9,7 +9,7 @@ import {
   type Court,
   type MatchSummary,
 } from "@tournament/contracts";
-import { AlertTriangle, CalendarDays, ClipboardList, RotateCcw, Save, Swords, Trash2, Trophy } from "lucide-react";
+import { AlertTriangle, CalendarDays, ClipboardList, Printer, RotateCcw, Save, Swords, Trash2, Trophy } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
@@ -246,11 +246,21 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
         title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`}
         description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString("id-ID") : "belum dijadwalkan"} · ${courtName}`}
         action={
-          <Badge
-            variant={match.status === "IN_PROGRESS" ? "destructive" : "default"}
-          >
-            {matchStatusLabel[match.status]}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-3">
+            <Badge
+              variant={match.status === "IN_PROGRESS" ? "destructive" : "default"}
+            >
+              {matchStatusLabel[match.status]}
+            </Badge>
+            {isTieMatch || match.relay ? null : (
+              <Button asChild size="sm" variant="outline">
+                <a href={`/print/matches/${match.id}/scoresheet`} target="_blank" rel="noreferrer">
+                  <Printer aria-hidden="true" className="size-4" />
+                  Cetak scoresheet
+                </a>
+              </Button>
+            )}
+          </div>
         }
       />
       <div className="grid min-w-0 items-start gap-6 xl:grid-cols-[minmax(0,1fr)_360px]">

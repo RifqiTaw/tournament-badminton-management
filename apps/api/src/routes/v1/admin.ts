@@ -250,6 +250,7 @@ export function adminRoutes(
     async (request, response) => collection(response, await matches.list(request.query)),
   );
   router.get('/matches/:id', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.get(String(request.params.id), true)));
+  router.get('/matches/:id/scoresheet', validate('params', idParams), tenant('match'), async (request, response) => success(response, await matches.scoresheet(String(request.params.id))));
   router.patch('/matches/:id/schedule', validate('params', idParams), validate('body', scheduleMatchRequestSchema), tenant('match'), async (request, response) => success(response, await matches.schedule(String(request.params.id), request.body)));
   router.post('/matches/:id/relay', validate('params', idParams), validate('body', relayCommandRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.relayCommand(String(request.params.id), relayCommandRequestSchema.parse(request.body), request.principal!, true, request.requestId)));
   router.put('/matches/:id/lineup', validate('params', idParams), validate('body', setRubberLineupRequestSchema), tenant('match'), idem, async (request, response) => success(response, await matches.setLineup(String(request.params.id), request.body, request.principal!, request.requestId)));

@@ -4,10 +4,12 @@ import {
   tournamentLogoSchema,
   type MatchIncident,
   type RefereeCallReason,
+  savedRalliesSchema,
   scorerMatchSchema,
   scorerMatchSummarySchema,
   scorerShuttlesSchema,
   scorerTournamentCourtsSchema,
+  type Rally,
   type RelayCommandRequest,
   type ScorerMatch,
   type ServiceState,
@@ -100,6 +102,10 @@ export const scorerApi = {
       headers: deviceHeaders(),
     })
   ).data,
+  /** A finished game's rallies, for the printed scoresheet. Its own route and request limit. */
+  saveRallies: async (api: ApiClient, id: string, setNumber: number, rallies: readonly Rally[]) => {
+    await api.request(`/rally-logs/matches/${encodeURIComponent(id)}/sets/${setNumber}`, savedRalliesSchema, { method: 'PUT', body: { rallies }, auth: true });
+  },
   setService: async (api: ApiClient, id: string, setNumber: number, serviceState: ServiceState, previous: { home: number; away: number }) => (
     await api.request(`${matchPath(id)}/sets/${setNumber}/service`, scorerMatchSchema, {
       method: 'PUT',

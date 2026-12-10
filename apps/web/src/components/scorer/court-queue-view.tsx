@@ -22,6 +22,7 @@ import { useEffect, useState } from "react";
 
 import { errorMessage, Feedback } from "@/components/admin/feedback";
 import { useAuth } from "@/components/auth/auth-provider";
+import { OpeningScript } from "@/components/scorer/intro-script";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -32,6 +33,7 @@ import {
 } from "@/components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
+import { useSidesFlipped } from "@/hooks/use-sides-flipped";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import {
   saveScorerCourt,
@@ -214,20 +216,22 @@ function CourtQueue({
 
   return (
     <div className="mx-auto max-w-2xl space-y-4 sm:space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0">
+      <div className="flex items-center justify-between gap-2 sm:flex-wrap sm:gap-3">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-bold uppercase tracking-widest text-brand-700">
             {tournament.name}
           </p>
-          <h1 className="mt-1 flex items-center gap-2 text-2xl font-black tracking-tight text-slate-950">
-            <MapPin aria-hidden="true" className="size-6 text-brand-700" />
-            {court.name}
+          <h1 className="mt-1 flex items-center gap-1.5 text-xl font-black tracking-tight text-slate-950 sm:gap-2 sm:text-2xl">
+            <MapPin aria-hidden="true" className="size-5 shrink-0 text-brand-700 sm:size-6" />
+            <span className="truncate">{court.name}</span>
           </h1>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {/* Icons only on a phone, so "Mulai" below fits on the screen. */}
+        <div className="flex shrink-0 gap-1.5 sm:flex-wrap sm:gap-2">
           <Button
             variant="outline"
-            className="rounded-xl bg-white"
+            className="rounded-xl bg-white px-3 sm:px-4"
+            title="Muat ulang"
             disabled={queue.loading}
             onClick={() => void queue.reload()}
           >
@@ -239,17 +243,18 @@ function CourtQueue({
           </Button>
           <Button
             variant="outline"
-            className="rounded-xl bg-white"
+            className="rounded-xl bg-white px-3 sm:px-4"
+            title="Ganti lapangan"
             onClick={onChangeCourt}
           >
             <Repeat aria-hidden="true" className="size-4" />
-            Ganti lapangan
+            <span className="sr-only sm:not-sr-only">Ganti lapangan</span>
           </Button>
           {/* Choose one court or all courts without selecting the tournament again. */}
-          <Button asChild variant="outline" className="rounded-xl bg-white">
+          <Button asChild variant="outline" className="rounded-xl bg-white px-3 sm:px-4" title="Buka monitor skor">
             <a href={`/monitor?tournamentId=${tournament.id}&view=choose`} target="_blank" rel="noopener">
               <MonitorPlay aria-hidden="true" className="size-4" />
-              Buka monitor skor
+              <span className="sr-only sm:not-sr-only">Buka monitor skor</span>
             </a>
           </Button>
         </div>
@@ -275,9 +280,9 @@ function CourtQueue({
 
       {current ? (
         <Card
-          className={`overflow-hidden rounded-3xl shadow-lg shadow-slate-900/5 ${current.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-white"}`}
+          className={`overflow-clip rounded-3xl shadow-lg shadow-slate-900/5 ${current.status === "IN_PROGRESS" ? "border-brand-300 ring-1 ring-brand-100" : "border-white"}`}
         >
-          <CardHeader className="gap-1.5 bg-gradient-to-br from-brand-50 to-white p-4 sm:p-5">
+          <CardHeader className="gap-1 bg-gradient-to-br from-brand-50 to-white px-4 py-3 sm:gap-1.5 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Badge
                 variant={
@@ -299,7 +304,7 @@ function CourtQueue({
                   "Pertandingan berikutnya"
                 )}
               </Badge>
-              <span className="flex items-center gap-1 text-sm font-semibold tabular-nums text-slate-700">
+              <span className={`items-center gap-1 text-sm font-semibold tabular-nums text-slate-700 ${current.scheduledAt ? "flex" : "hidden sm:flex"}`}>
                 <CalendarClock
                   aria-hidden="true"
                   className="size-4 text-brand-700"
@@ -314,8 +319,11 @@ function CourtQueue({
               <span className="font-normal text-slate-500">{matchTitle(current)}</span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="space-y-3 p-4 sm:space-y-4 sm:p-5">
-            <Teams match={current} />
+          <CardContent className="space-y-3 p-3 sm:space-y-4 sm:p-5">
+            {/* On a phone the opening words name both sides already; "Mulai" stays in view. */}
+            <div className={current.status === "IN_PROGRESS" || current.relay ? undefined : "hidden sm:block"}>
+              <Teams match={current} />
+            </div>
             {current.status === "IN_PROGRESS" ? (
               <>
                 {current.scorerDeviceId && current.scorerDeviceId !== device ? (
@@ -349,9 +357,11 @@ function CourtQueue({
                     mengisinya dulu.
                   </p>
                 ) : null}
+                {current.relay ? null : <QueueOpening key={current.id} match={current} />}
+                {/* Stays above the phone's bottom menu however long the names are. */}
                 <Button
                   size="lg"
-                  className="min-h-14 w-full rounded-2xl text-xl font-black"
+                  className="sticky bottom-24 z-10 min-h-14 w-full rounded-2xl text-xl font-black shadow-lg sm:static sm:shadow-none"
                   disabled={
                     pending ||
                     (current.kind === "RUBBER" &&
@@ -400,6 +410,12 @@ function CourtQueue({
       ) : null}
     </div>
   );
+}
+
+/** The opening words of the next match; its sides carry over to the scoring screen. */
+function QueueOpening({ match }: { match: ScorerMatchSummary }) {
+  const [flipped, flip] = useSidesFlipped(match.id);
+  return <OpeningScript match={match} flipped={flipped} onFlip={flip} />;
 }
 
 function matchTitle(match: ScorerMatchSummary) {

@@ -392,7 +392,29 @@ describe('scorer workflow', () => {
     expect(screen.queryByText('PINDAH BOLA')).not.toBeInTheDocument();
   });
 
-  it('shows the umpire the opening words before the first rally, by where the sides stand on screen', async () => {
+  it('shows the umpire the opening words right above "Mulai", by where the sides stand', async () => {
+    onCourtOne();
+    const context = { ...assignedMatch.context, players: { home: ['Alice'], away: ['Bob'] }, clubs: { home: ['PB Happy'], away: ['Reborn BC'] } };
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([{ ...assignedMatch, context }]));
+    renderAsScorer(<CourtQueueView />);
+    const script = await screen.findByRole('region', { name: 'Teks pembuka wasit' });
+    // Alpha on the screen's left is on the umpire's left.
+    expect(script).toHaveTextContent('Hadirin sekalian, di sebelah kanan saya, Bob dari Reborn BC; di sebelah kiri saya, Alice dari PB Happy.');
+    expect(script.compareDocumentPosition(screen.getByRole('button', { name: 'Mulai' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // The scoring screen opens with the same sides.
+    fireEvent.click(within(script).getByRole('button', { name: 'Tukar sisi' }));
+    expect(script).toHaveTextContent('di sebelah kanan saya, Alice dari PB Happy; di sebelah kiri saya, Bob dari Reborn BC');
+    expect(window.localStorage.getItem('scorer-sides.v2.match-1')).toBe('1');
+  });
+
+  it('keeps the opening words above the start button of the match screen too', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(scheduledMatch);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    expect(await screen.findByRole('region', { name: 'Teks pembuka wasit' })).toHaveTextContent('di sebelah kanan saya, Bravo; di sebelah kiri saya, Alpha.');
+  });
+
+  it('shows who serves to whom before the first rally, and no more after it', async () => {
     const opening = {
       ...liveMatch,
       context: { ...liveMatch.context, players: { home: ['Alice'], away: ['Bob'] }, clubs: { home: ['PB Happy'], away: ['Reborn BC'] } },
@@ -401,24 +423,11 @@ describe('scorer workflow', () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(opening);
     vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...opening, sets: [{ ...opening.sets[0]!, homeScore: score.home, awayScore: score.away }] }) as never);
     renderAsScorer(<ScorerMatchView matchId="match-1" />);
-    const script = await screen.findByRole('region', { name: 'Teks pembuka wasit' });
-    // Alpha on the screen's left is on the umpire's left.
-    expect(script).toHaveTextContent('Hadirin sekalian, di sebelah kanan saya, Bob dari Reborn BC; di sebelah kiri saya, Alice dari PB Happy. Bob dari Reborn BC servis ke Alice dari PB Happy. Kosong sama, main!');
-    // The serve is read after a pause: its own paragraph, and "kosong sama" on a line of its own.
-    expect(script.querySelector('p')!.textContent).toContain('Alice dari PB Happy.\n\nBob dari Reborn BC servis ke Alice dari PB Happy.\nKosong sama, main!');
-    expect(script.querySelector('p')!.className).toMatch(/whitespace-pre-line/);
-    fireEvent.click(screen.getByRole('button', { name: 'Tukar sisi lapangan' }));
-    expect(script).toHaveTextContent('di sebelah kanan saya, Alice dari PB Happy; di sebelah kiri saya, Bob dari Reborn BC');
-
-    // Folded away, and remembered on this phone.
-    fireEvent.click(within(script).getByRole('button', { name: /Sembunyikan/ }));
+    const script = await screen.findByRole('region', { name: 'Teks servis wasit' });
+    expect(script.querySelector('p')!.textContent).toBe('Bob dari Reborn BC servis ke Alice dari PB Happy.\nKosong sama, main!');
     expect(script).not.toHaveTextContent('Hadirin');
-    expect(window.localStorage.getItem('scorer-intro.v1')).toBe('hidden');
-    fireEvent.click(within(script).getByRole('button', { name: /Tampilkan/ }));
-
-    // Gone once play starts.
     fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
-    expect(screen.queryByRole('region', { name: 'Teks pembuka wasit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Teks servis wasit' })).not.toBeInTheDocument();
   });
 
   it('locks scoring on a phone that is not the one scoring the live match, until it takes over', async () => {

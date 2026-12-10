@@ -34,7 +34,7 @@ export type SyncOp =
   | { readonly id: string; readonly kind: 'removeIncident'; readonly incidentId: string }
   | { readonly id: string; readonly kind: 'completeMatch' };
 
-interface SyncRecord {
+export interface SyncRecord {
   readonly version: 1;
   /** What this phone shows: the server's state with the queue applied. */
   readonly view: ScorerMatch;
@@ -504,6 +504,8 @@ export function useScorerSync(server: ScorerMatch | null, refetch: () => Promise
   const servedLast = (active === undefined ? undefined : record?.serviceBefore?.[active.setNumber]?.at(-1)?.side) ?? history.at(-2) ?? null;
   return {
     view,
+    /** Read-only: what the scoresheet's rally log watches. */
+    record,
     pendingCount: record?.ops.length ?? 0,
     state: (record?.ops.length ?? 0) === 0 ? ('synced' as const) : state,
     notice,

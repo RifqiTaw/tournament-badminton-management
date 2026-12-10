@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { classifyLiveError, useOnline, type LiveProblem } from "@/hooks/use-live-matches";
+import { useSidesFlipped } from "@/hooks/use-sides-flipped";
+import { useRallyLog } from "@/hooks/use-rally-log";
 import { storedScorerView, useScorerSync, type SyncState } from "@/hooks/use-scorer-sync";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 
@@ -15,6 +17,7 @@ import { useAuth } from "@/components/auth/auth-provider";
 import { useRealtime } from "@/components/realtime/realtime-provider";
 import { RubberContext } from "@/components/scorer/rubber-context";
 import { IncidentPanel, SuspensionBanner, suspensionOf } from "@/components/scorer/incident-panel";
+import { OpeningScript } from "@/components/scorer/intro-script";
 import { LiveSet } from "@/components/scorer/live-set";
 import { MatchClock, formatDuration } from "@/components/match-clock";
 import { RefereeCallButton } from "@/components/scorer/referee-call-button";
@@ -62,36 +65,6 @@ const NOT_SAVED: Record<LiveProblem, string> = {
   paused: "Belum tersimpan: server sedang bermasalah.",
   disconnected: "Belum tersimpan.",
 };
-
-/**
- * The referee's own flip of the screen, on top of the changes of ends the screen follows
- * by itself (`endChanges`): for a match that started the other way round, or to put it
- * right. Kept per match on this phone. (v1 stored the whole flip, made by hand after each
- * game; it is not read, or it would now be applied twice.)
- */
-function useSidesFlipped(matchId: string) {
-  const key = `scorer-sides.v2.${matchId}`;
-  const [flipped, setFlipped] = useState(false);
-  useEffect(() => {
-    try {
-      setFlipped(window.localStorage.getItem(key) === "1");
-    } catch {
-      // Without storage the screen simply starts home-left.
-    }
-  }, [key]);
-  const toggle = () =>
-    setFlipped((current) => {
-      const next = !current;
-      try {
-        if (next) window.localStorage.setItem(key, "1");
-        else window.localStorage.removeItem(key);
-      } catch {
-        // A flip that is not remembered still works on screen.
-      }
-      return next;
-    });
-  return [flipped, toggle] as const;
-}
 
 function teamName(match: ScorerMatch, teamId: string | null) {
   if (teamId === match.homeTeamId)
@@ -159,6 +132,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     resource.setData(fresh);
     return fresh;
   });
+  // For the printed scoresheet only; it watches and never touches the score.
+  useRallyLog(sync.record);
   useWakeLock(sync.view?.status === "IN_PROGRESS");
 
   async function mutate(
@@ -538,7 +513,8 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
               Mengecek lapangan dan tim sebelum pertandingan dimulai.
             </CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="space-y-4">
+            <OpeningScript match={match} flipped={flippedByHand} onFlip={flipSides} />
             <Button
               size="lg"
               className="min-h-12 w-full rounded-xl"

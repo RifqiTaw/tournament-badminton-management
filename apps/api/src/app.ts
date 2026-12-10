@@ -32,6 +32,7 @@ import { authRoutes } from './routes/v1/auth.js';
 import { communityRoutes } from './routes/v1/communities.js';
 import { invitationRoutes } from './routes/v1/invitations.js';
 import { publicRoutes } from './routes/v1/public.js';
+import { rallyLogRoutes } from './routes/v1/rally-logs.js';
 import { scorerRoutes } from './routes/v1/scorer.js';
 import { createShuttleService } from './application/shuttle-service.js';
 import { createTournamentLogoService } from './application/tournament-logo-service.js';
@@ -96,6 +97,8 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   // resource the route names.
   app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive, options.viewers ?? createViewerCounter()));
   app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches, createShuttleService(context), createTournamentLogoService(context)));
+  // Its own limit: what the scoresheet records must never use up the scorers' requests.
+  app.use('/api/v1/rally-logs', authenticate(auth), rateLimit({ limit: 120, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), rallyLogRoutes(matches));
   app.use('/api/v1/realtime', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), realtimeRoutes(context, options.realtimeFeed ?? createRealtimeFeed()));
   app.use('/api/v1/communities', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), communityRoutes(context, communities));
   app.use('/api/v1/invitations', rateLimit({ limit: 60 }), invitationRoutes(auth, communities));

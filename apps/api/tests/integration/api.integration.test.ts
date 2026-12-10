@@ -15,6 +15,7 @@ import {
   groupMemberships,
   groups,
   matches,
+  matchRallyLogs,
   matchSets,
   relaySegments,
   playerAffiliations,
@@ -3585,6 +3586,43 @@ describe('order of play import and match desk', () => {
     // Emptying the result takes the notes with it.
     expect((await request(app).post(`/api/v1/admin/matches/${row.id}/reset-result`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' })).status).toBe(200);
     expect((await request(app).get(`/api/v1/admin/matches/${row.id}`).set(headers)).body.data.incidents).toEqual([]);
+  });
+
+  it('keeps the rallies of a game for the scoresheet without touching the match', async () => {
+    const { headers, teamIds, courtIds, preview, commit, imported } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const key = (await preview({ fileBase64 })).body.data.teams.find((team: { teamId: string | null }) => team.teamId === null).key as string;
+    expect((await commit({ fileBase64, teamMappings: { [key]: teamIds.demak } })).status).toBe(200);
+    const row = (await imported())[0]!;
+    const base = `/api/v1/scorer/matches/${row.id}`;
+    const rallyPath = `/api/v1/rally-logs/matches/${row.id}/sets/1`;
+    const phone = { ...headers, 'X-Scorer-Device': 'phone-court-1' };
+    const rally = (side: string) => ({ side, service: null });
+    const sheet = async () => (await request(app).get(`/api/v1/admin/matches/${row.id}/scoresheet`).set(headers)).body.data;
+    const revision = async () => (await connection.db.select({ revision: matches.revision }).from(matches).where(eq(matches.id, row.id)))[0]!.revision;
+
+    expect((await request(app).post(`/api/v1/admin/matches/${row.id}/call`).set(headers).send({ courtId: courtIds[0] })).status).toBe(200);
+    expect((await request(app).post(`${base}/start`).set(phone).send({})).status).toBe(200);
+    await request(app).post(`${base}/sets`).set(phone).send({ setNumber: 1 });
+    expect((await request(app).put(`${base}/sets/1/score`).set(phone).send({ homeScore: 2, awayScore: 1, previousHomeScore: 0, previousAwayScore: 0 })).status).toBe(200);
+
+    const before = await revision();
+    expect((await request(app).put(rallyPath).send({ rallies: [rally('HOME')] })).status).toBe(401);
+    expect((await request(app).put(rallyPath).set(phone).send({ rallies: [] })).status).toBe(400);
+    // Not the score: kept, but left off the sheet.
+    expect((await request(app).put(rallyPath).set(phone).send({ rallies: [rally('HOME')] })).status).toBe(200);
+    expect((await sheet()).games).toEqual([]);
+    const rallies = [rally('HOME'), rally('AWAY'), rally('HOME')];
+    const saved = await request(app).put(rallyPath).set(phone).send({ rallies });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    // Its own limit, and the match did not move.
+    expect(saved.headers['ratelimit-limit']).toBe('120');
+    expect(await revision()).toBe(before);
+    expect(await sheet()).toMatchObject({ timezone: expect.any(String), shuttlesUsed: 0, games: [{ setNumber: 1, rallies }] });
+
+    expect((await request(app).post(`/api/v1/admin/matches/${row.id}/reset-result`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' })).status).toBe(200);
+    expect((await sheet()).games).toEqual([]);
+    expect(await connection.db.select().from(matchRallyLogs).where(eq(matchRallyLogs.matchId, row.id))).toEqual([]);
   });
 
   it('deletes one unstarted imported match, or every unstarted one of a category, never one that started', async () => {

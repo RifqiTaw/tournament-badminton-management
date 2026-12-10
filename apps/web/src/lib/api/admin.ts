@@ -1,4 +1,5 @@
 import {
+  scoresheetSchema,
   adminCategoryDetailSchema,
   adminMatchDetailSchema,
   adminStageSchema,
@@ -698,6 +699,12 @@ export const adminApi = {
     get: async (api: ApiClient, id: string) =>
       (
         await api.request(`/admin/matches/${id}`, adminMatchDetailSchema, {
+          auth: true,
+        })
+      ).data,
+    scoresheet: async (api: ApiClient, id: string) =>
+      (
+        await api.request(`/admin/matches/${id}/scoresheet`, scoresheetSchema, {
           auth: true,
         })
       ).data,

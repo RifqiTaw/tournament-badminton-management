@@ -10,6 +10,7 @@ import {
   FileSpreadsheet,
   MapPin,
   Megaphone,
+  Printer,
   Swords,
 } from "lucide-react";
 import Link from "next/link";
@@ -443,7 +444,20 @@ function MatchTable({
                       : "Belum ada lapangan"}
                   </p>
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="whitespace-nowrap text-right">
+                  {match.status === "COMPLETED" && match.kind !== "TIE" && !match.relay ? (
+                    <Button asChild size="sm" variant="outline" className="mr-2 min-h-10 rounded-xl">
+                      <a
+                        href={`/print/matches/${match.id}/scoresheet`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Cetak scoresheet"
+                        aria-label={`Cetak scoresheet pertandingan #${match.matchNumber ?? ""}`}
+                      >
+                        <Printer aria-hidden="true" className="size-4" />
+                      </a>
+                    </Button>
+                  ) : null}
                   <Button
                     asChild
                     size="sm"

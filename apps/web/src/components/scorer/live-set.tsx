@@ -5,7 +5,7 @@ import { CheckCircle2, Minus, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Shuttlecock } from "@/components/public/court-art";
-import { IntroScript, introText } from "@/components/scorer/intro-script";
+import { ServeScript, serveText } from "@/components/scorer/intro-script";
 import { IntervalPopup } from "@/components/scorer/interval-popup";
 import { RestCountdown } from "@/components/scorer/rest-countdown";
 import { atInterval, INTERVAL_SECONDS, isDecidingGame } from "@/lib/scorer/ends";
@@ -456,13 +456,12 @@ export function LiveSet({
 
       {/* Before the first rally of a game, what the umpire says. Under the cards, so they do not move when it goes. */}
       {won === null && !picking && set.serviceState && set.homeScore + set.awayScore === 0 ? (
-        <IntroScript
-          text={introText({
+        <ServeScript
+          text={serveText({
             match,
             setNumber,
             service: set.serviceState,
             players: { HOME: info.HOME.players, AWAY: info.AWAY.players },
-            leftSide: order[0]!,
           })}
         />
       ) : null}

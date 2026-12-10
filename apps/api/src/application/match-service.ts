@@ -1,5 +1,5 @@
 import { relayProjection } from './relay.js';
-import { refereeCallReasonSchema, serviceStateSchema, type RefereeCall, type RefereeCallReason, type RefereeCallState, type DisqualifyRequest, type MatchIncident, type RecordIncidentRequest, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
+import { rallySchema, refereeCallReasonSchema, serviceStateSchema, type Rally, type RefereeCall, type RefereeCallReason, type RefereeCallState, type DisqualifyRequest, type MatchIncident, type RecordIncidentRequest, type RelayCommandRequest, type ServiceState } from '@tournament/contracts';
 import type {
   AssignScorerRequest,
   AutoScheduleRequest,
@@ -18,6 +18,7 @@ import {
   matchFromPersistence,
   matches,
   matchIncidents,
+  matchRallyLogs,
   matchSets,
   relayStates,
   readRelayState,
@@ -45,6 +46,7 @@ import {
   type MatchCommand,
 } from '@tournament/domain';
 import { and, asc, eq, inArray, isNotNull, isNull, ne, notInArray, or, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
 import type { ApplicationContext, Principal } from './context.js';
 import { toIsoStringOrNull } from './context.js';
@@ -614,6 +616,7 @@ export function createMatchService(context: ApplicationContext) {
       const sets = await transaction.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
       await transaction.delete(matchSets).where(eq(matchSets.matchId, row.id));
       await transaction.delete(matchIncidents).where(eq(matchIncidents.matchId, row.id));
+      await transaction.delete(matchRallyLogs).where(eq(matchRallyLogs.matchId, row.id));
       await transaction.update(matches).set({
         status: 'SCHEDULED',
         resultType: null,
@@ -1042,6 +1045,41 @@ export function createMatchService(context: ApplicationContext) {
       const [updated] = await context.db.update(matches).set({ scorerDeviceId: device }).where(eq(matches.id, id)).returning();
       await context.realtime.matchChanged(id);
       return scorerDetail(updated ?? row);
+    },
+
+    /**
+     * Keeps a finished game's rallies for the printed scoresheet. Deliberately apart from
+     * scoring: no match lock, no new revision, no realtime event, and accepted after the
+     * match has ended.
+     */
+    async saveRallies(id: string, setNumber: number, rallies: readonly Rally[], principal: Principal) {
+      const row = await loadMatch(id);
+      await assertScorerAccess(principal, row);
+      const values = { rallies, updatedAt: context.now().toISOString() };
+      await context.db.insert(matchRallyLogs).values({ matchId: id, setNumber, ...values })
+        .onConflictDoUpdate({ target: [matchRallyLogs.matchId, matchRallyLogs.setNumber], set: values });
+      return { saved: true };
+    },
+
+    /** What the printed scoresheet shows. A game whose rallies do not add up is left out. */
+    async scoresheet(id: string) {
+      const row = await loadMatch(id);
+      await assertNotRelay(id);
+      if (row.kind === 'TIE') fail('INVALID_MATCH_TRANSITION', 'Scoresheet dicetak per partai, bukan per pertemuan beregu.');
+      const [match, scorer, logs, tournament] = await Promise.all([
+        detail(row, true),
+        scorerContext(row),
+        context.db.select().from(matchRallyLogs).where(eq(matchRallyLogs.matchId, id)).orderBy(asc(matchRallyLogs.setNumber)),
+        context.db.select({ timezone: tournaments.timezone }).from(tournaments).where(eq(tournaments.id, row.tournamentId)).limit(1),
+      ]);
+      const games = logs.flatMap((log) => {
+        const rallies = z.array(rallySchema).safeParse(log.rallies);
+        const set = match.sets.find((candidate) => candidate.setNumber === log.setNumber);
+        if (!rallies.success || set === undefined) return [];
+        const home = rallies.data.filter((rally) => rally.side === 'HOME').length;
+        return home === set.homeScore && rallies.data.length - home === set.awayScore ? [{ setNumber: log.setNumber, rallies: rallies.data }] : [];
+      });
+      return { match, context: scorer, timezone: tournament[0]!.timezone, shuttlesUsed: row.shuttlesUsed, games };
     },
 
     async getForScorer(id: string, principal: Principal) {

@@ -1013,6 +1013,21 @@ export const matchIncidents = pgTable(
   (table) => [index('idx_match_incidents_match').on(table.matchId, table.createdAt)],
 );
 
+/**
+ * The rallies of a finished game, in order, for the printed scoresheet (migration 0025).
+ * A by-product sent by the court phone: no score, result or live view reads it.
+ */
+export const matchRallyLogs = pgTable(
+  'match_rally_logs',
+  {
+    matchId: uuid('match_id').notNull().references(() => matches.id, { onDelete: 'cascade' }),
+    setNumber: smallint('set_number').notNull(),
+    rallies: jsonb('rallies').notNull(),
+    updatedAt: updatedAt(),
+  },
+  (table) => [primaryKey({ name: 'match_rally_logs_pkey', columns: [table.matchId, table.setNumber] })],
+);
+
 export const standingsSnapshots = pgTable(
   'standings_snapshots',
   {
