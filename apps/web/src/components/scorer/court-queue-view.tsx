@@ -32,7 +32,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
-import { useAdminResource } from "@/hooks/use-admin-resource";
+import { useAdminResource, useRetryWhileUnreachable } from "@/hooks/use-admin-resource";
 import { useSidesFlipped } from "@/hooks/use-sides-flipped";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import {
@@ -55,6 +55,7 @@ export function CourtQueueView() {
     () => scorerApi.courts(api).then((result) => result.data),
     [api],
   );
+  useRetryWhileUnreachable(courts);
   const [choice, setChoice] = useState<ScorerCourtChoice | null>(null);
   const [restored, setRestored] = useState(false);
 

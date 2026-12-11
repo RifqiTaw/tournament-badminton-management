@@ -81,6 +81,8 @@ async function decodeJson(response: Response): Promise<unknown> {
   try {
     return await response.json();
   } catch {
+    // Not our API speaking: the gateway's own page (an HTML 502) while it restarts.
+    if (response.status >= 500) throw new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi. Periksa koneksi lalu coba lagi.');
     throw new ApiContractError(`API returned non-JSON content (${response.status})`);
   }
 }

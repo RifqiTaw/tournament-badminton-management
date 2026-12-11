@@ -43,6 +43,23 @@ describe('scorer workflow', () => {
     expect(JSON.parse(window.localStorage.getItem('scorer-court')!)).toEqual({ tournamentId: 'tournament-1', courtId: 'court-1' });
   });
 
+  it('opened while the server cannot be reached, comes up by itself once it can', async () => {
+    onCourtOne();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reachable = false;
+    vi.spyOn(scorerApi, 'courts').mockImplementation(async () => {
+      if (!reachable) throw new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi.');
+      return collection(scorerCourts);
+    });
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([assignedMatch]));
+    renderAsScorer(<CourtQueueView />);
+    await act(() => vi.advanceTimersByTimeAsync(6_000));
+    expect(screen.getByText('Lapangan tidak bisa dimuat')).toBeInTheDocument();
+    reachable = true;
+    await act(() => vi.advanceTimersByTimeAsync(5_500));
+    expect(screen.getByRole('button', { name: 'Mulai' })).toBeInTheDocument();
+  });
+
   it("starts the court's next match with one tap and lists what follows", async () => {
     onCourtOne();
     const later = { ...assignedMatch, id: 'match-2', scheduledAt: '2026-10-01T10:00:00.000Z', context: { ...assignedMatch.context, homeTeam: { id: 'team-c', displayName: 'Charlie' }, awayTeam: { id: 'team-d', displayName: 'Delta' } } };

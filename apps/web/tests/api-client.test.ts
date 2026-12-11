@@ -33,6 +33,13 @@ describe('ApiClient', () => {
     await expect(client.request('/health', z.object({ status: z.literal('ok') }))).rejects.toBeInstanceOf(ApiContractError);
   });
 
+  it("reads a gateway's own error page (the server restarting) as a server out of reach", async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response('<html><h1>502 Bad Gateway</h1></html>', { status: 502, headers: { 'content-type': 'text/html' } }));
+    const client = new ApiClient({ baseUrl: 'http://api.test/api/v1', fetcher });
+
+    await expect(client.request('/health', z.object({ status: z.literal('ok') }))).rejects.toBeInstanceOf(ApiNetworkError);
+  });
+
   it('adds the in-memory bearer token only for authenticated requests', async () => {
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(JSON.stringify({ data: { status: 'ok' }, meta }), { status: 200 }));
     const client = new ApiClient({ baseUrl: 'http://api.test', fetcher, getAccessToken: () => 'access-token' });

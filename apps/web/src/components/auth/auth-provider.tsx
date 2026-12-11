@@ -3,7 +3,7 @@
 import type { LoginRequest, MyCommunity, RegisterRequest, ScorerAssignment, User } from '@tournament/contracts';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
-import { ApiClient, ApiClientError, ApiNetworkError } from '@/lib/api/client';
+import { ApiClient, ApiClientError, ApiContractError, ApiNetworkError } from '@/lib/api/client';
 import { getApiBaseUrl } from '@/lib/api/config';
 import { getCurrentUser, login as loginRequest, logout as logoutRequest, refresh, register as registerRequest } from '@/lib/api/auth';
 
@@ -12,6 +12,8 @@ export type CommunitiesStatus = 'idle' | 'loading' | 'ready';
 
 interface AuthContextValue {
   status: SessionStatus;
+  /** Still 'loading' because the server gives no answer; it is asked again until it does. */
+  waitingForServer: boolean;
   /** The server ended the session while the page was open; signing in again is the only way on. */
   sessionExpired: boolean;
   user: User | null;
@@ -98,6 +100,22 @@ const OFFLINE_PATHS = ['/scorer'];
 /** How often a remembered session retries the server while offline. */
 const OFFLINE_RETRY_MS = 15_000;
 
+/** Pages that wait for a server that gives no answer, instead of asking to sign in. */
+const WAITING_PATHS = ['/scorer', '/monitor'];
+
+const isUnder = (prefixes: readonly string[]) =>
+  prefixes.some((prefix) => window.location.pathname === prefix || window.location.pathname.startsWith(`${prefix}/`));
+
+/**
+ * Whether the server never really answered: no connection, a restart or a fault on its
+ * side, or something else speaking for it (a WiFi sign-in page, not our JSON). None of
+ * these says anything about the session.
+ */
+function gaveNoAnswer(error: unknown): boolean {
+  if (error instanceof ApiNetworkError || error instanceof ApiContractError) return true;
+  return error instanceof ApiClientError && (error.status === 429 || error.status >= 500);
+}
+
 function rememberUser(user: User | null): void {
   try {
     if (user === null) window.localStorage.removeItem(OFFLINE_USER_KEY);
@@ -109,8 +127,7 @@ function rememberUser(user: User | null): void {
 
 function rememberedUser(): User | null {
   try {
-    const onOfflinePath = OFFLINE_PATHS.some((prefix) => window.location.pathname === prefix || window.location.pathname.startsWith(`${prefix}/`));
-    const raw = onOfflinePath ? window.localStorage.getItem(OFFLINE_USER_KEY) : null;
+    const raw = isUnder(OFFLINE_PATHS) ? window.localStorage.getItem(OFFLINE_USER_KEY) : null;
     return raw === null ? null : JSON.parse(raw) as User;
   } catch {
     return null;
@@ -139,6 +156,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   // True while signed in only on a remembered user (offline): no token yet.
   const offlineRef = useRef(false);
   const [offline, setOffline] = useState(false);
+  const [waitingForServer, setWaitingForServer] = useState(false);
   const [sessionExpired, setSessionExpired] = useState(false);
   const sessionExpiredRef = useRef(false);
   const markSessionExpired = useCallback((expired: boolean) => {
@@ -237,15 +255,21 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   useEffect(() => {
     if (initialSession !== undefined) return;
     let active = true;
-    void restoreSession(api)
-      .then((session) => { if (active) acceptSession(session); })
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const restore = () => void restoreSession(api)
+      .then((session) => {
+        if (!active) return;
+        setWaitingForServer(false);
+        acceptSession(session);
+      })
       .catch((error: unknown) => {
         if (!active) return;
         accessTokenRef.current = null;
         setAccessToken(null);
-        // No answer from the server (offline): a court phone carries on as the user it
-        // last knew, and the real session follows once the network is back.
-        const remembered = error instanceof ApiNetworkError ? rememberedUser() : null;
+        // No answer from the server (offline, restarting): a court phone carries on as the
+        // user it last knew, and the real session follows once the server answers.
+        const noAnswer = gaveNoAnswer(error);
+        const remembered = noAnswer ? rememberedUser() : null;
         if (remembered !== null) {
           offlineRef.current = true;
           setOffline(true);
@@ -254,11 +278,23 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
           setStatus('authenticated');
           return;
         }
+        // A courtside screen has nobody at it to press anything: it keeps asking by itself.
+        if (noAnswer && isUnder(WAITING_PATHS)) {
+          setWaitingForServer(true);
+          clearTimeout(timer);
+          timer = setTimeout(restore, RENEW_RETRY_MS);
+          return;
+        }
+        setWaitingForServer(false);
         setUser(null);
         setStatus('anonymous');
         if (error instanceof ApiClientError && error.status === 401) rememberUser(null);
       });
-    return () => { active = false; };
+    restore();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
   }, [acceptSession, api, initialSession]);
 
   const loadContext = useCallback(async (userId: string) => {
@@ -326,6 +362,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
 
   const value = useMemo<AuthContextValue>(() => ({
     status,
+    waitingForServer,
     sessionExpired,
     user,
     accessToken,
@@ -340,7 +377,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     login,
     register,
     logout,
-  }), [accessToken, api, assignments, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, sessionExpired, setCurrentCommunityId, status, user]);
+  }), [accessToken, api, assignments, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, sessionExpired, setCurrentCommunityId, status, user, waitingForServer]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

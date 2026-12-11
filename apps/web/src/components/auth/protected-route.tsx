@@ -22,12 +22,12 @@ export function ProtectedRoute({
   requireCommunityAdmin?: boolean;
   children: ReactNode;
 }) {
-  const { status, communities, communitiesStatus } = useAuth();
+  const { status, waitingForServer, communities, communitiesStatus } = useAuth();
 
   if (status === "loading")
     return (
       <main className="mx-auto max-w-xl p-6">
-        <LoadingState label="Memulihkan sesi…" />
+        <LoadingState label={waitingForServer ? "Server belum bisa dihubungi. Mencoba lagi…" : "Memulihkan sesi…"} />
       </main>
     );
   if (status === "anonymous") {

@@ -5,7 +5,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AuthProvider, useAuth } from '@/components/auth/auth-provider';
 import { SessionExpiredBanner } from '@/components/scorer/session-expired-banner';
-import { ApiClientError, ApiNetworkError } from '@/lib/api/client';
+import { ProtectedRoute } from '@/components/auth/protected-route';
+import { ApiClientError, ApiContractError, ApiNetworkError } from '@/lib/api/client';
 
 const user: User = { id: 'user-1', email: 'owner@example.com', fullName: 'Owner', isActive: true, lastLoginAt: null, createdAt: '2026-09-24T10:00:00.000Z', updatedAt: '2026-09-24T10:00:00.000Z' };
 
@@ -70,6 +71,14 @@ describe('court phone opened without a connection', () => {
     expect(await screen.findByText('status: anonymous · user: - · token: -')).toBeInTheDocument();
   });
 
+  it('opens the scorer screens on the last user while the server is failing', async () => {
+    remember();
+    window.history.pushState({}, '', '/scorer/matches/match-1');
+    auth.refresh.mockRejectedValueOnce(new ApiClientError(503, { code: 'INTERNAL_ERROR', message: 'Gangguan' }, 'request-1'));
+    render(<AuthProvider><Session /></AuthProvider>);
+    expect(await screen.findByText('status: authenticated · user: Owner · token: -')).toBeInTheDocument();
+  });
+
   it('forgets the remembered user when the server says the session is over', async () => {
     remember();
     window.history.pushState({}, '', '/scorer');
@@ -77,6 +86,48 @@ describe('court phone opened without a connection', () => {
     render(<AuthProvider><Session /></AuthProvider>);
     expect(await screen.findByText('status: anonymous · user: - · token: -')).toBeInTheDocument();
     expect(window.localStorage.getItem('courtcontrol.offlineUser.v1')).toBeNull();
+  });
+});
+
+describe('courtside screen opened while the server gives no answer', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    window.history.pushState({}, '', '/');
+    auth.refresh.mockReset();
+  });
+
+  const open = async (path: string) => {
+    vi.useFakeTimers();
+    window.history.pushState({}, '', path);
+    render(<AuthProvider><ProtectedRoute><p>papan skor</p></ProtectedRoute></AuthProvider>);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
+
+  it.each([
+    ['no connection', new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi.')],
+    ["a venue WiFi's own page instead of the server", new ApiContractError('API returned non-JSON content (200)')],
+    ['a server error', new ApiClientError(503, { code: 'INTERNAL_ERROR', message: 'Gangguan' }, 'request-1')],
+  ])('keeps asking by itself and shows the board once there is an answer: %s', async (_case, failure) => {
+    auth.refresh.mockRejectedValueOnce(failure).mockRejectedValueOnce(failure).mockResolvedValueOnce({ accessToken: 'access', expiresIn: 900, user });
+    await open('/monitor');
+    expect(screen.getByText('Server belum bisa dihubungi. Mencoba lagi…')).toBeInTheDocument();
+    expect(screen.queryByText('Perlu masuk dulu')).not.toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText('Server belum bisa dihubungi. Mencoba lagi…')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText('papan skor')).toBeInTheDocument();
+    expect(auth.refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it('asks to sign in, and stops asking the server, once it says the session is over', async () => {
+    auth.refresh.mockRejectedValueOnce(new ApiNetworkError('NETWORK', 'Server tidak bisa dihubungi.'))
+      .mockRejectedValue(new ApiClientError(401, { code: 'UNAUTHORIZED', message: 'Sesi berakhir' }, 'request-1'));
+    await open('/monitor');
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    expect(screen.getByText('Perlu masuk dulu')).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    expect(auth.refresh).toHaveBeenCalledTimes(2);
   });
 });
 

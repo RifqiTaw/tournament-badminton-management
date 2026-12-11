@@ -90,6 +90,29 @@ export function useAdminResource<T>(loader: () => Promise<T>, dependencies: Depe
   return { data, setData: setDataAndMark, error: visibleError, loading, reload, lastError: error };
 }
 
+/** How long a screen that could not load waits before asking an unreachable server again. */
+const UNREACHABLE_RETRY_MS = 5_000;
+
+/**
+ * For screens nobody should have to nurse (a court phone): while the first load failed
+ * only because the server could not be reached, keeps asking until it answers.
+ */
+export function useRetryWhileUnreachable({ data, error, loading, reload }: {
+  data: unknown; error: unknown; loading: boolean; reload: () => Promise<void>;
+}) {
+  const waiting = data === null && !loading && isTransientFailure(error);
+  useEffect(() => {
+    if (!waiting) return;
+    const retry = () => void reload();
+    const timer = setTimeout(retry, UNREACHABLE_RETRY_MS);
+    window.addEventListener('online', retry);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener('online', retry);
+    };
+  }, [reload, waiting]);
+}
+
 /**
  * Runs one admin action at a time. Success is a toast (or inline `success` without a
  * toast host); failures are both a toast and inline `error`, so the cause stays next
