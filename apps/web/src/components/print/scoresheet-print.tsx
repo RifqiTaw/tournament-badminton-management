@@ -195,7 +195,7 @@ function FitText({ x, y, width, size, children }: { x: number; y: number; width:
 function BlockGrid({ block, names }: { block: Block; names: readonly string[] }) {
   const height = ROW * 4;
   const middle = (row: number) => row * ROW + ROW / 2;
-  const radius = Math.min(CELL * 1.05, height / 2 - 0.6);
+  const finalX = GRID + ((block.final?.column ?? 0) + 0.5) * CELL;
   return (
     <svg viewBox={`-0.3 -0.3 ${WIDTH + 0.6} ${height + 0.6}`} style={{ display: "block", width: `${WIDTH}mm`, height: `${height + 0.6}mm`, marginBottom: "0.6mm" }}>
       <rect x={0} y={ROW * 2} width={WIDTH} height={ROW * 2} fill="#e5e7eb" />
@@ -214,11 +214,11 @@ function BlockGrid({ block, names }: { block: Block; names: readonly string[] })
       </g>
       {block.final === null ? null : (
         <g aria-label={`Skor akhir ${block.final.home}-${block.final.away}`}>
-          <circle cx={GRID + (block.final.column + 1) * CELL} cy={height / 2} r={radius} fill="#fff" stroke="#000" strokeWidth={0.45} />
-          <line x1={GRID + (block.final.column + 1) * CELL - radius * 0.7} x2={GRID + (block.final.column + 1) * CELL + radius * 0.7} y1={height / 2 + radius * 0.7} y2={height / 2 - radius * 0.7} stroke="#000" strokeWidth={0.45} />
-          <g textAnchor="middle" fontSize={4.4} fontWeight={700}>
-            <text x={GRID + (block.final.column + 1) * CELL - radius * 0.4} y={height / 2 - radius * 0.1}>{block.final.home}</text>
-            <text x={GRID + (block.final.column + 1) * CELL + radius * 0.4} y={height / 2 + radius * 0.55}>{block.final.away}</text>
+          <ellipse cx={finalX} cy={height / 2} rx={CELL * 0.66} ry={height / 2 - 0.5} fill="none" stroke="#000" strokeWidth={0.45} />
+          <line x1={finalX - 1.5} x2={finalX + 1.5} y1={ROW * 1.5 + 1.4} y2={ROW * 1.5 - 1.4} stroke="#000" strokeWidth={0.4} />
+          <g textAnchor="middle" fontSize={3.6} fontWeight={700}>
+            <text x={finalX} y={middle(0) + 1.5}>{block.final.home}</text>
+            <text x={finalX} y={middle(2) + 1.3}>{block.final.away}</text>
           </g>
         </g>
       )}

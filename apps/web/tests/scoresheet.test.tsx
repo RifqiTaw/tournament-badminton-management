@@ -128,14 +128,14 @@ describe('scoresheet', () => {
     const points = block!.columns.slice(1).map((column) => [column[0]!.row, column[0]!.text]);
     expect(points.slice(0, 3)).toEqual([[1, '1'], [3, '1'], [3, '2']]);
     expect(points[3]).toEqual([0, '2']);
-    expect(block!.final).toEqual({ column: 5, home: 2, away: 2 });
+    expect(block!.final).toEqual({ column: 6, home: 2, away: 2 });
   });
 
   it('runs on into the next block, and leaves unrecorded games to be filled in by hand', () => {
     const long = scoresheetBlocks(sheetOf(Array.from({ length: 41 }, (_, index): Rally => ({ side: index % 2 === 0 ? 'HOME' : 'AWAY', service: null }))));
     expect(long.map((block) => [block.columns.length, block.continued])).toEqual([[COLUMNS, false], [7, true]]);
     expect(long[0]!.final).toBeNull();
-    expect(long[1]!.final).toEqual({ column: 7, home: 21, away: 20 });
+    expect(long[1]!.final).toEqual({ column: 8, home: 21, away: 20 });
 
     const old = scoresheetBlocks(sheetOf([], { overrides: { sets: [{ setNumber: 1, homeScore: 15, awayScore: 9, status: 'COMPLETED', winner: 'HOME' }] } }));
     expect(old).toEqual([expect.objectContaining({ byHand: true, columns: [] })]);

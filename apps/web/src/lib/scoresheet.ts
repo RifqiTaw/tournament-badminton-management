@@ -10,7 +10,7 @@ export const BLOCKS_PER_PAGE = 6;
 /** 0-1: home players; 2-3: away players. */
 export type Row = 0 | 1 | 2 | 3;
 export interface Mark { readonly row: Row; readonly text: string }
-/** The circled final score, two columns wide. */
+/** The circled final score, in a column of its own. */
 export interface FinalScore { readonly column: number; readonly home: number; readonly away: number }
 
 export interface Block {
@@ -88,8 +88,9 @@ export function scoresheetBlocks(sheet: Scoresheet): Block[] {
     for (let start = 0; start < columns.length; start += COLUMNS) {
       const part = columns.slice(start, start + COLUMNS);
       const last = start + COLUMNS >= columns.length;
+      // After the last rally: one empty column, then the final score.
       const room = part.length + 2 <= COLUMNS;
-      blocks.push({ setNumber: set.setNumber, continued: start > 0, service: start === 0 ? service : [], columns: part, final: last && room ? { column: part.length, home, away } : null, byHand: false });
+      blocks.push({ setNumber: set.setNumber, continued: start > 0, service: start === 0 ? service : [], columns: part, final: last && room ? { column: part.length + 1, home, away } : null, byHand: false });
       if (last && !room) blocks.push({ ...emptyBlock(), setNumber: set.setNumber, continued: true, final: { column: 0, home, away } });
     }
   }

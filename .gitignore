@@ -47,3 +47,6 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Local reference files (sample sheets with player names); never committed.
+docs/references/
