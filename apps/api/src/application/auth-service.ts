@@ -54,8 +54,13 @@ async function createRefreshSession(
   return { id, token };
 }
 
-/** How long a just-replaced refresh token is still accepted (a lost answer, then a retry). */
+/** How long a replaced refresh token is accepted even though its replacement is already in use (two tabs). */
 const REFRESH_REUSE_GRACE_MS = 60_000;
+/**
+ * How long a replaced token is still accepted while its replacement has never been used:
+ * the answer carrying it was most likely lost, and the device only holds the old one.
+ */
+const REFRESH_LOST_ANSWER_MS = 24 * 60 * 60 * 1000;
 
 export function createAuthService(context: ApplicationContext) {
   return {
@@ -120,10 +125,11 @@ export function createAuthService(context: ApplicationContext) {
     async refresh(token: string) {
       const now = context.now().toISOString();
       return context.db.transaction(async (transaction) => {
-        // A session just replaced still counts for a moment: the answer carrying its
-        // replacement can be lost (a TV dozing off, a dropped connection), and the
-        // client then retries with the token it still holds.
-        const graceStart = new Date(context.now().getTime() - REFRESH_REUSE_GRACE_MS).toISOString();
+        // A replaced token can still count: the answer carrying its replacement can be
+        // lost (a TV dozing off, a dropped connection), and the client then retries with
+        // the token it still holds.
+        const graceStart = context.now().getTime() - REFRESH_REUSE_GRACE_MS;
+        const lostAnswerStart = new Date(context.now().getTime() - REFRESH_LOST_ANSWER_MS).toISOString();
         const sessionRows = await transaction
           .select()
           .from(refreshSessions)
@@ -131,7 +137,7 @@ export function createAuthService(context: ApplicationContext) {
             and(
               eq(refreshSessions.tokenHash, hashValue(token)),
               // Only a rotation, never a sign-out: a signed-out session has no replacement.
-              or(isNull(refreshSessions.revokedAt), and(gt(refreshSessions.revokedAt, graceStart), isNotNull(refreshSessions.replacedById))),
+              or(isNull(refreshSessions.revokedAt), and(gt(refreshSessions.revokedAt, lostAnswerStart), isNotNull(refreshSessions.replacedById))),
               gt(refreshSessions.expiresAt, now),
             ),
           )
@@ -139,19 +145,23 @@ export function createAuthService(context: ApplicationContext) {
         const session = sessionRows[0];
         if (session === undefined) fail('UNAUTHORIZED', 'Sesi sudah berakhir. Silakan masuk lagi.');
 
+        if (session.revokedAt !== null && session.replacedById !== null && Date.parse(session.revokedAt) <= graceStart) {
+          // Past the grace, only an untouched replacement (not refreshed, not signed out) shows it was never received.
+          const [next] = await transaction.select({ revokedAt: refreshSessions.revokedAt }).from(refreshSessions).where(eq(refreshSessions.id, session.replacedById)).for('update');
+          if (next === undefined || next.revokedAt !== null) fail('UNAUTHORIZED', 'Sesi sudah berakhir. Silakan masuk lagi.');
+        }
+
         const userRows = await transaction.select().from(users).where(eq(users.id, session.userId));
         const user = userRows[0];
         if (user === undefined || !user.isActive) fail('UNAUTHORIZED', 'Akun ini tidak aktif');
 
         const replacement = await createRefreshSession(context, user.id, transaction);
-        // A reuse within the grace keeps the session's first revocation time, so the
-        // grace never stretches by being used.
-        if (session.revokedAt === null) {
-          await transaction
-            .update(refreshSessions)
-            .set({ revokedAt: now, replacedById: replacement.id })
-            .where(eq(refreshSessions.id, session.id));
-        }
+        // A reuse keeps the session's first revocation time, so neither window stretches by
+        // being used; it only points at the newest replacement, the one the device should now hold.
+        await transaction
+          .update(refreshSessions)
+          .set({ revokedAt: session.revokedAt ?? now, replacedById: replacement.id })
+          .where(eq(refreshSessions.id, session.id));
         return {
           ...(await issueAccessToken(context, user)),
           user: publicUser(user),

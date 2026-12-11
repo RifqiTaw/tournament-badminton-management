@@ -12,6 +12,8 @@ export type CommunitiesStatus = 'idle' | 'loading' | 'ready';
 
 interface AuthContextValue {
   status: SessionStatus;
+  /** The server ended the session while the page was open; signing in again is the only way on. */
+  sessionExpired: boolean;
   user: User | null;
   accessToken: string | null;
   api: ApiClient;
@@ -39,6 +41,8 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 /** How long before an access token expires it is renewed. */
 const RENEW_BEFORE_EXPIRY_MS = 60_000;
+/** How soon a renewal that got no answer is tried again. */
+const RENEW_RETRY_MS = 5_000;
 
 let refreshInFlight:Promise<Awaited<ReturnType<typeof refresh>>> | null = null;
 
@@ -135,6 +139,12 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   // True while signed in only on a remembered user (offline): no token yet.
   const offlineRef = useRef(false);
   const [offline, setOffline] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const sessionExpiredRef = useRef(false);
+  const markSessionExpired = useCallback((expired: boolean) => {
+    sessionExpiredRef.current = expired;
+    setSessionExpired(expired);
+  }, []);
   renewRef.current = async () => {
     if (accessTokenRef.current === null && !offlineRef.current) return null;
     try {
@@ -144,6 +154,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
       setUser(session.user);
       setExpiresAt(Date.now() + session.expiresIn * 1000);
       rememberUser(session.user);
+      markSessionExpired(false);
       if (offlineRef.current) {
         offlineRef.current = false;
         setOffline(false);
@@ -151,6 +162,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
       }
       return session.accessToken;
     } catch (error) {
+      if (!offlineRef.current && error instanceof ApiClientError && error.status === 401) markSessionExpired(true);
       // The session really ended while offline: stop pretending it is there.
       if (offlineRef.current && error instanceof ApiClientError && error.status === 401) {
         offlineRef.current = false;
@@ -179,13 +191,23 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   // expired token; also on return to a tab that slept past it.
   useEffect(() => {
     if (expiresAt === null || accessToken === null) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
+    // A renewal with no answer is retried at once: the server may already have replaced
+    // the cookie's token, so waiting until the access token runs out is too late.
     const renewIfDue = () => {
-      if (Date.now() >= expiresAt - RENEW_BEFORE_EXPIRY_MS) void renewRef.current();
+      if (Date.now() < expiresAt - RENEW_BEFORE_EXPIRY_MS || sessionExpiredRef.current) return;
+      void renewRef.current().then((token) => {
+        if (token !== null || !active || sessionExpiredRef.current) return;
+        clearTimeout(timer);
+        timer = setTimeout(renewIfDue, RENEW_RETRY_MS);
+      });
     };
-    const timer = setTimeout(renewIfDue, Math.max(0, expiresAt - RENEW_BEFORE_EXPIRY_MS - Date.now()));
+    timer = setTimeout(renewIfDue, Math.max(0, expiresAt - RENEW_BEFORE_EXPIRY_MS - Date.now()));
     const onVisible = () => { if (document.visibilityState === 'visible') renewIfDue(); };
     document.addEventListener('visibilitychange', onVisible);
     return () => {
+      active = false;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -209,7 +231,8 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     setStatus('authenticated');
     setCommunitiesStatus('idle');
     rememberUser(session.user);
-  }, []);
+    markSessionExpired(false);
+  }, [markSessionExpired]);
 
   useEffect(() => {
     if (initialSession !== undefined) return;
@@ -286,6 +309,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   const logout = useCallback(async () => {
     await logoutRequest(api).catch(() => undefined);
     rememberUser(null);
+    markSessionExpired(false);
     offlineRef.current = false;
     setOffline(false);
     accessTokenRef.current = null;
@@ -296,12 +320,13 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     setAssignments([]);
     setCommunitiesStatus('idle');
     setCurrentCommunityIdState(null);
-  }, [api]);
+  }, [api, markSessionExpired]);
 
   const currentCommunity = useMemo(() => communities.find((community) => community.id === currentCommunityId) ?? null, [communities, currentCommunityId]);
 
   const value = useMemo<AuthContextValue>(() => ({
     status,
+    sessionExpired,
     user,
     accessToken,
     api,
@@ -315,7 +340,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     login,
     register,
     logout,
-  }), [accessToken, api, assignments, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, setCurrentCommunityId, status, user]);
+  }), [accessToken, api, assignments, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, sessionExpired, setCurrentCommunityId, status, user]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

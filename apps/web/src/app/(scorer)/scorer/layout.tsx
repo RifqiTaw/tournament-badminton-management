@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { ScorerServiceWorker } from "@/components/scorer/scorer-service-worker";
+import { SessionExpiredBanner } from "@/components/scorer/session-expired-banner";
 import { ScorerShell } from "@/components/shells/scorer-shell";
 
 // Installable as its own app ("Tambahkan ke layar utama") that opens on /scorer.
@@ -21,6 +22,7 @@ export default function ScorerLayout({ children }: { children: ReactNode }) {
     <>
       <ScorerServiceWorker />
       <ProtectedRoute>
+        <SessionExpiredBanner />
         <ScorerShell>{children}</ScorerShell>
       </ProtectedRoute>
     </>

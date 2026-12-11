@@ -203,11 +203,35 @@ describe('authentication and authorization', () => {
     expect(retried.status).toBe(200);
     expect(retried.headers['set-cookie']).toBeDefined();
 
-    // Past the grace the old token is refused.
-    const sessions = await connection.db.select().from(refreshSessions).where(eq(refreshSessions.userId, user.id));
-    const longAgo = new Date(Date.now() - 120_000).toISOString();
-    for (const session of sessions) if (session.revokedAt !== null) await connection.db.update(refreshSessions).set({ revokedAt: longAgo }).where(eq(refreshSessions.id, session.id));
-    expect((await request(app).post('/api/v1/auth/refresh').set('Cookie', signedIn.cookie)).status).toBe(401);
+    const refreshWith = (cookie: unknown) => request(app).post('/api/v1/auth/refresh').set('Cookie', cookie as string[]);
+    const age = async (milliseconds: number) => {
+      const longAgo = new Date(Date.now() - milliseconds).toISOString();
+      const sessions = await connection.db.select().from(refreshSessions).where(eq(refreshSessions.userId, user.id));
+      for (const session of sessions) if (session.revokedAt !== null) await connection.db.update(refreshSessions).set({ revokedAt: longAgo }).where(eq(refreshSessions.id, session.id));
+    };
+
+    // Past the grace it still works while the replacement was never used (the answer was lost).
+    await age(120_000);
+    const late = await refreshWith(signedIn.cookie);
+    expect(late.status).toBe(200);
+
+    // Once the device has used its replacement, the old token is refused.
+    expect((await refreshWith(late.headers['set-cookie'])).status).toBe(200);
+    await age(120_000);
+    expect((await refreshWith(signedIn.cookie)).status).toBe(401);
+
+    // A day later an unused replacement no longer helps.
+    const stale = await login(user.email, user.password);
+    expect((await refreshWith(stale.cookie)).status).toBe(200);
+    await age(25 * 60 * 60 * 1000);
+    expect((await refreshWith(stale.cookie)).status).toBe(401);
+
+    // Signing out with the replacement ends the old token too.
+    const left = await login(user.email, user.password);
+    const next = await refreshWith(left.cookie);
+    expect((await request(app).post('/api/v1/auth/logout').set('Cookie', next.headers['set-cookie'] as unknown as string[])).status).toBeLessThan(300);
+    await age(120_000);
+    expect((await refreshWith(left.cookie)).status).toBe(401);
 
     // A signed-out session gets no grace at all.
     const other = await login(user.email, user.password);
