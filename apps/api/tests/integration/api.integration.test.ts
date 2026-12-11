@@ -661,7 +661,7 @@ describe('end-to-end competition flow', () => {
     await connection.db.insert(teams).values([{ id: homeTeamId, categoryId, displayName: 'Home' }, { id: awayTeamId, categoryId, displayName: 'Away' }]);
     await connection.db.insert(stages).values({ id: stageId, categoryId, sequence: 1, name: 'Groups', type: 'GROUP' });
     await connection.db.insert(groups).values({ id: groupId, stageId, categoryId, name: 'A', displayOrder: 0 });
-    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId, awayTeamId, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: homeTeamId, homeSetsWon: 2, scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
+    await connection.db.insert(matches).values({ id: matchId, tournamentId, categoryId, stageId, groupId, roundNumber: 1, roundLabel: 'Round 1', matchNumber: 1, homeTeamId, awayTeamId, status: 'COMPLETED', resultType: 'NORMAL', winnerTeamId: homeTeamId, homeSetsWon: 2, completedAt: '2026-01-02T03:04:05.000Z', scoringRulesSnapshot: DEFAULT_EXAMPLE_CONFIGURATION.scoring });
     await connection.db.insert(matchSets).values([
       { id: randomUUID(), matchId, setNumber: 1, homeScore: 21, awayScore: 10, status: 'COMPLETED', winner: 'HOME' },
       { id: randomUUID(), matchId, setNumber: 2, homeScore: 21, awayScore: 12, status: 'COMPLETED', winner: 'HOME' },
@@ -683,6 +683,8 @@ describe('end-to-end competition flow', () => {
       .send({ sets: [{ setNumber: 1, homeScore: 10, awayScore: 21 }, { setNumber: 2, homeScore: 12, awayScore: 21 }], resultType: 'NORMAL', winnerTeamId: awayTeamId, reason: 'Score sheet verified' });
     expect(corrected.status).toBe(200);
     expect(corrected.body.data.winnerTeamId).toBe(awayTeamId);
+    // It ended when it ended: the scoresheet's end time and duration stay.
+    expect(corrected.body.data.completedAt).toBe('2026-01-02T03:04:05.000Z');
   });
 });
 

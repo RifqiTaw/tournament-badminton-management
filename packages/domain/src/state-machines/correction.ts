@@ -182,7 +182,8 @@ function correctToNormal(
     walkoverAgainstTeamId: null,
     retiredTeamId: null,
     sets: rebuilt.value,
-    completedAt: context.clock.now(),
+    // Putting a score right is not a new finish: the match keeps the time it ended.
+    completedAt: match.completedAt ?? context.clock.now(),
   };
 
   return ok(finish(corrected, previousWinnerTeamId));

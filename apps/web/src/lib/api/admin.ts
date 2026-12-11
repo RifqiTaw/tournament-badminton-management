@@ -77,6 +77,7 @@ import {
   type UpdateTeamRequest,
   type UpdateTournamentRequest,
   type UpsertCommunityPlayerProfileRequest,
+  type CorrectMatchRequest,
 } from "@tournament/contracts";
 import { z } from "zod";
 
@@ -747,6 +748,16 @@ export const adminApi = {
         matchSummarySchema,
         { method: "POST", body, headers: idempotentHeaders(), auth: true },
       ),
+    /** Puts right the result of a finished match; the server works out the winner. */
+    correct: async (api: ApiClient, id: string, body: CorrectMatchRequest) =>
+      (
+        await api.request(`/admin/matches/${id}/correct`, adminMatchDetailSchema, {
+          method: "POST",
+          body,
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
     /** "Kosongkan hasil": an imported match back to not played. */
     resetResult: async (api: ApiClient, id: string, reason: string) =>
       (

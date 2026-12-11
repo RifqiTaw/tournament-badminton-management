@@ -15,6 +15,7 @@ import { useState } from "react";
 
 import { RelayPanel } from "@/components/relay-panel";
 import { ReasonAction } from "@/components/admin/confirm-action";
+import { ResultCorrection } from "@/components/admin/result-correction";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { IncidentList } from "@/components/scorer/incident-panel";
@@ -314,7 +315,17 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
           ) : (
           <Card className="min-w-0 overflow-hidden rounded-3xl shadow-sm">
             <CardHeader className="border-b border-slate-100 bg-gradient-to-br from-slate-50 to-white p-5">
-              <CardTitle className="flex items-center gap-2"><ClipboardList aria-hidden="true" className="size-5 text-brand-700" />Skor per gim</CardTitle>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <CardTitle className="flex items-center gap-2"><ClipboardList aria-hidden="true" className="size-5 text-brand-700" />Skor per gim</CardTitle>
+                {match.status === "COMPLETED" && match.resultType === "NORMAL" ? (
+                  <ResultCorrection
+                    match={match}
+                    home={team(match.homeTeamId)}
+                    away={team(match.awayTeamId)}
+                    onCorrected={(updated) => resource.setData({ ...resource.data!, match: updated })}
+                  />
+                ) : null}
+              </div>
             </CardHeader>
             <CardContent className="p-4 sm:p-5">
               {match.sets.length === 0 ? (

@@ -205,4 +205,32 @@ describe('admin match operations', () => {
     expect(await screen.findByText(/Lapangan 1 sudah dipakai pertandingan #3/)).toBeInTheDocument();
     expect(screen.queryByText(/COURT_OCCUPIED/)).not.toBeInTheDocument();
   });
+
+  it('corrects the score of a finished match, refusing one that has no winner', async () => {
+    const finished = {
+      ...match, status: 'COMPLETED' as const, resultType: 'NORMAL' as const, winnerTeamId: 'team-a', homeSetsWon: 2,
+      sets: [1, 2].map((setNumber) => ({ setNumber, homeScore: 21, awayScore: 15, status: 'COMPLETED' as const, winner: 'HOME' as const })),
+    };
+    mockMatchPage({ detail: finished });
+    const correct = vi.spyOn(adminApi.matches, 'correct').mockResolvedValue(finished);
+    renderAsAdmin(<MatchDetailView matchId={match.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Koreksi hasil' }));
+    const save = screen.getByRole('button', { name: 'Simpan koreksi' });
+    fireEvent.change(screen.getByLabelText('Alasan koreksi'), { target: { value: 'Wasit salah ketuk' } });
+    // Nothing changed yet.
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Gim 2 Alpha'), { target: { value: '19' } });
+    expect(screen.getByText('Skor gim 2 belum menentukan pemenang.')).toBeInTheDocument();
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Gim 2 Bravo'), { target: { value: '21' } });
+    fireEvent.change(screen.getByLabelText('Gim 3 Alpha'), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('Gim 3 Bravo'), { target: { value: '21' } });
+    expect(screen.getByText(/pemenang berubah/)).toBeInTheDocument();
+    fireEvent.click(save);
+    await waitFor(() => expect(correct).toHaveBeenCalledWith(expect.anything(), match.id, {
+      sets: [{ setNumber: 1, homeScore: 21, awayScore: 15 }, { setNumber: 2, homeScore: 19, awayScore: 21 }, { setNumber: 3, homeScore: 10, awayScore: 21 }],
+      resultType: 'NORMAL',
+      reason: 'Wasit salah ketuk',
+    }));
+  });
 });
