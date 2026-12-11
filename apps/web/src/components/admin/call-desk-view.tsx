@@ -17,13 +17,13 @@ import { defaultDay, matchDays } from "@/components/admin/results-export";
 import { TournamentPicker } from "@/components/admin/tournament-picker";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
-import { useRealtime } from "@/components/realtime/realtime-provider";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { useCallDesk } from "@/hooks/use-call-desk";
 import { useCallVoice } from "@/hooks/use-call-voice";
 import { adminApi } from "@/lib/api/admin";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
@@ -91,15 +91,11 @@ export function CallDeskView() {
 
 export function Desk({ tournamentId }: { tournamentId: string }) {
   const { api } = useAuth();
-  const realtime = useRealtime();
   const tournament = useAdminResource(
     () => adminApi.tournaments.get(api, tournamentId),
     [api, tournamentId],
   );
-  const desk = useAdminResource(
-    () => adminApi.callDesk.get(api, tournamentId),
-    [api, tournamentId],
-  );
+  const desk = useCallDesk(tournamentId);
   const mutation = useAdminMutation();
   const voice = useCallVoice();
   // `?day=` opens that day; null lets the desk follow the day being played.
@@ -108,30 +104,10 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(() => Date.now());
 
-  // Every change in the tournament can move a court; reload once things settle.
-  const reload = useRef(desk.reload);
-  reload.current = desk.reload;
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const soon = () => {
-      clearTimeout(timer);
-      timer = setTimeout(() => void reload.current(), 600);
-    };
-    const off = realtime.subscribe(
-      { scope: "TOURNAMENT", id: tournamentId },
-      soon,
-    );
-    const offReconnect = realtime.onReconnect(soon);
-    const poll = setInterval(() => void reload.current(), 20_000);
     const clock = setInterval(() => setNow(Date.now()), 30_000);
-    return () => {
-      off();
-      offReconnect();
-      clearTimeout(timer);
-      clearInterval(poll);
-      clearInterval(clock);
-    };
-  }, [realtime, tournamentId]);
+    return () => clearInterval(clock);
+  }, []);
 
   // A court newly calling the referee: a chime, once per call (a repeat call chimes again).
   const heard = useRef<Map<string, string> | null>(null);
@@ -149,7 +125,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.resolveRefereeCall(api, court.id),
       `Panggilan referee ${court.name} ditandai sudah ditangani.`,
     );
-    if (result) await desk.reload();
+    if (result) await desk.refresh();
   }
 
   if (!desk.data)
@@ -208,8 +184,10 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.call(api, match.id, court.id),
       "",
     );
-    // The announcement then shows on that court's card, where it can be read out again.
-    if (result) await desk.reload();
+    if (!result) return;
+    // The announcement shows on that court's card at once, where it can be read out again.
+    desk.place("call", court.id, result);
+    void desk.refresh();
   }
 
   // A court that already has a call takes more as a draft: its phone lists them as coming next.
@@ -218,7 +196,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.queue(api, match.id, court.id),
       `Masuk antrean ${court.name}.`,
     );
-    if (result) await desk.reload();
+    if (!result) return;
+    desk.place("queue", court.id, result);
+    void desk.refresh();
   }
 
   async function unqueue(match: DeskMatch) {
@@ -226,7 +206,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.unqueue(api, match.id),
       "Dikeluarkan dari antrean lapangan.",
     );
-    if (result) await desk.reload();
+    if (!result) return;
+    desk.forget(match.id);
+    await desk.refresh();
   }
 
   async function uncall(match: DeskMatch) {
@@ -234,7 +216,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.uncall(api, match.id),
       "Panggilan dibatalkan.",
     );
-    if (result) await desk.reload();
+    if (!result) return;
+    desk.forget(match.id);
+    await desk.refresh();
   }
 
   async function walkover(match: DeskMatch, absentTeamId: string) {
@@ -242,7 +226,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       () => adminApi.callDesk.walkover(api, match.id, absentTeamId, match.revision),
       "Walkover dicatat.",
     );
-    if (result) await desk.reload();
+    if (result) await desk.refresh();
   }
 
   const blocks: { key: string; matches: CallDesk["queue"] }[] = [];
@@ -693,7 +677,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                               () => adminApi.matches.remove(api, match.id, reason),
                               "Partai dihapus.",
                             );
-                            if (removed) await desk.reload();
+                            if (removed) await desk.refresh();
                           }}
                         />
                       ) : null}

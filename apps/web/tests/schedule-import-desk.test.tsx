@@ -286,7 +286,8 @@ describe('match desk', () => {
     expect(speak.mock.calls[0]![0].text).toContain('Mohon mempersiapkan diri dan menunggu di meja panitia untuk pertandingan berikutnya di Lapangan 2.');
 
     // Lapangan 2 has room: its first lined-up match is called from the court card.
-    expect(screen.getByText('Antrean berikutnya · 1')).toBeInTheDocument();
+    // (This mock server never keeps the line-up above, so the next read takes it off again.)
+    await waitFor(() => expect(screen.getAllByText('Antrean berikutnya · 1')).toHaveLength(1));
     fireEvent.click(screen.getByRole('button', { name: 'Panggil' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith(expect.anything(), 'lined', 'court-2'));
     fireEvent.click(screen.getByRole('button', { name: 'Keluarkan Ayu / Mirna vs Barry / Becky dari antrean Lapangan 2' }));
