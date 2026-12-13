@@ -41,6 +41,11 @@ export function createApplicationContext(
   };
 }
 
+/** See PLATFORM_OWNER_EMAILS: an empty list leaves community creation open. */
+export function mayCreateCommunity(config: ApiConfig, email: string): boolean {
+  return config.PLATFORM_OWNER_EMAILS.length === 0 || config.PLATFORM_OWNER_EMAILS.includes(email.toLowerCase());
+}
+
 export function hashValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }

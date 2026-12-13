@@ -52,6 +52,8 @@ const environmentSchema = z
     PUBLIC_LIVE_MODE: emptyAsUnset(z.preprocess((value) => (typeof value === 'string' ? value.trim().toUpperCase() : value), publicLiveModeSchema).default('NORMAL')),
     /** "true" lets anyone create an account; otherwise only someone holding an invitation can. */
     OPEN_REGISTRATION: emptyAsUnset(z.enum(['true', 'false']).default('false').transform((value) => value === 'true')),
+    /** Comma-separated emails of the accounts that may create communities. Unset lets any account. */
+    PLATFORM_OWNER_EMAILS: z.string().default('').transform((value) => value.split(',').map((email) => email.trim().toLowerCase()).filter((email) => email !== '')),
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

@@ -20,6 +20,7 @@ interface AuthContextValue {
   accessToken: string | null;
   api: ApiClient;
   communities: MyCommunity[];
+  canCreateCommunity: boolean;
   assignments: ScorerAssignment[];
   communitiesStatus: CommunitiesStatus;
   currentCommunityId: string | null;
@@ -232,6 +233,8 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
   }, [accessToken, expiresAt]);
 
   const [communities, setCommunities] = useState<MyCommunity[]>(initialSession?.communities ?? []);
+  // Only hides the button; the server is what refuses.
+  const [canCreateCommunity, setCanCreateCommunity] = useState(initialSession !== undefined);
   const [assignments, setAssignments] = useState<ScorerAssignment[]>(initialSession?.assignments ?? []);
   const [communitiesStatus, setCommunitiesStatus] = useState<CommunitiesStatus>(initialSession !== undefined ? 'ready' : 'idle');
   const [currentCommunityId, setCurrentCommunityIdState] = useState<string | null>(() => {
@@ -302,12 +305,14 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     try {
       const context = await getCurrentUser(api);
       setCommunities(context.communities);
+      setCanCreateCommunity(context.canCreateCommunity !== false);
       setAssignments(context.assignments);
       const stored = readStoredCommunityId(userId);
       const resolved = stored !== null && context.communities.some((community) => community.id === stored) ? stored : (context.communities[0]?.id ?? null);
       setCurrentCommunityIdState(resolved);
     } catch {
       setCommunities([]);
+      setCanCreateCommunity(false);
       setAssignments([]);
       setCurrentCommunityIdState(null);
     } finally {
@@ -368,6 +373,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     accessToken,
     api,
     communities,
+    canCreateCommunity,
     assignments,
     communitiesStatus,
     currentCommunityId,
@@ -377,7 +383,7 @@ export function AuthProvider({ children, initialSession }: { children: ReactNode
     login,
     register,
     logout,
-  }), [accessToken, api, assignments, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, sessionExpired, setCurrentCommunityId, status, user, waitingForServer]);
+  }), [accessToken, api, assignments, canCreateCommunity, communities, communitiesStatus, currentCommunity, currentCommunityId, login, logout, refreshCommunities, register, sessionExpired, setCurrentCommunityId, status, user, waitingForServer]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -6,7 +6,7 @@ import { and, eq } from 'drizzle-orm';
 
 import type { ApplicationContext, Principal } from './context.js';
 import type { CommunityRole } from './tenant-access.js';
-import { hashValue, toIsoString } from './context.js';
+import { hashValue, mayCreateCommunity, toIsoString } from './context.js';
 import { fail } from './errors.js';
 
 function communityDto(row: typeof communities.$inferSelect) {
@@ -30,6 +30,7 @@ export function createCommunityService(context: ApplicationContext) {
   return {
     /** Atomically creates a community and grants its creator OWNER (MC-4). */
     async create(input: CreateCommunityRequest, principal: Principal) {
+      if (!mayCreateCommunity(context.config, principal.email)) fail('FORBIDDEN', 'Komunitas baru hanya bisa dibuat oleh pengelola aplikasi');
       return context.db.transaction(async (transaction) => {
         const rows = await transaction.insert(communities).values({
           id: context.id(),

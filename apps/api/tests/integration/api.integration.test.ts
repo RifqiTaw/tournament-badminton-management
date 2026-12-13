@@ -49,6 +49,7 @@ import { buildXlsx, ORDER_OF_PLAY_HEADER } from '../support/xlsx-fixture.js';
 const connection = createDatabase(testDatabaseUrl());
 const config: ApiConfig = {
   OPEN_REGISTRATION: true,
+  PLATFORM_OWNER_EMAILS: [],
   NODE_ENV: 'test',
   HOST: '127.0.0.1',
   PORT: 3001,
@@ -3900,6 +3901,24 @@ describe('registration by invitation only', () => {
     expect((await register({ invitationToken: 'not-a-real-token' })).status).toBe(403);
     expect((await register({ invitationToken, email: 'someone-else@example.test' })).status).toBe(403);
     expect((await register({ invitationToken })).status).toBe(201);
+  });
+});
+
+describe('community creation reserved for the platform owner', () => {
+  it('refuses other accounts and tells the web who may create', async () => {
+    const owner = await seedMember('OWNER', `platform-${randomUUID()}@example.test`);
+    const other = await seedMember('OWNER', `other-${randomUUID()}@example.test`);
+    app = createApp(createApplicationContext({ ...config, PLATFORM_OWNER_EMAILS: [owner.email.toLowerCase()] }, connection.db, connection));
+    const create = async (account: typeof owner) => {
+      const headers = bearer((await login(account.email, account.password)).token);
+      const me = await request(app).get('/api/v1/auth/me').set(headers);
+      const slug = `new-${randomUUID().slice(0, 8)}`;
+      const created = await request(app).post('/api/v1/communities').set(headers).send({ name: 'Baru', slug });
+      return [me.body.data.canCreateCommunity, created.status];
+    };
+
+    expect(await create(other)).toEqual([false, 403]);
+    expect(await create(owner)).toEqual([true, 201]);
   });
 });
 

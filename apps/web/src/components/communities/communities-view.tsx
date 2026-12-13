@@ -53,6 +53,7 @@ export function CommunitiesView() {
     api,
     user,
     communities,
+    canCreateCommunity,
     communitiesStatus,
     currentCommunityId,
     setCurrentCommunityId,
@@ -98,31 +99,32 @@ export function CommunitiesView() {
             </h1>
             <p className="mt-3 max-w-lg text-sm leading-6 text-slate-300 sm:text-base">
               Semua komunitas tempat Anda bergabung, beserta peran Anda di
-              masing-masing. Masuk ke salah satunya untuk mengelola turnamen,
-              atau buat komunitas baru.
+              masing-masing. Masuk ke salah satunya untuk mengelola turnamen.
             </p>
-            <Dialog open={open} onOpenChange={setOpen}>
-              <DialogTrigger asChild>
-                <Button className="mt-6 h-11 rounded-full bg-accent-400 px-5 font-bold text-slate-950 hover:bg-accent-300">
-                  <Plus className="size-4" />
-                  Buat komunitas
-                </Button>
-              </DialogTrigger>
-              <DialogContent>
-                <DialogHeader>
-                  <DialogTitle>Buat komunitas</DialogTitle>
-                  <DialogDescription>
-                    Anda langsung menjadi pemiliknya.
-                  </DialogDescription>
-                </DialogHeader>
-                <CreateCommunityForm
-                  onCreated={(id) => {
-                    setOpen(false);
-                    switchTo(id);
-                  }}
-                />
-              </DialogContent>
-            </Dialog>
+            {canCreateCommunity && (
+              <Dialog open={open} onOpenChange={setOpen}>
+                <DialogTrigger asChild>
+                  <Button className="mt-6 h-11 rounded-full bg-accent-400 px-5 font-bold text-slate-950 hover:bg-accent-300">
+                    <Plus className="size-4" />
+                    Buat komunitas
+                  </Button>
+                </DialogTrigger>
+                <DialogContent>
+                  <DialogHeader>
+                    <DialogTitle>Buat komunitas</DialogTitle>
+                    <DialogDescription>
+                      Anda langsung menjadi pemiliknya.
+                    </DialogDescription>
+                  </DialogHeader>
+                  <CreateCommunityForm
+                    onCreated={(id) => {
+                      setOpen(false);
+                      switchTo(id);
+                    }}
+                  />
+                </DialogContent>
+              </Dialog>
+            )}
           </div>
           <dl className="grid grid-cols-3 gap-3">
             {stats.map((stat) => (
@@ -241,27 +243,33 @@ export function CommunitiesView() {
               </article>
             );
           })}
-          <button
-            type="button"
-            onClick={() => setOpen(true)}
-            className="group flex min-h-52 cursor-pointer flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-slate-300 bg-white/50 p-5 text-center transition-colors hover:border-brand-400 hover:bg-brand-50/50"
-          >
-            <span className="grid size-12 place-items-center rounded-2xl bg-slate-100 text-slate-500 transition-colors group-hover:bg-brand-600 group-hover:text-white">
-              <Plus className="size-6" />
-            </span>
-            <span>
-              <span className="block font-semibold text-slate-900">
-                {communities.length === 0
-                  ? "Belum ada komunitas"
-                  : "Komunitas baru"}
+          {canCreateCommunity ? (
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              className="group flex min-h-52 cursor-pointer flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed border-slate-300 bg-white/50 p-5 text-center transition-colors hover:border-brand-400 hover:bg-brand-50/50"
+            >
+              <span className="grid size-12 place-items-center rounded-2xl bg-slate-100 text-slate-500 transition-colors group-hover:bg-brand-600 group-hover:text-white">
+                <Plus className="size-6" />
               </span>
-              <span className="mt-1 block text-sm text-slate-500">
-                {communities.length === 0
-                  ? "Buat komunitas pertama Anda untuk mulai mengelola turnamen."
-                  : "Kelola turnamen untuk klub atau acara lain."}
+              <span>
+                <span className="block font-semibold text-slate-900">
+                  {communities.length === 0
+                    ? "Belum ada komunitas"
+                    : "Komunitas baru"}
+                </span>
+                <span className="mt-1 block text-sm text-slate-500">
+                  {communities.length === 0
+                    ? "Buat komunitas pertama Anda untuk mulai mengelola turnamen."
+                    : "Kelola turnamen untuk klub atau acara lain."}
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
+          ) : communities.length === 0 ? (
+            <p className="rounded-3xl border-2 border-dashed border-slate-300 bg-white/50 p-5 text-sm leading-6 text-slate-500">
+              Belum ada komunitas. Minta pengelola aplikasi mengundang alamat email Anda.
+            </p>
+          ) : null}
         </div>
       )}
     </>

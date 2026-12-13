@@ -73,6 +73,8 @@ export type ScorerAssignment = z.infer<typeof scorerAssignmentSchema>;
  */
 export const currentUserSchema = z.object({
   user: userSchema,
+  /** False when the server reserves new communities for its owner. */
+  canCreateCommunity: z.boolean().optional(),
   communities: z.array(myCommunitySchema),
   assignments: z.array(scorerAssignmentSchema),
 });

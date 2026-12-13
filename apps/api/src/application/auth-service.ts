@@ -6,7 +6,7 @@ import { and, eq, gt, isNotNull, isNull, or } from 'drizzle-orm';
 import { SignJWT, jwtVerify } from 'jose';
 
 import type { ApplicationContext, Principal } from './context.js';
-import { hashValue, toIsoString } from './context.js';
+import { hashValue, mayCreateCommunity, toIsoString } from './context.js';
 import { fail } from './errors.js';
 import { hashPassword, verifyPassword } from './passwords.js';
 
@@ -220,6 +220,7 @@ export function createAuthService(context: ApplicationContext) {
       ]);
       return {
         user: publicUser(user),
+        canCreateCommunity: mayCreateCommunity(context.config, user.email),
         communities: memberships.map((membership) => ({
           id: membership.id,
           name: membership.name,
