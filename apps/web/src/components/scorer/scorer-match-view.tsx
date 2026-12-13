@@ -20,6 +20,7 @@ import { IncidentPanel, SuspensionBanner, suspensionOf } from "@/components/scor
 import { OpeningScript } from "@/components/scorer/intro-script";
 import { LiveSet } from "@/components/scorer/live-set";
 import { MatchClock, formatDuration } from "@/components/match-clock";
+import { RallyStrip } from "@/components/scorer/rally-strip";
 import { RefereeCallButton } from "@/components/scorer/referee-call-button";
 import { RestCountdown } from "@/components/scorer/rest-countdown";
 import { ShuttleCounter } from "@/components/scorer/shuttle-counter";
@@ -554,6 +555,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           suspended={suspension !== null}
           tools={refereeCall("min-h-14 w-14")}
         />
+      ) : null}
+
+      {/* The running game as written on the scoresheet; below the buttons, so it never moves them. */}
+      {match.status === "IN_PROGRESS" && activeSet && !lockedElsewhere && !match.relay ? (
+        <RallyStrip match={match} record={sync.record} setNumber={activeSet.setNumber} flipped={flipped} />
       ) : null}
 
       {/* Counted while playing, and still correctable once the match is over (until the desk validates it). */}

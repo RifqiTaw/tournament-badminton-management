@@ -130,6 +130,48 @@ describe('scorer workflow', () => {
     await waitFor(() => expect(sync).toHaveBeenLastCalledWith(expect.anything(), 'match-1', 1, { home: 0, away: 1, serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 0 } }, expect.anything()));
   });
 
+  it('writes the running game under the buttons as on the scoresheet, and can be hidden', async () => {
+    const tap = tapClock();
+    const doubles = {
+      ...liveMatch,
+      context: { ...liveMatch.context, players: { home: ['Alice', 'Anya'], away: ['Bob', 'Bima'] } },
+      sets: [{ ...liveMatch.sets[0]!, homeScore: 0, awayScore: 0 }],
+    };
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(doubles);
+    vi.spyOn(scorerApi, 'setService').mockImplementation(async (_api, _id, _set, state) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, serviceState: state }] }) as never);
+    vi.spyOn(scorerApi, 'syncScore').mockImplementation(async (_api, _id, _set, score) => ({ ...doubles, sets: [{ ...doubles.sets[0]!, homeScore: score.home, awayScore: score.away, serviceState: score.serviceState }] }) as never);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Servis Alice' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Penerima Bob' }));
+    const strip = await screen.findByRole('region', { name: 'Lembar skor gim 1' });
+    expect(within(strip).getByText(/Belum ada poin/)).toBeInTheDocument();
+
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    tap(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    // Alice serves and wins two; Bravo wins the third and Bima, in the left court at 1, serves.
+    // (Blank boxes follow, as on the paper form.)
+    const rows = () => within(screen.getByRole('region', { name: 'Lembar skor gim 1' })).getAllByRole('row').map((row) => [...row.children].slice(0, 6).map((cell) => cell.textContent));
+    await waitFor(() => expect(rows()).toEqual([
+      ['Alice', 'S', '0', '1', '2', ''],
+      ['Anya', '', '', '', '', ''],
+      ['Bob', 'R', '0', '', '', ''],
+      ['Bima', '', '', '', '', '1'],
+    ]));
+
+    fireEvent.click(within(strip).getByRole('button', { name: /Sembunyikan/ }));
+    expect(within(screen.getByRole('region', { name: 'Lembar skor gim 1' })).queryByRole('table')).not.toBeInTheDocument();
+    expect(window.localStorage.getItem('scorer-rally-strip.hidden')).toBe('1');
+  });
+
+  it('says so, without guessing, when the phone did not see the game from 0-0', async () => {
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);
+    renderAsScorer(<ScorerMatchView matchId="match-1" />);
+    const strip = await screen.findByRole('region', { name: 'Lembar skor gim 1' });
+    expect(within(strip).getByText(/tidak terekam lengkap di HP ini/)).toBeInTheDocument();
+    expect(within(strip).queryByRole('table')).not.toBeInTheDocument();
+  });
+
   it('keeps a very long player name inside its service court, whole in the tooltip', async () => {
     const long = 'Muhammad Ridho Kurniawan Prasetyo Wibisono';
     const doubles = {

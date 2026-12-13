@@ -47,6 +47,21 @@ function write(matchId: string, games: Record<string, GameLog>): void {
   else window.localStorage.setItem(PREFIX + matchId, JSON.stringify({ savedAt: Date.now(), games }));
 }
 
+/**
+ * A game's rallies as this phone saw them, in order. Null unless the phone has the game
+ * from 0-0 and its taps add up to the score: never a guess.
+ */
+export function ralliesOf(source: RallySource, setNumber: number): Rally[] | null {
+  const set = source.view.sets.find((candidate) => candidate.setNumber === setNumber);
+  const taps = source.taps[setNumber];
+  if (set === undefined || taps === undefined) return null;
+  const base = source.tapBase?.[setNumber] ?? { home: 0, away: 0 };
+  const home = taps.filter((side) => side === 'HOME').length;
+  if (base.home !== 0 || base.away !== 0 || home !== set.homeScore || taps.length - home !== set.awayScore) return null;
+  const service = source.serviceBefore?.[setNumber] ?? [];
+  return taps.map((side, index): Rally => ({ side, service: service.length === taps.length ? service[index] ?? null : null }));
+}
+
 /** Notes what scoring shows now. True when a finished game is waiting to be sent. */
 export function captureRallies(source: RallySource): boolean {
   try {
@@ -59,16 +74,9 @@ export function captureRallies(source: RallySource): boolean {
       const known = before[key];
       let next: GameLog | undefined = known;
       if (taps !== undefined) {
-        // Only a game this phone has from 0-0, adding up to the score: never a guess.
-        const base = source.tapBase?.[set.setNumber] ?? { home: 0, away: 0 };
-        const home = taps.filter((side) => side === 'HOME').length;
-        const whole = base.home === 0 && base.away === 0 && taps.length > 0 && home === set.homeScore && taps.length - home === set.awayScore;
-        if (!whole) next = undefined;
-        else {
-          const service = source.serviceBefore?.[set.setNumber] ?? [];
-          const rallies = taps.map((side, index): Rally => ({ side, service: service.length === taps.length ? service[index] ?? null : null }));
-          if (known === undefined || JSON.stringify(known.rallies) !== JSON.stringify(rallies)) next = { rallies, ready: false, sent: false };
-        }
+        const rallies = ralliesOf(source, set.setNumber);
+        if (rallies === null || rallies.length === 0) next = undefined;
+        else if (known === undefined || JSON.stringify(known.rallies) !== JSON.stringify(rallies)) next = { rallies, ready: false, sent: false };
       }
       if (next === undefined) continue;
       const over = set.status !== 'IN_PROGRESS' || view.status === 'COMPLETED';
