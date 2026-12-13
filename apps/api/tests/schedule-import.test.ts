@@ -66,6 +66,28 @@ describe('order of play parsing', () => {
     expect(result.warnings).toEqual(['KELAS B - Group 07 #1 muncul lebih dari sekali; yang pertama dipakai.']);
   });
 
+  it('keeps the day and the turn of a match given no time, and never invents a time', () => {
+    const file = buildXlsx([{ name: 'Saturday 12 Dec 2026', rows: [
+      ORDER_OF_PLAY_HEADER,
+      ['Sat 12/12/2026 12:30', 'GVP', '30', 'SF', 'A (X)', 'B (Y)'],
+      ['Sat 12/12/2026  #1', 'TAPI', '15', 'Final', 'C (X)', 'D (Y)'],
+      ['Sat 12/12/2026 #12', 'GDA', '15', 'Final', 'E (X)', 'F (Y)'],
+      ['Sat 12/12/2026', 'TRI', '15', 'Final', 'G (X)', 'H (Y)'],
+      ['', 'TPA', '31', 'Final', 'I (X)', 'J (Y)'],
+    ] }]);
+    const result = parseOrderOfPlay(readXlsx(file), WITA);
+    expect(result.rows.map(({ scheduledAt, scheduledDay, turn }) => ({ scheduledAt, scheduledDay, turn }))).toEqual([
+      { scheduledAt: '2026-12-12T04:30:00.000Z', scheduledDay: null, turn: null },
+      { scheduledAt: null, scheduledDay: '2026-12-12', turn: 1 },
+      { scheduledAt: null, scheduledDay: '2026-12-12', turn: 12 },
+      { scheduledAt: null, scheduledDay: '2026-12-12', turn: null },
+      // Nothing in the cell: the sheet's day alone is not a schedule.
+      { scheduledAt: null, scheduledDay: null, turn: null },
+    ]);
+    expect(result.warnings).toContain('TAPI #15: tanpa jam, diimpor di hari 2026-12-12 giliran #1.');
+    expect(result.warnings).toContain('TRI #15: tanpa jam, diimpor di hari 2026-12-12.');
+  });
+
   it('reads Excel date-time numbers', () => {
     // 46078.375 = 25 Feb 2026 09:00 (days since 30 Dec 1899).
     const file = buildXlsx([{ name: 'Sheet1', rows: [ORDER_OF_PLAY_HEADER, [46078.375, 'TPA', 3, 'R32', 'A (X)', 'B (Y)']] }]);

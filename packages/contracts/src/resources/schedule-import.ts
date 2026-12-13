@@ -90,6 +90,9 @@ export const scheduleImportPlanSchema = z.object({
     round: z.string(),
     roundLabel: z.string(),
     scheduledAt: isoDateTimeSchema.nullable(),
+    /** A day with no time, and its turn ("#1"), when the file gives no time. */
+    scheduledDay: z.string().nullable().optional(),
+    turn: z.number().int().nullable().optional(),
     categoryId: entityIdSchema.nullable(),
     home: z.string().nullable(),
     away: z.string().nullable(),
@@ -113,6 +116,8 @@ export const scheduleImportPlanSchema = z.object({
     nr: positiveIntSchema,
     roundLabel: z.string(),
     scheduledAt: isoDateTimeSchema.nullable(),
+    scheduledDay: z.string().nullable().optional(),
+    turn: z.number().int().nullable().optional(),
     home: z.string().nullable(),
     away: z.string().nullable(),
     /** Already called to a court; deleting it takes the call back. */

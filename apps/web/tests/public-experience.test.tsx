@@ -170,6 +170,39 @@ describe('public tournament experience', () => {
     }
   });
 
+  it('keeps matches without a date in view on the day filter, since they are played today', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-01T03:00:00Z'));
+      const undated: MatchSummary = { ...scheduled, id: 'final-no-date', scheduledAt: null, status: 'IN_PROGRESS' };
+      const nextDay: MatchSummary = { ...scheduled, id: 'next-day', scheduledAt: '2026-10-02T01:00:00Z' };
+      render(<PublicMatches matches={[scheduled, undated, nextDay]} teams={teams} courts={tournament.courts} slug={tournament.slug} timezone="Asia/Makassar" />);
+      expect(screen.getByLabelText('Hari pertandingan')).toHaveValue('2026-10-01');
+      fireEvent.change(screen.getByLabelText('Status pertandingan'), { target: { value: 'IN_PROGRESS' } });
+      expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop())).toEqual(['final-no-date']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts a match given a day but no time on its day, under its turn, after the timed matches', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-10-01T03:00:00Z'));
+      const turn2: MatchSummary = { ...scheduled, id: 'final-2', scheduledAt: null, scheduledDay: '2026-10-01', turn: 2 };
+      const turn1: MatchSummary = { ...scheduled, id: 'final-1', scheduledAt: null, scheduledDay: '2026-10-01', turn: 1 };
+      const nextDay: MatchSummary = { ...scheduled, id: 'next-day', scheduledAt: '2026-10-02T01:00:00Z' };
+      render(<PublicMatches matches={[turn2, nextDay, turn1, scheduled]} teams={teams} courts={tournament.courts} slug={tournament.slug} timezone="Asia/Makassar" />);
+      expect(screen.getByLabelText('Hari pertandingan')).toHaveValue('2026-10-01');
+      expect(screen.getAllByRole('link', { name: 'Detail pertandingan' }).map((link) => link.getAttribute('href')?.split('/').pop())).toEqual([scheduled.id, 'final-1', 'final-2']);
+      expect(screen.getByRole('heading', { name: 'Giliran #1' })).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Giliran #2' })).toBeInTheDocument();
+      expect(screen.queryByText('Belum dijadwalkan')).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('lists the matches of one time by court order, Court 1 first, then those still waiting for a court', () => {
     const courts = [
       { id: 'court-1', name: 'Court 1', displayOrder: 0, status: 'AVAILABLE' as const },

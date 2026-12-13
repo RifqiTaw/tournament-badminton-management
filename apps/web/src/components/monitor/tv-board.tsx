@@ -5,6 +5,7 @@ import { Fragment, memo, useEffect, useState, type CSSProperties, type ReactNode
 
 import { MatchClock } from "@/components/match-clock";
 import { activeGame, gameLabel, markedSide, type BoardScore, type BoardSide } from "@/lib/monitor-board";
+import { turnLabel } from "@/lib/schedule-slot";
 
 export type BoardConnection = "live" | "device" | "down";
 
@@ -61,7 +62,7 @@ function NextLine({ next }: { next: ScorerMatchSummary | null }) {
       <span className="team">{teamName(next, "home")}</span>
       <span className="muted"> vs </span>
       <span className="team">{teamName(next, "away")}</span>
-      {next.scheduledAt ? <span className="muted">{` · ${timeOf(next.scheduledAt)}`}</span> : null}
+      {next.scheduledAt ? <span className="muted">{` · ${timeOf(next.scheduledAt)}`}</span> : turnLabel(next) ? <span className="muted">{` · ${turnLabel(next)}`}</span> : null}
     </>
   );
 }
@@ -180,7 +181,7 @@ export const TvBoard = memo(function TvBoard({
                 <p className="tvb-waiting-label">
                   {next.calledAt ? "Dipanggil" : "Berikutnya"}
                   {next.matchNumber ? ` · #${next.matchNumber}` : ""}
-                  {next.scheduledAt ? ` · ${timeOf(next.scheduledAt)}` : ""}
+                  {next.scheduledAt ? ` · ${timeOf(next.scheduledAt)}` : turnLabel(next) ? ` · ${turnLabel(next)}` : ""}
                 </p>
                 <p className="tvb-waiting-team home">{teamName(next, "home")}</p>
                 <p className="tvb-waiting-vs">vs</p>

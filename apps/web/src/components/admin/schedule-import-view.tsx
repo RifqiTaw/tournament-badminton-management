@@ -424,7 +424,7 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
             <ol className="mt-3 divide-y divide-slate-100 text-sm">
               {plan.matches.map((match) => (
                 <li key={`${match.event}#${match.nr}`} className="grid gap-1 py-2 sm:grid-cols-[4rem_minmax(0,1fr)_auto] sm:items-start sm:gap-3">
-                  <span className="font-semibold tabular-nums text-slate-700">{match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : "–"}</span>
+                  <span className="font-semibold tabular-nums text-slate-700">{match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : match.turn ? `#${match.turn}` : match.scheduledDay ? "Tanpa jam" : "–"}</span>
                   <div className="min-w-0">
                     <p className="text-xs text-slate-500">{match.event} #{match.nr} · {match.roundLabel}</p>
                     <p className="break-words text-slate-900">{match.home ?? "Belum ditentukan"} <span className="text-slate-400">vs</span> {match.away ?? "Belum ditentukan"}</p>
@@ -467,7 +467,7 @@ export function ImportWorkspace({ tournamentId }: { tournamentId: string }) {
                           aria-label={`Hapus ${match.event} #${match.nr}`}
                         />
                         <span className="font-semibold tabular-nums text-slate-700">
-                          {match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : "–"}
+                          {match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : match.turn ? `#${match.turn}` : match.scheduledDay ? "Tanpa jam" : "–"}
                         </span>
                         <span className="min-w-0">
                           <span className="block text-xs text-slate-500">{match.event} #{match.nr} · {match.roundLabel}</span>

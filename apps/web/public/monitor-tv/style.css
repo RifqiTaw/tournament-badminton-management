@@ -171,6 +171,16 @@ a { color: #6ee7b7; }
 .side.home.on .name, .side.home.on .points { background: #f97316; border-color: #f97316; }
 .side.away.on .name, .side.away.on .points { background: #16a34a; border-color: #16a34a; }
 
+/* All courts at once: each cell is a screen-sized board, scaled down by the script. */
+.wallview { position: relative; height: 100%; overflow: hidden; }
+.cell {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  -webkit-transform-origin: 0 0; transform-origin: 0 0;
+  border: 0.3vw solid #374151;
+}
+
 /*
  * The keep-awake video: playing, but not seen (black on black, two pixels in a corner).
  * Not display:none or zero-sized, which some TVs treat as not playing.
@@ -250,10 +260,72 @@ a { color: #6ee7b7; }
 .footer .muted { color: #94a3b8; }
 .footer .team { font-weight: bold; }
 
-/* Sign-in and court list. */
+/*
+ * Sign-in and court list. Unlike the board these can be taller than the screen (several
+ * tournaments, a phone, an on-screen keyboard), so here the page itself scrolls.
+ */
+html.is-menu, html.is-menu body { height: auto; min-height: 100%; overflow: auto; background: #070d18; }
+html.is-menu #monitor-tv { height: auto; }
+.menu {
+  min-height: 100vh;
+  padding: 3vw 6vw 4vw;
+  background: #0a1424;
+  background: -webkit-linear-gradient(top, #14284a, #070d18);
+  background: linear-gradient(to bottom, #14284a, #070d18);
+}
+.menu-head { text-align: center; margin-bottom: 2.4vw; }
+.menu-head h1 { margin: 0 0 0.6vw; font-size: 3.4vw; }
+.menu-head p { margin: 0; font-size: 1.6vw; color: #a9b8cf; }
+.tour {
+  background: #111c31;
+  border: 0.15vw solid #24344f;
+  border-radius: 1.4vw;
+  padding: 1.8vw 1.2vw;
+  margin-bottom: 2vw;
+}
+.tour h2 { margin: 0 1% 1.4vw; font-size: 2.2vw; }
+.tour-empty { margin: 0 1%; font-size: 1.6vw; color: #a9b8cf; }
+.courts {
+  display: block;
+  display: -webkit-flex; display: flex;
+  -webkit-flex-wrap: wrap; flex-wrap: wrap;
+}
+.tile {
+  display: block;
+  width: 23%;
+  margin: 0 1% 1.4vw;
+  padding: 2.4vw 1vw;
+  font-size: 2.6vw;
+  font-weight: bold;
+  text-align: center;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: #ffffff;
+  background: #047857;
+  border: 0.35vw solid #047857;
+  border-radius: 1vw;
+}
+.tile:hover, .tile:focus { background: #10b981; border-color: #ffffff; outline: none; }
+.all {
+  display: block;
+  margin: 0 1%;
+  padding: 1vw;
+  font-size: 1.6vw;
+  text-align: center;
+  text-decoration: none;
+  color: #cbd5e1;
+  border: 0.2vw solid #334155;
+  border-radius: 0.8vw;
+}
+.all:hover, .all:focus { color: #ffffff; border-color: #34d399; outline: none; }
+.menu-empty { text-align: center; font-size: 1.8vw; color: #cbd5e1; }
+.menu-foot { text-align: center; font-size: 1.5vw; }
+.menu-foot a { display: inline-block; margin: 0 1vw; padding: 0.6vw 1vw; border: 0.2vw solid transparent; border-radius: 0.6vw; }
+.menu-foot a:focus { border-color: #34d399; outline: none; }
+
 .panel {
   width: 46vw;
-  margin: 6vh auto 0;
+  margin: 3vh auto 0;
   background: #111827;
   border-radius: 1.2vw;
   padding: 2.4vw;
@@ -272,7 +344,7 @@ a { color: #6ee7b7; }
   color: #ffffff;
 }
 .panel input:focus { border-color: #34d399; outline: none; }
-.panel button, .panel .link {
+.panel button {
   display: block;
   width: 100%;
   margin-top: 1.6vw;
@@ -282,10 +354,27 @@ a { color: #6ee7b7; }
   border-radius: 0.6vw;
   background: #047857;
   color: #ffffff;
-  text-align: center;
-  text-decoration: none;
   font-weight: bold;
 }
-.panel button:focus, .panel .link:focus { background: #10b981; outline: 0.3vw solid #ffffff; }
+.panel button:focus { background: #10b981; outline: 0.3vw solid #ffffff; }
 .panel .error { color: #fca5a5; margin-top: 1vw; }
-.panel .group { margin-top: 2vw; color: #ffffff; font-weight: bold; }
+
+/* Phones (the monitor opened from a court phone): screen-width sizes would be unreadable. */
+@media (max-width: 800px) {
+  .menu { padding: 20px 12px 32px; }
+  .menu-head { margin-bottom: 18px; }
+  .menu-head h1 { font-size: 24px; margin-bottom: 6px; }
+  .menu-head p, .tour-empty, .menu-empty { font-size: 14px; }
+  .tour { padding: 14px 8px; margin-bottom: 14px; border-radius: 14px; border-width: 1px; }
+  .tour h2 { font-size: 17px; margin-bottom: 10px; }
+  .tile { width: 48%; margin-bottom: 8px; padding: 20px 6px; font-size: 17px; border-width: 3px; border-radius: 10px; }
+  .all { padding: 11px; font-size: 14px; border-width: 1px; border-radius: 8px; }
+  .menu-foot { font-size: 14px; }
+  .menu-foot a { padding: 8px 10px; }
+  .panel { width: 100%; margin-top: 0; padding: 18px; font-size: 15px; border-radius: 14px; }
+  .panel h1 { font-size: 21px; margin-bottom: 10px; }
+  .panel p { margin-bottom: 10px; }
+  .panel label { margin: 10px 0 4px; }
+  .panel input { font-size: 16px; padding: 10px; border-width: 1px; border-radius: 8px; }
+  .panel button { font-size: 16px; padding: 12px; margin-top: 16px; border-radius: 8px; }
+}

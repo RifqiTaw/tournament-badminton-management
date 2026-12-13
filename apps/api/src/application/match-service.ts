@@ -110,6 +110,9 @@ export function matchSummary(row: typeof matches.$inferSelect) {
     awayRubbersWon: row.awayRubbersWon,
     externalRef: row.externalRef,
     playOrder: row.playOrder,
+    // A time always wins: a day and turn only stand in for a missing time.
+    scheduledDay: row.scheduledAt === null ? row.scheduledDay : null,
+    turn: row.scheduledAt === null ? row.turn : null,
     calledAt: toIsoStringOrNull(row.calledAt),
     startedAt: toIsoStringOrNull(row.startedAt),
     completedAt: toIsoStringOrNull(row.completedAt),
@@ -721,7 +724,7 @@ export function createMatchService(context: ApplicationContext) {
         ...(query.courtId === undefined ? [] : [eq(matches.courtId, query.courtId)]),
         ...(query.status === undefined ? [] : [eq(matches.status, query.status)]),
         ...(query.round === undefined ? [] : [eq(matches.roundNumber, query.round)]),
-        ...(query.date === undefined ? [] : [sql`${matches.scheduledAt}::date = ${query.date}`]),
+        ...(query.date === undefined ? [] : [sql`(${matches.scheduledAt}::date = ${query.date} or (${matches.scheduledAt} is null and ${matches.scheduledDay} = ${query.date}))`]),
         // Fixtures only (singles matches and ties) unless one tie's rubbers are asked for.
         query.parentMatchId === undefined ? ne(matches.kind, 'RUBBER') : eq(matches.parentMatchId, query.parentMatchId),
       ];
@@ -815,6 +818,8 @@ export function createMatchService(context: ApplicationContext) {
         sql`case when ${matches.status} = 'IN_PROGRESS' then 0 when ${matches.calledAt} is not null then 1 else 2 end`,
         sql`${matches.calledAt} asc nulls last`,
         sql`${matches.scheduledAt} asc nulls last`,
+        sql`${matches.scheduledDay} asc nulls last`,
+        sql`${matches.turn} asc nulls last`,
         sql`${matches.playOrder} asc nulls last`,
         asc(matches.matchNumber),
         asc(matches.rubberNumber),
@@ -835,7 +840,7 @@ export function createMatchService(context: ApplicationContext) {
         context.db.select({ id: courts.id, name: courts.name, status: courts.status, calledAt: courts.refereeCalledAt, reason: courts.refereeCallReason }).from(courts).where(and(eq(courts.tournamentId, tournamentId), isNull(courts.deletedAt))).orderBy(asc(courts.displayOrder), asc(courts.name)),
         context.db.select({ id: tournamentCategories.id, name: tournamentCategories.name, code: tournamentCategories.code }).from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId)),
         context.db.select().from(matches).where(and(eq(matches.tournamentId, tournamentId), inArray(matches.status, ['SCHEDULED', 'READY', 'IN_PROGRESS'])))
-          .orderBy(sql`${matches.scheduledAt} asc nulls last`, sql`${matches.playOrder} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber)),
+          .orderBy(sql`${matches.scheduledAt} asc nulls last`, sql`${matches.scheduledDay} asc nulls last`, sql`${matches.turn} asc nulls last`, sql`${matches.playOrder} asc nulls last`, asc(matches.matchNumber), asc(matches.rubberNumber)),
       ]);
       const teamIds = [...new Set(rows.flatMap((row) => [row.homeTeamId, row.awayTeamId]).filter((id): id is string => id !== null))];
       const teamRows = teamIds.length === 0 ? [] : await context.db.select({ id: teams.id, displayName: teams.displayName }).from(teams).where(inArray(teams.id, teamIds));

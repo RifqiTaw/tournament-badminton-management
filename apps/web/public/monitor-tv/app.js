@@ -5,6 +5,7 @@
  * Array.prototype.find) so it runs where the main app's modern JavaScript does not.
  * It signs in with the same account and API as the app, then polls one court:
  * the court's queue for what plays there, and the live match for its score.
+ * With courtId=all it follows every court of the tournament on one screen.
  *
  * window.MonitorTv exposes the pure parts for tests; set window.MONITOR_TV_NO_START
  * before loading to keep it from starting.
@@ -26,6 +27,12 @@
   var LOGOS_EVERY_MS = 5 * 60 * 1000;
   var LOGOS_RETRY_MS = 30000;
   var MAX_BACKOFF_MS = 15000;
+  // All courts on one screen. The server limits requests per account, and every court
+  // phone and TV may share one: so one live connection for the whole tournament, a short
+  // breath after each batch of changes, and rarer safety-net reads per court.
+  var WALL_GAP_MS = 1000;
+  var WALL_SAFETY_MS = 30000;
+  var WALL_EVERY_MS = 5000;
   var STALE_MS = 60000;
   // Staying up all day on a TV. Off unless the address ends in &awake=1: a silent 1 KB
   // video (16x16, 2 frames a second) keeps some TVs from dozing off, but LG's browser
@@ -68,6 +75,13 @@
     var minutes = Math.floor((total % 3600) / 60);
     var seconds = total % 60;
     return (hours > 0 ? hours + ':' + pad(minutes) : String(minutes)) + ':' + pad(seconds);
+  }
+
+  /** " · 16.30", or " · Giliran #1" for a match given a day but no time; '' when neither. */
+  function whenLabel(match, timeZone) {
+    if (match.scheduledAt) return ' · ' + clockTime(match.scheduledAt, timeZone);
+    if (match.scheduledDay) return ' · ' + (match.turn ? 'Giliran #' + match.turn : 'Jam menyusul');
+    return '';
   }
 
   /** "16.30" in the tournament's time zone where the engine knows it, else the TV's own. */
@@ -210,6 +224,8 @@
   var root;
 
   function render(node) {
+    // The board is exactly one screen and never scrolls; sign-in and the court list may.
+    document.documentElement.className = node.className === 'menu' ? 'is-menu' : '';
     while (root.firstChild) root.removeChild(root.firstChild);
     root.appendChild(node);
   }
@@ -252,32 +268,58 @@
       return false;
     };
     panel.appendChild(form);
-    render(el('div', 'screen').appendChild(panel).parentNode);
+    render(el('div', 'menu').appendChild(panel).parentNode);
     email.focus();
   }
 
   /** Without a court in the address: the courts this account can follow. */
   function showCourts(tournamentId) {
+    // Not a court: the watchdog must not reload it under someone scrolling.
+    mode = 'menu';
     get('/scorer/courts', function (status, data) {
       if (status !== 200 || !data) { showMessage('Daftar lapangan tidak bisa dimuat. Mencoba lagi…'); setTimeout(function () { showCourts(tournamentId); }, 5000); return; }
-      var panel = el('div', 'panel');
-      panel.appendChild(el('h1', null, 'Pilih lapangan'));
+      var menu = el('div', 'menu');
+      var head = el('div', 'menu-head');
+      head.appendChild(el('h1', null, 'Monitor lapangan'));
+      head.appendChild(el('p', null, 'Pilih lapangan yang akan ditampilkan di layar ini.'));
+      menu.appendChild(head);
       var any = false;
       for (var i = 0; i < data.data.length; i += 1) {
         var tournament = data.data[i];
         if (tournamentId && tournament.id !== tournamentId) continue;
-        panel.appendChild(el('p', 'group', tournament.name));
+        var card = el('div', 'tour');
+        card.appendChild(el('h2', null, tournament.name));
+        var tiles = el('div', 'courts');
         for (var j = 0; j < tournament.courts.length; j += 1) {
           var court = tournament.courts[j];
-          var link = el('a', 'link', court.name);
+          var link = el('a', 'tile', court.name);
           link.href = '/monitor/tv?tournamentId=' + encodeURIComponent(tournament.id) + '&courtId=' + encodeURIComponent(court.id);
-          panel.appendChild(link);
+          tiles.appendChild(link);
           any = true;
         }
+        if (tournament.courts.length) {
+          card.appendChild(tiles);
+          var all = el('a', 'all', 'Semua lapangan dalam satu layar');
+          all.href = '/monitor/tv?tournamentId=' + encodeURIComponent(tournament.id) + '&courtId=all';
+          card.appendChild(all);
+        } else {
+          card.appendChild(el('p', 'tour-empty', 'Belum ada lapangan.'));
+        }
+        menu.appendChild(card);
       }
-      if (!any) panel.appendChild(el('p', null, 'Akun ini belum punya lapangan yang bisa dipantau.'));
-      render(el('div', 'screen').appendChild(panel).parentNode);
-      var firstLink = panel.getElementsByTagName('a')[0];
+      if (!any) menu.appendChild(el('p', 'menu-empty', 'Akun ini belum punya lapangan yang bisa dipantau.'));
+      var foot = el('div', 'menu-foot');
+      if (tournamentId) {
+        var every = el('a', null, 'Semua turnamen');
+        every.href = '/monitor/tv';
+        foot.appendChild(every);
+      }
+      var modern = el('a', null, 'Buka versi modern');
+      modern.href = '/monitor/modern';
+      foot.appendChild(modern);
+      menu.appendChild(foot);
+      render(menu);
+      var firstLink = menu.getElementsByTagName('a')[0];
       if (firstLink) firstLink.focus();
     });
   }
@@ -305,6 +347,7 @@
       if (jobs.hasOwnProperty(job) && jobs[job]) { clearTimeout(jobs[job]); jobs[job] = null; }
     }
     busy.queue = busy.score = again.queue = again.score = false;
+    wall = null;
   }
 
   function schedule(job, fn, ms) {
@@ -480,7 +523,9 @@
       img.onload = function () {
         picture.img = img;
         picture.ratio = img.naturalWidth / img.naturalHeight || 1;
-        if (mode === 'court' && state.queue !== null && !boardModel(state.queue, state.detail).shown) draw();
+        if (mode !== 'court') return;
+        if (wall) drawWall();
+        else if (state.queue !== null && !boardModel(state.queue, state.detail).shown) draw();
       };
       img.src = data.data.dataUrl;
     });
@@ -543,7 +588,7 @@
     if (logos) board.appendChild(logos);
     if (state.tournamentName) board.appendChild(el('p', coming ? 'idle-tournament' : 'idle-tournament big', state.tournamentName));
     if (coming) {
-      board.appendChild(el('p', coming.calledAt ? 'waiting-label called' : 'waiting-label', courtName + ' · ' + (coming.calledAt ? 'Dipanggil' : 'Berikutnya') + (coming.matchNumber ? ' · #' + coming.matchNumber : '') + (coming.scheduledAt ? ' · ' + clockTime(coming.scheduledAt, state.timeZone) : '')));
+      board.appendChild(el('p', coming.calledAt ? 'waiting-label called' : 'waiting-label', courtName + ' · ' + (coming.calledAt ? 'Dipanggil' : 'Berikutnya') + (coming.matchNumber ? ' · #' + coming.matchNumber : '') + whenLabel(coming, state.timeZone)));
       board.appendChild(el('p', 'waiting-team home', coming.context.homeTeam ? coming.context.homeTeam.displayName : 'Belum ditentukan'));
       board.appendChild(el('p', 'waiting-vs', 'vs'));
       board.appendChild(el('p', 'waiting-team away', coming.context.awayTeam ? coming.context.awayTeam.displayName : 'Belum ditentukan'));
@@ -560,11 +605,17 @@
     var model = boardModel(state.queue, state.detail);
     var shown = model.shown;
     if (!shown) { drawWaiting(model.next); return; }
+    render(matchScreen(state, model));
+  }
+
+  /** One court's match, from its view: the court's name, last score time and failed reads. */
+  function matchScreen(view, model) {
+    var shown = model.shown;
     var screen = el('div', 'screen');
 
     // Header.
     var header = el('div', 'header');
-    var courtName = state.courtName || (shown && shown.context.court && shown.context.court.name) || (model.next && model.next.context.court && model.next.context.court.name) || 'Lapangan';
+    var courtName = view.courtName || (shown && shown.context.court && shown.context.court.name) || (model.next && model.next.context.court && model.next.context.court.name) || 'Lapangan';
     // The court, big; then only the match clock and the connection.
     header.appendChild(el('span', 'court', courtName));
     header.appendChild(el('span', 'info'));
@@ -573,7 +624,7 @@
       var end = shown.completedAt ? Date.parse(shown.completedAt) : Date.now() + clockSkew;
       header.appendChild(el('span', 'clock', duration(end - Date.parse(shown.startedAt))));
     }
-    header.appendChild(el('span', state.failures > 0 ? 'conn bad' : 'conn', state.failures > 0 ? 'Gangguan koneksi, mencoba lagi…' : 'Tersambung'));
+    header.appendChild(el('span', view.failures > 0 ? 'conn bad' : 'conn', view.failures > 0 ? 'Gangguan koneksi, mencoba lagi…' : 'Tersambung'));
     screen.appendChild(header);
 
     // Board.
@@ -610,8 +661,8 @@
         row.appendChild(el('div', 'points', active ? (side === 'home' ? active.homeScore : active.awayScore) : 0));
         board.appendChild(row);
       }
-      if (!finished && state.lastUpdate && Date.now() - state.lastUpdate > STALE_MS) {
-        board.appendChild(el('p', 'stale', 'Skor terakhir masuk ' + Math.round((Date.now() - state.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'));
+      if (!finished && view.lastUpdate && Date.now() - view.lastUpdate > STALE_MS) {
+        board.appendChild(el('p', 'stale', 'Skor terakhir masuk ' + Math.round((Date.now() - view.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'));
       }
     } else {
       board.appendChild(el('p', 'empty', 'Memuat skor…'));
@@ -626,12 +677,12 @@
       footer.appendChild(el('span', 'team', next.context.homeTeam ? next.context.homeTeam.displayName : 'Belum ditentukan'));
       footer.appendChild(el('span', 'muted', ' vs '));
       footer.appendChild(el('span', 'team', next.context.awayTeam ? next.context.awayTeam.displayName : 'Belum ditentukan'));
-      if (next.scheduledAt) footer.appendChild(el('span', 'muted', ' · ' + clockTime(next.scheduledAt, state.timeZone)));
+      if (whenLabel(next, state.timeZone)) footer.appendChild(el('span', 'muted', whenLabel(next, state.timeZone)));
     } else {
       footer.appendChild(el('span', 'muted', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
     }
     screen.appendChild(footer);
-    render(screen);
+    return screen;
   }
 
   /** The court's name and the tournament's time zone, for the header and the footer. */
@@ -657,6 +708,7 @@
     if (!state.courtId || !state.tournamentId) { showCourts(state.tournamentId); return; }
     state.cursor = null;
     state.live = false;
+    if (state.courtId === 'all') { startWall(); return; }
     showMessage('Menyambungkan ke lapangan…');
     loadCourtInfo();
     pollLogos();
@@ -667,10 +719,188 @@
     schedule('tick', tick, 1000);
   }
 
+  // ----------------------------------------------------- every court at once
+  // null unless all courts are on screen; then one entry per court of the tournament.
+  var wall = null;
+
+  function startWall() {
+    wall = [];
+    state.courtName = 'Semua lapangan';
+    state.failures = 0;
+    state.pulseFailures = 0;
+    showMessage('Menyambungkan ke lapangan…');
+    pollLogos();
+    loadWall();
+  }
+
+  function loadWall() {
+    var run = generation;
+    get('/scorer/courts', function (status, data) {
+      if (run !== generation) return;
+      if (status !== 200 || !data) { schedule('wall', loadWall, WALL_EVERY_MS); return; }
+      var tournament = first(data.data, function (item) { return item.id === state.tournamentId; });
+      if (!tournament) { showMessage('Turnamen ini tidak tersedia untuk akun ini.'); schedule('wall', loadWall, WALL_SAFETY_MS); return; }
+      state.tournamentName = tournament.name;
+      state.timeZone = tournament.timezone || state.timeZone;
+      for (var i = 0; i < tournament.courts.length; i += 1) {
+        var court = tournament.courts[i];
+        wall.push({ courtId: court.id, courtName: court.name, queue: null, detail: null, shownId: null, lastUpdate: null, failures: 0, busy: {}, again: {} });
+      }
+      for (var j = 0; j < wall.length; j += 1) readCourt(wall[j]);
+      wallPulse();
+      var tick = function () {
+        if (first(wall, function (entry) { return entry.shownId; })) drawWall();
+        schedule('tick', tick, 1000);
+      };
+      schedule('tick', tick, 1000);
+    });
+  }
+
+  function readCourt(court) {
+    if (court.busy.queue) { court.again.queue = true; return; }
+    court.busy.queue = true;
+    var run = generation;
+    get('/scorer/tournaments/' + encodeURIComponent(state.tournamentId) + '/courts/' + encodeURIComponent(court.courtId) + '/queue', function (status, data) {
+      if (run !== generation) return;
+      court.busy.queue = false;
+      if (status === 200 && data && data.data) {
+        court.queue = data.data;
+        court.failures = 0;
+        var shownId = boardModel(court.queue, court.detail).shownId;
+        if (shownId !== court.shownId) {
+          court.shownId = shownId;
+          if (shownId) readMatch(court);
+        }
+      } else {
+        court.failures += 1;
+      }
+      drawWall();
+      if (court.again.queue) { court.again.queue = false; readCourt(court); return; }
+      schedule('queue:' + court.courtId, function () { readCourt(court); }, state.live ? WALL_SAFETY_MS : WALL_EVERY_MS);
+    });
+  }
+
+  function readMatch(court) {
+    var id = court.shownId;
+    if (!id) return;
+    if (court.busy.match) { court.again.match = true; return; }
+    court.busy.match = true;
+    var run = generation;
+    get('/scorer/matches/' + encodeURIComponent(id), function (status, data) {
+      if (run !== generation) return;
+      court.busy.match = false;
+      if (status === 200 && data && data.data && data.data.id === court.shownId) {
+        var match = data.data;
+        if (!court.detail || court.detail.id !== match.id || match.revision >= court.detail.revision) court.detail = match;
+        court.lastUpdate = Date.now();
+        drawWall();
+      }
+      if (court.again.match) { court.again.match = false; readMatch(court); return; }
+      if (court.shownId === id && !(court.detail && court.detail.id === id && court.detail.status === 'COMPLETED')) {
+        schedule('match:' + court.courtId, function () { readMatch(court); }, state.live ? WALL_SAFETY_MS : WALL_EVERY_MS);
+      }
+    });
+  }
+
+  function readWall() {
+    for (var i = 0; i < wall.length; i += 1) { readCourt(wall[i]); readMatch(wall[i]); }
+  }
+
+  /** Acts on changes anywhere in the tournament: the court or courts each one concerns. */
+  function onWallEvents(events) {
+    var redraw = false;
+    for (var i = 0; i < events.length; i += 1) {
+      var event = events[i];
+      if (event.type !== 'match.changed') {
+        if (event.type === 'tournament.changed') pollLogos();
+        for (var a = 0; a < wall.length; a += 1) readCourt(wall[a]);
+        continue;
+      }
+      var score = event.score;
+      for (var j = 0; j < wall.length; j += 1) {
+        var court = wall[j];
+        if (court.shownId === event.matchId) {
+          var shown = court.detail && court.detail.id === event.matchId ? court.detail : null;
+          if (!shown || !score) { readMatch(court); continue; }
+          if (event.revision > shown.revision) {
+            applyScore(shown, event.revision, score);
+            court.lastUpdate = Date.now();
+            redraw = true;
+          }
+          if (score.status !== 'IN_PROGRESS' || score.courtId !== court.courtId) readCourt(court);
+        } else if (!score || score.courtId === court.courtId || (court.queue && first(court.queue, function (match) { return match.id === event.matchId; }))) {
+          readCourt(court);
+        }
+      }
+    }
+    if (redraw) drawWall();
+  }
+
+  function wallPulse() {
+    var run = generation;
+    var path = '/realtime/pulse?tournamentId=' + encodeURIComponent(state.tournamentId);
+    if (state.cursor) path += '&after=' + state.cursor.seq + '&boot=' + encodeURIComponent(state.cursor.boot) + '&wait=' + PULSE_WAIT_S;
+    get(path, function (status, data) {
+      if (run !== generation) return;
+      var wasLive = state.live;
+      if (status === 200 && data && data.data) {
+        var answer = data.data;
+        var events = answer.events || [];
+        state.cursor = { boot: answer.boot, seq: answer.seq };
+        state.live = true;
+        state.pulseFailures = 0;
+        if (answer.reset) { readWall(); pollLogos(); }
+        else onWallEvents(events);
+        schedule('pulse', wallPulse, events.length ? WALL_GAP_MS : 0);
+        return;
+      }
+      // No live updates for now: read every court quickly until they come back.
+      state.live = false;
+      state.pulseFailures += 1;
+      if (wasLive) readWall();
+      schedule('pulse', wallPulse, Math.min(30000, 2000 * Math.pow(2, Math.min(state.pulseFailures, 4))));
+    }, PULSE_TIMEOUT_MS);
+  }
+
+  /**
+   * The courts with a match on, side by side. Each cell is a whole screen-sized board
+   * scaled down, so it looks exactly like the single court's and needs no sizes of its own.
+   */
+  function drawWall() {
+    var playing = [];
+    var loading = wall.length === 0;
+    for (var i = 0; i < wall.length; i += 1) {
+      if (wall[i].queue === null) { loading = true; continue; }
+      var model = boardModel(wall[i].queue, wall[i].detail);
+      if (model.shown) playing.push({ court: wall[i], model: model });
+    }
+    if (!playing.length) {
+      if (loading) { showMessage('Menyambungkan ke lapangan…'); return; }
+      state.failures = first(wall, function (entry) { return entry.failures > 0; }) ? 1 : 0;
+      drawWaiting(null);
+      return;
+    }
+    var columns = Math.ceil(Math.sqrt(playing.length));
+    var rows = Math.ceil(playing.length / columns);
+    var scale = 1 / Math.max(columns, rows);
+    var view = el('div', 'wallview');
+    for (var j = 0; j < playing.length; j += 1) {
+      var cell = el('div', 'cell');
+      // The grid as a whole sits in the middle of the screen.
+      cell.style.left = ((1 - columns * scale) * 50 + (j % columns) * scale * 100) + '%';
+      cell.style.top = ((1 - rows * scale) * 50 + Math.floor(j / columns) * scale * 100) + '%';
+      cell.style.webkitTransform = 'scale(' + scale + ')';
+      cell.style.transform = 'scale(' + scale + ')';
+      cell.appendChild(matchScreen(playing[j].court, playing[j].model));
+      view.appendChild(cell);
+    }
+    render(view);
+  }
+
   window.MonitorTv = { boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
 
   // ------------------------------------------------------- awake all day
-  var mode = 'boot'; // 'boot', 'login' or 'court'
+  var mode = 'boot'; // 'boot', 'login', 'menu' or 'court'
   var lastBeat = Date.now();
   var awakeVideo = null;
   var wakeLock = null;

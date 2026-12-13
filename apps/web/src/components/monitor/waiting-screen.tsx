@@ -1,6 +1,7 @@
 import type { ScorerMatchSummary } from "@tournament/contracts";
 
 import type { WaitingScreenInfo } from "@/hooks/use-waiting-screen";
+import { turnLabel } from "@/lib/schedule-slot";
 
 /**
  * A court with no match on: the tournament's logos, and the match to come, large. Dark,
@@ -28,7 +29,7 @@ export function WaitingScreen({
               hour: "2-digit",
               minute: "2-digit",
             })
-          : null,
+          : turnLabel(next),
       ]
         .filter(Boolean)
         .join(" · ")

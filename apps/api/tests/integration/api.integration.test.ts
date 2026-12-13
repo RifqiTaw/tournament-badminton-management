@@ -3299,6 +3299,34 @@ describe('order of play import and match desk', () => {
     expect(new Date(after.find((row) => row.id === rows[0]!.id)!.scheduledAt!).toISOString()).toBe('2026-11-13T00:00:00.000Z');
   });
 
+  it('imports a match given a day and a turn but no time, without inventing a time, and takes a time given later', async () => {
+    const { headers, preview, commit, imported } = await fixture();
+    const header = [ROW_TITLE[0]!, ROW_TITLE[1]!, ['Time', 'Event', 'Round', 'Team 1', 'Team 2']];
+    const happy = 'Kadek Aurelia Erna+Komang Wijaya (PB HAPPY)';
+    const shuttle = 'Eko Julian Danang Setiawan+I Made Sura Pratama (ShuttleX)';
+    const file = (time: string) => buildXlsx([{ name: 'Matches', rows: [...header, [time, 'KELAS B', 'Final', happy, shuttle]] }]).toString('base64');
+
+    const first = await preview({ fileBase64: file('Sat 12/12/2026 #2') });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.data.matches[0]).toMatchObject({ scheduledAt: null, scheduledDay: '2026-12-12', turn: 2, action: 'CREATE' });
+    expect(first.body.data.warnings).toContain('KELAS B #1: tanpa jam, diimpor di hari 2026-12-12 giliran #2.');
+    expect((await commit({ fileBase64: file('Sat 12/12/2026 #2') })).status).toBe(200);
+    const [final] = await imported();
+    expect(final).toMatchObject({ scheduledAt: null, scheduledDay: '2026-12-12', turn: 2 });
+    const detail = await request(app).get(`/api/v1/admin/matches/${final!.id}`).set(headers);
+    expect(detail.body.data).toMatchObject({ scheduledAt: null, scheduledDay: '2026-12-12', turn: 2 });
+
+    // Another turn is a change; the same file again is not.
+    expect((await preview({ fileBase64: file('Sat 12/12/2026 #2') })).body.data.summary).toMatchObject({ unchanged: 1, update: 0 });
+    const moved = await preview({ fileBase64: file('Sat 12/12/2026 #3') });
+    expect(moved.body.data.matches[0].changes).toContain('Hari atau giliran berubah');
+
+    // A time given later wins: the day and turn are no longer shown.
+    expect((await commit({ fileBase64: file('Sat 12/12/2026 13:00') })).status).toBe(200);
+    const timed = await request(app).get(`/api/v1/admin/matches/${final!.id}`).set(headers);
+    expect(timed.body.data).toMatchObject({ scheduledAt: '2026-12-12T05:00:00.000Z', scheduledDay: null, turn: null });
+  });
+
   it('imports an undecided knockout slot ("A or B") with no team, then fills that same match when a later file names the pair', async () => {
     const { teamIds, preview, commit, imported } = await fixture();
     const header = [ROW_TITLE[0]!, ROW_TITLE[1]!, ['Time', 'Event', 'Round', 'Team 1', 'Team 2']];

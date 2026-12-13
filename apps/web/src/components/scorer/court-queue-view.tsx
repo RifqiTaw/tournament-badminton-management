@@ -43,6 +43,7 @@ import {
   type ScorerCourtChoice,
 } from "@/lib/api/scorer";
 import { rubberTitle } from "@/lib/team-tie";
+import { turnLabel } from "@/lib/schedule-slot";
 
 /**
  * The court phone's home screen. The phone is set up once for one court; from then on
@@ -125,7 +126,7 @@ function CourtPicker({
           sesuai jadwal.
         </p>
         <Button asChild variant="outline" className="mt-4 rounded-xl bg-white">
-          <a href="/monitor" target="_blank" rel="noopener">
+          <a href="/monitor/tv" target="_blank" rel="noopener">
             <MonitorPlay aria-hidden="true" className="size-4" />
             Buka monitor skor
           </a>
@@ -253,7 +254,7 @@ function CourtQueue({
           </Button>
           {/* Choose one court or all courts without selecting the tournament again. */}
           <Button asChild variant="outline" className="rounded-xl bg-white px-3 sm:px-4" title="Buka monitor skor">
-            <a href={`/monitor?tournamentId=${tournament.id}&view=choose`} target="_blank" rel="noopener">
+            <a href={`/monitor/tv?tournamentId=${tournament.id}`} target="_blank" rel="noopener">
               <MonitorPlay aria-hidden="true" className="size-4" />
               <span className="sr-only sm:not-sr-only">Buka monitor skor</span>
             </a>
@@ -305,12 +306,12 @@ function CourtQueue({
                   "Pertandingan berikutnya"
                 )}
               </Badge>
-              <span className={`items-center gap-1 text-sm font-semibold tabular-nums text-slate-700 ${current.scheduledAt ? "flex" : "hidden sm:flex"}`}>
+              <span className={`items-center gap-1 text-sm font-semibold tabular-nums text-slate-700 ${current.scheduledAt || turnLabel(current) ? "flex" : "hidden sm:flex"}`}>
                 <CalendarClock
                   aria-hidden="true"
                   className="size-4 text-brand-700"
                 />
-                {timeOf(current.scheduledAt)}
+                {turnLabel(current) ?? timeOf(current.scheduledAt)}
               </span>
             </div>
             {/* One line for what is being played: category, then round. */}
@@ -389,7 +390,7 @@ function CourtQueue({
                 className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-3 p-3 text-sm"
               >
                 <span className="w-14 font-bold tabular-nums text-slate-900">
-                  {timeOf(match.scheduledAt).replace(
+                  {(turnLabel(match)?.replace("Giliran ", "") ?? timeOf(match.scheduledAt)).replace(
                     "Jam belum ditentukan",
                     "–",
                   )}

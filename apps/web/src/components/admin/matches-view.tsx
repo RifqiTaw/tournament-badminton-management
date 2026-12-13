@@ -44,6 +44,7 @@ import type { ApiClient } from "@/lib/api/client";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
 import { isTie, scoreOf } from "@/lib/team-tie";
+import { compareSchedule, playDay, turnLabel } from "@/lib/schedule-slot";
 
 /** Rows per page of the match table. */
 const PAGE_SIZE = 25;
@@ -124,9 +125,9 @@ export function MatchesView() {
     (match) =>
       (!shownCategory || match.categoryId === shownCategory) &&
       (day === ALL_DAYS ||
-        (day === UNSCHEDULED ? match.scheduledAt === null : match.scheduledAt !== null && dayKeyOf(match.scheduledAt, timeZone) === day)),
+        (day === UNSCHEDULED ? playDay(match, timeZone) === null : playDay(match, timeZone) === day)),
   );
-  const unscheduled = (resource.data?.matches ?? []).some((match) => match.scheduledAt === null);
+  const unscheduled = (resource.data?.matches ?? []).some((match) => playDay(match, timeZone) === null);
   const subscription =
     categoryId === undefined
       ? tournamentId === undefined
@@ -296,7 +297,7 @@ function MatchTable({
   );
   const sorted = [...matches].sort(
     (a, b) =>
-      (a.scheduledAt ?? "9999").localeCompare(b.scheduledAt ?? "9999") ||
+      compareSchedule(a, b, timeZone) ||
       (categoryOrder.get(a.categoryId) ?? 999) -
         (categoryOrder.get(b.categoryId) ?? 999) ||
       (a.matchNumber ?? 0) - (b.matchNumber ?? 0),
@@ -432,6 +433,19 @@ function MatchTable({
                           className="size-3.5 shrink-0 text-slate-400"
                         />
                         {timeOf(match.scheduledAt, timeZone)} {zoneLabel(timeZone)}
+                      </p>
+                    </div>
+                  ) : turnLabel(match) ? (
+                    <div className="space-y-1.5">
+                      {showDate ? (
+                        <p className="flex items-center gap-2 text-xs text-slate-500">
+                          <CalendarDays aria-hidden="true" className="size-3.5 shrink-0" />
+                          {longDay(match.scheduledDay!)}
+                        </p>
+                      ) : null}
+                      <p className="flex items-center gap-2 font-semibold text-slate-900">
+                        <Clock3 aria-hidden="true" className="size-3.5 shrink-0 text-slate-400" />
+                        {turnLabel(match)}
                       </p>
                     </div>
                   ) : (

@@ -24,6 +24,11 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  // The TV version is the monitor: it runs on every screen, so an operator setting one up
+  // lands on it straight away. The React monitor is one step aside, at /monitor/modern.
+  async redirects() {
+    return [{ source: '/monitor', destination: '/monitor/tv', permanent: false }];
+  },
   async rewrites() {
     return [{ source: '/api/v1/:path*', destination: `${apiOrigin}/api/v1/:path*` }];
   },

@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { EmptyState } from "@/components/ui/states";
+import { compareSchedule, turnLabel, type Slotted } from "@/lib/schedule-slot";
 
 const normalize = (value: string) =>
   value
@@ -95,6 +96,8 @@ export function PublicMatchFilters({
     categoryId?: string;
     status?: keyof typeof matchStatusLabel;
     scheduledAt?: string | null;
+    scheduledDay?: string | null;
+    turn?: number | null;
     home?: string;
     away?: string;
     score?: string | null;
@@ -147,8 +150,10 @@ export function PublicMatchFilters({
           day: "2-digit",
         }).format(new Date(value))
       : "unscheduled";
+  // A day given without a time still puts the match on that day.
+  const dayOf = (entry: Slotted) => (entry.scheduledAt ? dayKey(entry.scheduledAt) : (entry.scheduledDay ?? "unscheduled"));
   const days = [
-    ...new Set(entries.map((entry) => dayKey(entry.scheduledAt))),
+    ...new Set(entries.map(dayOf)),
   ].sort((a, b) =>
     a === "unscheduled" ? 1 : b === "unscheduled" ? -1 : a.localeCompare(b),
   );
@@ -205,7 +210,9 @@ export function PublicMatchFilters({
         : entry.status === shownStatus);
     return matchesStatus &&
       (shownCategory === "all" || entry.categoryId === shownCategory) &&
-      (shownDay === "all" || dayKey(entry.scheduledAt) === shownDay) &&
+      // A match with no date has nothing to rule it out of today: finals are often called
+      // to a court on the day without ever having been given a time.
+      (shownDay === "all" || dayOf(entry) === shownDay || dayOf(entry) === "unscheduled") &&
       words.every((word) => normalize(entry.search).includes(word))
       ? [entry]
       : [];
@@ -343,19 +350,21 @@ export function PublicMatchFilters({
       {visible.length ? (
         days.map((key) => {
           const rows = visible.filter(
-            (entry) => dayKey(entry.scheduledAt) === key,
+            (entry) => dayOf(entry) === key,
           );
           if (!rows.length) return null;
-          const timeLabel = (value?: string | null) =>
-            value && Number.isFinite(Date.parse(value))
-              ? new Date(value).toLocaleTimeString("id-ID", {
+          // A time, or the turn of a match given a day but no time ("Giliran #1").
+          const timeLabel = (entry: Slotted) =>
+            entry.scheduledAt && Number.isFinite(Date.parse(entry.scheduledAt))
+              ? new Date(entry.scheduledAt).toLocaleTimeString("id-ID", {
                   hour: "2-digit",
                   minute: "2-digit",
                   timeZone: timezone,
                 })
-              : "Belum dijadwalkan";
+              : (turnLabel(entry) ?? "Belum dijadwalkan");
+          const ordered = [...rows].sort((a, b) => compareSchedule(a, b, timezone));
           const times = [
-            ...new Set(rows.map((entry) => timeLabel(entry.scheduledAt))),
+            ...new Set(ordered.map(timeLabel)),
           ];
           return (
             <section key={key} aria-label={dayLabel(key)} className="space-y-5">
@@ -369,20 +378,19 @@ export function PublicMatchFilters({
               </div>
               <div className="space-y-7">
                 {times.map((time) => {
-                  const matches = byCourt(rows.filter(
-                    (entry) => timeLabel(entry.scheduledAt) === time,
+                  const matches = byCourt(ordered.filter(
+                    (entry) => timeLabel(entry) === time,
                   ));
+                  const clock = /^\d/.test(time);
                   return (
                     <section
                       key={time}
-                      aria-label={"Pukul " + time}
+                      aria-label={clock ? "Pukul " + time : time}
                       className="min-w-0 space-y-3"
                     >
                       <div className="flex items-center gap-3">
                         <h4 className="font-bold text-slate-900">
-                          {time === "Belum dijadwalkan"
-                            ? time
-                            : "Pukul " + time}
+                          {clock ? "Pukul " + time : time}
                         </h4>
                         <p className="text-xs text-slate-500">
                           {matches.length} pertandingan

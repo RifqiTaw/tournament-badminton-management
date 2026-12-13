@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GET } from '@/app/(monitor)/monitor/tv/route';
 
+import nextConfig from '../next.config';
+
 const script = readFileSync(join(__dirname, '../public/monitor-tv/app.js'), 'utf8');
 const css = readFileSync(join(__dirname, '../public/monitor-tv/style.css'), 'utf8');
 /** The code alone: comments may name what the code avoids. */
@@ -54,6 +56,10 @@ describe('TV court monitor', () => {
     for (const modern of [/oklch/i, /var\(/, /@layer/, /display:\s*grid/, /color-mix/, /@property/, /\binset:/, /\bgap:/]) {
       expect(withoutComments(css)).not.toMatch(modern);
     }
+  });
+
+  it('is where /monitor leads, so nobody has to pick the TV version by hand', async () => {
+    expect(await nextConfig.redirects!()).toContainEqual({ source: '/monitor', destination: '/monitor/tv', permanent: false });
   });
 
   it('serves a plain page, never cached, without the main app', async () => {
@@ -201,6 +207,84 @@ describe('TV court monitor', () => {
     };
     const text = () => document.getElementById('monitor-tv')!.textContent ?? '';
 
+    it('lists each court to open, with every court at once and the modern monitor one step aside', async () => {
+      window.history.replaceState(null, '', '/monitor/tv?tournamentId=t1');
+      routes = { 'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-1' } } } };
+      serve();
+      load(false);
+      await vi.advanceTimersByTimeAsync(50);
+      expect([...document.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
+        ['Court 1', '/monitor/tv?tournamentId=t1&courtId=court-1'],
+        ['Semua lapangan dalam satu layar', '/monitor/tv?tournamentId=t1&courtId=all'],
+        ['Semua turnamen', '/monitor/tv'],
+        ['Buka versi modern', '/monitor/modern'],
+      ]);
+      // A remote starts on a court.
+      expect(document.activeElement?.textContent).toBe('Court 1');
+      // The list may be taller than the screen, so this page scrolls; and it is not a court
+      // that stopped answering, so it is never reloaded under someone reading it.
+      expect(document.documentElement.className).toBe('is-menu');
+      expect(css).toMatch(/html\.is-menu, html\.is-menu body\s*\{[^}]*overflow:\s*auto/);
+      const asked = sent.length;
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(sent).toHaveLength(asked);
+    });
+
+    const wall = (queues: Record<string, unknown[]>) => {
+      window.history.replaceState(null, '', '/monitor/tv?tournamentId=t1&courtId=all');
+      routes = {
+        'POST /api/v1/auth/refresh': { status: 200, body: { data: { accessToken: 'token-1' } } },
+        'GET /api/v1/scorer/courts': { status: 200, body: { data: [{ id: 't1', name: 'WBH', slug: 'wbh', timezone: 'Asia/Makassar', courts: Object.keys(queues).map((courtId, index) => ({ id: courtId, name: `Court ${index + 1}`, status: 'IN_USE' })) }] } },
+      };
+      for (const [courtId, queue] of Object.entries(queues)) routes[`GET /api/v1/scorer/tournaments/t1/courts/${courtId}/queue`] = { status: 200, body: { data: queue } };
+    };
+    const game = (homeScore: number, awayScore: number) => ({ setNumber: 1, homeScore, awayScore, status: 'IN_PROGRESS', winner: null, serviceState: null });
+    const cells = () => [...document.querySelectorAll<HTMLElement>('.cell')];
+    const points = (cell: Element) => [...cell.querySelectorAll('.points')].map((node) => node.textContent);
+
+    it('puts every court that is playing on one screen, scaled to fit, and follows them over one live connection', async () => {
+      wall({ 'court-1': [summary('m1', 'IN_PROGRESS')], 'court-2': [], 'court-3': [summary('m3', 'IN_PROGRESS')] });
+      routes['GET /api/v1/scorer/matches/m1'] = { status: 200, body: { data: detail('m1', 'IN_PROGRESS', [game(3, 2)]) } };
+      routes['GET /api/v1/scorer/matches/m3'] = { status: 200, body: { data: detail('m3', 'IN_PROGRESS', [game(9, 11)]) } };
+      let respond: ((reply: { status: number; body: unknown }) => void) | null = null;
+      pulse = (url, reply) => {
+        if (url.includes('after=')) respond = reply;
+        else reply({ status: 200, body: { data: { boot: 'b1', seq: 1, reset: false, events: [] } } });
+      };
+      load(false);
+      await vi.advanceTimersByTimeAsync(100);
+
+      // The idle court is left out; two courts share the screen side by side.
+      expect(cells().map((cell) => cell.querySelector('.court')!.textContent)).toEqual(['Court 1', 'Court 3']);
+      expect(cells().map((cell) => [cell.style.transform, cell.style.left, cell.style.top])).toEqual([['scale(0.5)', '0%', '25%'], ['scale(0.5)', '50%', '25%']]);
+      expect(cells().map(points)).toEqual([['3', '2'], ['9', '11']]);
+      expect(document.documentElement.className).toBe('');
+      // One live connection for the tournament, not one per court.
+      expect(sent.filter((call) => call.url.startsWith('/api/v1/realtime/pulse')).every((call) => !call.url.includes('courtId'))).toBe(true);
+
+      // A point goes straight from the event to its court, without reading anything.
+      const reads = () => sent.filter((call) => call.url.startsWith('/api/v1/scorer/')).length;
+      const before = reads();
+      respond!({ status: 200, body: { data: { boot: 'b1', seq: 2, reset: false, events: [{ type: 'match.changed', matchId: 'm3', revision: 4, score: { status: 'IN_PROGRESS', courtId: 'court-3', homeSetsWon: 0, awaySetsWon: 0, winnerTeamId: null, sets: [{ setNumber: 1, homeScore: 10, awayScore: 11, status: 'IN_PROGRESS', serviceState: null }] } }] } } });
+      await vi.advanceTimersByTimeAsync(100);
+      expect(cells().map(points)).toEqual([['3', '2'], ['10', '11']]);
+      expect(reads()).toBe(before);
+    });
+
+    it('waits with the logos screen while no court is playing, and shows a court once it starts', async () => {
+      wall({ 'court-1': [], 'court-2': [] });
+      load(false);
+      await vi.advanceTimersByTimeAsync(100);
+      expect(text()).toContain('Menunggu pertandingan');
+      expect(cells()).toHaveLength(0);
+
+      routes['GET /api/v1/scorer/tournaments/t1/courts/court-2/queue'] = { status: 200, body: { data: [summary('m2', 'IN_PROGRESS')] } };
+      routes['GET /api/v1/scorer/matches/m2'] = { status: 200, body: { data: detail('m2', 'IN_PROGRESS', [game(1, 0)]) } };
+      await vi.advanceTimersByTimeAsync(31_000);
+      // One court alone fills the screen.
+      expect(cells().map((cell) => [cell.querySelector('.court')!.textContent, cell.style.transform])).toEqual([['Court 2', 'scale(1)']]);
+    });
+
     it('asks to sign in when there is no session, then shows the court with live points, games, clubs, server and what is next', async () => {
       routes = {
         'POST /api/v1/auth/refresh': { status: 401, body: { error: { message: 'Sesi berakhir' } } },
@@ -221,6 +305,8 @@ describe('TV court monitor', () => {
       expect(JSON.parse(sent.find((call) => call.url === '/api/v1/auth/login')!.body!)).toEqual({ email: 'panitia@example.test', password: 'rahasia-panitia' });
       expect(sent.filter((call) => call.url.startsWith('/api/v1/scorer/')).every((call) => call.auth === 'Bearer token-1')).toBe(true);
       expect(document.querySelector('.court')!.textContent).toBe('Court 1');
+      // The board is one screen: nothing to scroll.
+      expect(document.documentElement.className).toBe('');
       // No category or round on the board: the court, the clock and the connection.
       expect(document.querySelector('.header')!.textContent).not.toContain('Grup 01');
       expect(document.querySelector('.clock')).not.toBeNull();

@@ -205,6 +205,7 @@ export function createScheduleImportService(context: ApplicationContext) {
         if (current.awayTeamId !== awayTeamId) changes.push(`Tim 2: ${label(current.awayTeamId)} → ${label(awayTeamId)}`);
         const before = current.scheduledAt === null ? null : new Date(current.scheduledAt).toISOString();
         if (before !== row.scheduledAt) changes.push('Jam main berubah');
+        else if (row.scheduledAt === null && ((current.scheduledDay ?? null) !== row.scheduledDay || (current.turn ?? null) !== row.turn)) changes.push('Hari atau giliran berubah');
         if (current.roundLabel !== row.roundLabel) changes.push(`Babak: ${current.roundLabel} → ${row.roundLabel}`);
         action = !OPEN.has(current.status) ? 'LOCKED' : changes.length > 0 ? 'UPDATE' : 'UNCHANGED';
         if (action === 'LOCKED' && changes.length > 0) changes.unshift('Sudah dimainkan di sini; perbedaan dari file diabaikan');
@@ -228,9 +229,10 @@ export function createScheduleImportService(context: ApplicationContext) {
     }
     // Imported matches of the same days that the file no longer lists are kept, not deleted.
     const dayOf = new Intl.DateTimeFormat('en-CA', { timeZone: resolveTimeZone(tournament.timezone) });
-    const days = new Set(file.rows.flatMap((row) => (row.scheduledAt === null ? [] : [dayOf.format(new Date(row.scheduledAt))])));
+    const days = new Set(file.rows.flatMap((row) => (row.scheduledAt !== null ? [dayOf.format(new Date(row.scheduledAt))] : row.scheduledDay !== null ? [row.scheduledDay] : [])));
     const listed = new Set(planned.filter((item) => item.categoryId !== null).map((item) => `${item.categoryId}|${item.row.externalRef.toLowerCase()}`));
-    const missing = existing.filter((match) => OPEN.has(match.status) && match.scheduledAt !== null && days.has(dayOf.format(new Date(match.scheduledAt))) && !listed.has(`${match.categoryId}|${match.externalRef!.toLowerCase()}`) && !claimed.has(match.id));
+    const dayOfMatch = (match: { scheduledAt: string | null; scheduledDay: string | null }) => (match.scheduledAt !== null ? dayOf.format(new Date(match.scheduledAt)) : match.scheduledDay);
+    const missing = existing.filter((match) => OPEN.has(match.status) && dayOfMatch(match) !== null && days.has(dayOfMatch(match)!) && !listed.has(`${match.categoryId}|${match.externalRef!.toLowerCase()}`) && !claimed.has(match.id));
     if (missing.length > 0) warnings.push(`${missing.length} partai hasil impor sebelumnya di hari yang sama tidak ada di file ini. Partai itu tidak dihapus kecuali Anda mencentangnya di daftar "Partai lama yang tidak ada di file ini".`);
     // The same matches, named for the organiser to pick the ones to delete.
     const staleTeamIds = [...new Set(missing.flatMap((match) => [match.homeTeamId, match.awayTeamId]).filter((id): id is string => id !== null))];
@@ -247,6 +249,8 @@ export function createScheduleImportService(context: ApplicationContext) {
         nr: match.matchNumber,
         roundLabel: match.roundLabel,
         scheduledAt: match.scheduledAt === null ? null : new Date(match.scheduledAt).toISOString(),
+        scheduledDay: match.scheduledAt === null ? match.scheduledDay : null,
+        turn: match.scheduledAt === null ? match.turn : null,
         home: match.homeTeamId === null ? null : staleTeams.get(match.homeTeamId) ?? 'Tim tidak dikenal',
         away: match.awayTeamId === null ? null : staleTeams.get(match.awayTeamId) ?? 'Tim tidak dikenal',
         called: match.calledAt !== null,
@@ -271,6 +275,8 @@ export function createScheduleImportService(context: ApplicationContext) {
         round: row.round,
         roundLabel: row.roundLabel,
         scheduledAt: row.scheduledAt,
+        scheduledDay: row.scheduledDay,
+        turn: row.turn,
         categoryId,
         home: row.home === null ? null : sideLabel(row.home),
         away: row.away === null ? null : sideLabel(row.away),
@@ -373,6 +379,8 @@ export function createScheduleImportService(context: ApplicationContext) {
               homeTeamId,
               awayTeamId,
               scheduledAt: row.scheduledAt,
+              scheduledDay: row.scheduledDay,
+              turn: row.turn,
               externalRef: row.externalRef,
               playOrder: row.order,
               // The category's rules, and its rules for this round when it is a knockout round.
@@ -385,6 +393,8 @@ export function createScheduleImportService(context: ApplicationContext) {
               homeTeamId,
               awayTeamId,
               scheduledAt: row.scheduledAt,
+              scheduledDay: row.scheduledDay,
+              turn: row.turn,
               roundLabel: row.roundLabel,
               roundNumber: row.roundNumber,
               matchNumber: row.nr,

@@ -4,9 +4,10 @@ import type { MatchSummary } from "@tournament/contracts";
 import { FileDown } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { dayKeyOf, longDay, scoreText, teamName, timeOf, zoneLabel } from "@/lib/export/competition-export";
+import { longDay, scoreText, teamName, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { downloadXlsx, safeFileName, type CellValue } from "@/lib/export/xlsx";
 import { matchStatusLabel, resultTypeLabel } from "@/lib/labels";
+import { compareSchedule, playDay, turnLabel, type Slotted } from "@/lib/schedule-slot";
 
 interface Lookups {
   readonly teams: ReadonlyMap<string, string>;
@@ -36,13 +37,13 @@ function sourceOf(match: MatchSummary, categories: Lookups["categories"]): { eve
 export function resultRows(matches: readonly MatchSummary[], lookups: Lookups, day: string, timeZone: string): CellValue[][] {
   const header = ["Waktu", "Event", "Nr", "Babak", "Tim 1", "Tim 2", "Lapangan", "Status", "Pemenang", "Skor", "Keterangan"];
   const rows = matches
-    .filter((match) => match.kind !== "RUBBER" && match.scheduledAt !== null && dayKeyOf(match.scheduledAt, timeZone) === day)
-    .sort((a, b) => a.scheduledAt!.localeCompare(b.scheduledAt!) || (a.playOrder ?? 0) - (b.playOrder ?? 0) || (a.matchNumber ?? 0) - (b.matchNumber ?? 0))
+    .filter((match) => match.kind !== "RUBBER" && playDay(match, timeZone) === day)
+    .sort((a, b) => compareSchedule(a, b, timeZone) || (a.playOrder ?? 0) - (b.playOrder ?? 0) || (a.matchNumber ?? 0) - (b.matchNumber ?? 0))
     .map((match) => {
       const { event, nr } = sourceOf(match, lookups.categories);
       const winner = match.winnerTeamId === null ? "" : match.winnerTeamId === match.homeTeamId ? "Tim 1" : "Tim 2";
       return [
-        timeOf(match.scheduledAt!, timeZone),
+        match.scheduledAt ? timeOf(match.scheduledAt, timeZone) : turnLabel(match) ?? "",
         event,
         nr,
         match.roundLabel,
@@ -59,8 +60,8 @@ export function resultRows(matches: readonly MatchSummary[], lookups: Lookups, d
 }
 
 /** The days (in the tournament's own time zone) that have scheduled matches, in order. */
-export function matchDays(matches: readonly { scheduledAt: string | null }[], timeZone: string): string[] {
-  return [...new Set(matches.flatMap((match) => (match.scheduledAt ? [dayKeyOf(match.scheduledAt, timeZone)] : [])))].sort();
+export function matchDays(matches: readonly Slotted[], timeZone: string): string[] {
+  return [...new Set(matches.flatMap((match) => playDay(match, timeZone) ?? []))].sort();
 }
 
 /** The day the desk most likely works on: today, else the next playing day, else the last one. */

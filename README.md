@@ -10,7 +10,7 @@ CourtControl adalah aplikasi manajemen turnamen bulu tangkis untuk panitia, wasi
 - **Jadwal dan operasional** — buat jadwal dari aplikasi atau impor jadwal PBSI/Tournament Planner, panggil pertandingan ke lapangan, dan ekspor hasil.
 - **Wasit** — halaman `/scorer` menyimpan pilihan lapangan perangkat, mendukung pencatatan poin cepat, pembatalan poin, koreksi servis, walkover, retirement, dan sinkronisasi saat koneksi kembali tersedia.
 - **Live score publik** — halaman `/tournaments` menampilkan jadwal, pencarian pemain/tim/kategori, filter status, skor langsung, pemain yang sedang servis, hasil, klasemen, serta bagan.
-- **Monitor lapangan** — halaman `/monitor` menampilkan satu lapangan atau semua lapangan aktif dalam satu layar responsif. Satu pertandingan memakai layar penuh; dua hingga empat pertandingan ditampilkan sebagai grid.
+- **Monitor lapangan** — alamat `/monitor` membuka versi TV yang ringan, untuk satu lapangan atau semua lapangan aktif dalam satu layar; versi React ada di `/monitor/modern`. Satu pertandingan memakai layar penuh; dua hingga empat pertandingan ditampilkan sebagai grid.
 - **Realtime** — skor dan perubahan pertandingan disiarkan melalui Socket.IO setelah transaksi database berhasil. Klien menyamakan data memakai nomor revisi agar pembaruan lama tidak menimpa skor terbaru.
 
 ## Arsitektur
@@ -84,7 +84,8 @@ Perintah seed aman dijalankan kembali. Seed turnamen hanya menambahkan data cont
 | `/admin/schedule-import` | Impor jadwal PBSI/Tournament Planner |
 | `/admin/call-desk` | Meja panggil pertandingan ke lapangan |
 | `/scorer` | Perangkat wasit untuk lapangan yang dipilih |
-| `/monitor` | Monitor satu lapangan atau semua lapangan aktif |
+| `/monitor` | Monitor satu atau semua lapangan (versi TV) |
+| `/monitor/modern` | Monitor satu lapangan atau semua lapangan aktif |
 | `/tournaments` | Tampilan publik untuk jadwal dan live score |
 
 ## Konfigurasi lingkungan
@@ -104,6 +105,7 @@ Perintah seed aman dijalankan kembali. Seed turnamen hanya menambahkan data cont
 | `NEXT_PUBLIC_ADMIN_LIVE` | Isi `polling` bila hosting membatasi permintaan bersamaan: layar admin bertanya tiap 2 detik, wasit dan monitor tetap realtime |
 | `PUBLIC_LIVE_MODE` | Saklar darurat skor live penonton untuk semua turnamen: `NORMAL` (bawaan), `SLOW`, atau `PAUSED` |
 | `OPEN_REGISTRATION` | `true` membuka pendaftaran akun untuk siapa pun; bawaan: hanya lewat link undangan |
+| `PLATFORM_OWNER_EMAILS` | Email akun yang boleh membuat komunitas baru, dipisah koma; kosong: semua akun boleh |
 
 Setelah mengubah konfigurasi API atau Socket.IO, mulai ulang kedua server pengembangan.
 

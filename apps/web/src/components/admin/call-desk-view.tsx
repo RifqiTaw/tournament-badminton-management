@@ -30,6 +30,7 @@ import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-e
 import { refereeCallReasonLabel } from "@/lib/labels";
 import { playRefereeAlert } from "@/lib/referee-alert";
 import { cn } from "@/lib/utils";
+import { playDay, turnLabel } from "@/lib/schedule-slot";
 
 type DeskCourt = CallDesk["courts"][number];
 type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]> | DeskCourt["queued"][number];
@@ -141,10 +142,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
 
   // The desk works one day at a time: today, or the next day still to play once today's
   // matches are all called. Courts are never filtered: they show what is really happening.
-  const dayOf = (match: DeskMatch) =>
-    match.scheduledAt ? dayKeyOf(match.scheduledAt, timeZone) : UNSCHEDULED;
+  const dayOf = (match: DeskMatch) => playDay(match, timeZone) ?? UNSCHEDULED;
   const days = matchDays(allWaiting, timeZone);
-  const hasUnscheduled = allWaiting.some((match) => match.scheduledAt === null);
+  const hasUnscheduled = allWaiting.some((match) => playDay(match, timeZone) === null);
   const autoDay =
     defaultDay(days, dayKeyOf(new Date().toISOString(), timeZone)) ??
     (hasUnscheduled ? UNSCHEDULED : ALL_DAYS);
@@ -171,7 +171,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   const leftovers =
     day === ALL_DAYS || day === UNSCHEDULED
       ? []
-      : allWaiting.filter((match) => match.scheduledAt !== null && dayOf(match) < day);
+      : allWaiting.filter((match) => dayOf(match) !== UNSCHEDULED && dayOf(match) < day);
   const countOn = (key: string) => allWaiting.filter((match) => dayOf(match) === key).length;
   const suggestion = queue.find((match) => match.busy === null)?.id ?? null;
   const pickDay = (next: string) => {
@@ -233,7 +233,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   for (const match of showAll ? queue : queue.slice(0, SHOWN)) {
     const key = match.scheduledAt
       ? timeOf(match.scheduledAt, timeZone)
-      : "Tanpa jam";
+      : turnLabel(match) ?? "Tanpa jam";
     const last = blocks.at(-1);
     if (last?.key === key) last.matches.push(match);
     else blocks.push({ key, matches: [match] });

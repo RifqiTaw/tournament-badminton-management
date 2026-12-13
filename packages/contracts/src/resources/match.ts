@@ -98,6 +98,13 @@ export const matchSummarySchema = z.object({
   externalRef: z.string().nullable().optional(),
   /** Its row in the imported order of play, which the match desk calls in. */
   playOrder: z.number().int().nullable().optional(),
+  /**
+   * The day it is played, when the order of play gave a day but no time ("Sat 12/12/2026
+   * #1"); null once it has a time (`scheduledAt`), which always wins. YYYY-MM-DD.
+   */
+  scheduledDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
+  /** Its turn on that day ("#1": every match of turn 1 is played at once), when given. */
+  turn: z.number().int().positive().nullable().optional(),
   /** When the match desk called it to its court; null while it waits for a call. */
   calledAt: isoDateTimeSchema.nullable().optional(),
   /** When it was started and finished: the match clock on scoreboards and live pages. */

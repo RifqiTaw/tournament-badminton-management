@@ -290,7 +290,7 @@ function CourtPicker({ tournamentId }: { tournamentId?: string }) {
         <p className="text-sm text-slate-600">
           Belum ada lapangan yang tersedia.{" "}
           <Link
-            href="/monitor"
+            href="/monitor/modern"
             className="font-semibold text-brand-700 hover:underline"
           >
             Lihat semua turnamen
@@ -301,7 +301,7 @@ function CourtPicker({ tournamentId }: { tournamentId?: string }) {
           <section key={tournament.id} className="space-y-2">
             <h2 className="font-semibold text-slate-800">{tournament.name}</h2>
             <Link
-              href={`/monitor?tournamentId=${tournament.id}`}
+              href={`/monitor/modern?tournamentId=${tournament.id}`}
               className="flex items-center justify-between gap-3 rounded-2xl border border-brand-200 bg-brand-50 p-4 text-brand-900 transition-colors hover:bg-brand-100"
             >
               <span className="flex items-center gap-3">
@@ -319,7 +319,7 @@ function CourtPicker({ tournamentId }: { tournamentId?: string }) {
               {tournament.courts.map((court) => (
                 <Link
                   key={court.id}
-                  href={`/monitor?tournamentId=${tournament.id}&courtId=${court.id}`}
+                  href={`/monitor/modern?tournamentId=${tournament.id}&courtId=${court.id}`}
                   className={`flex min-h-14 items-center rounded-xl border px-4 font-semibold ${saved?.courtId === court.id ? "border-brand-500 bg-brand-50 text-brand-900" : "border-slate-200 bg-white text-slate-800"}`}
                 >
                   {court.name}
@@ -381,7 +381,7 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
       <header className="tvb-wall-header flex flex-wrap items-center justify-between">
         <div className="flex min-w-0 items-center gap-3">
           <Link
-            href="/monitor"
+            href="/monitor/modern"
             aria-label="Kembali ke monitor"
             className="rounded-xl border border-white/10 p-2 text-slate-300 opacity-40 hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-400"
           >
@@ -521,7 +521,7 @@ export function Scoreboard({
       : "down";
   const tools = embedded ? (
     <Link
-      href={`/monitor?tournamentId=${tournamentId}&courtId=${courtId}`}
+      href={`/monitor/modern?tournamentId=${tournamentId}&courtId=${courtId}`}
       aria-label={`Buka monitor ${courtName}`}
     >
       <ArrowUpRight aria-hidden="true" />
@@ -529,7 +529,7 @@ export function Scoreboard({
   ) : (
     <>
       <Link
-        href={`/monitor?tournamentId=${tournamentId}`}
+        href={`/monitor/modern?tournamentId=${tournamentId}`}
         aria-label="Semua lapangan"
         title="Semua lapangan"
       >

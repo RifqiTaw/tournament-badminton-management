@@ -40,6 +40,10 @@ export interface OrderOfPlayRow {
   readonly roundLabel: string;
   readonly roundNumber: number;
   readonly scheduledAt: string | null;
+  /** The day (YYYY-MM-DD) when the file gives a day but no time; null when it has a time. */
+  readonly scheduledDay: string | null;
+  /** The turn written with that day ("Sat 12/12/2026 #2" is turn 2), when given. */
+  readonly turn: number | null;
   readonly home: OrderOfPlaySide | null;
   readonly away: OrderOfPlaySide | null;
   /**
@@ -228,18 +232,34 @@ function fromSerial(serial: number, fallback: CalendarDate | null): { date: Cale
   return { date, hour: Math.floor(minutes / 60) % 24, minute: minutes % 60 };
 }
 
-function scheduledAt(cell: XlsxCell | undefined, dayOfSheet: CalendarDate | null, timeZone: string): string | null {
-  if (cell === undefined) return null;
+const dayKey = (date: CalendarDate) => `${date.year}-${String(date.month).padStart(2, '0')}-${String(date.day).padStart(2, '0')}`;
+
+interface Slot { at: string | null; day: string | null; turn: number | null }
+
+/**
+ * When a match is played: a time, or failing one a day and maybe a turn. Some orders of
+ * play give the last rounds only a day and a turn ("Sat 12/12/2026 #1"): the matches of
+ * turn 1 are played at once, as courts come free, then turn 2, and so on.
+ */
+function scheduledAt(cell: XlsxCell | undefined, dayOfSheet: CalendarDate | null, timeZone: string): Slot {
+  const none: Slot = { at: null, day: null, turn: null };
+  if (cell === undefined) return none;
   if (cell.numeric) {
     const value = Number(cell.text);
-    if (!Number.isFinite(value)) return null;
+    if (!Number.isFinite(value)) return none;
     const { date, hour, minute } = fromSerial(value, dayOfSheet);
-    return date === null ? null : zonedTime(date, hour, minute, timeZone);
+    return date === null ? none : { at: zonedTime(date, hour, minute, timeZone), day: null, turn: null };
   }
   const found = findDate(cell.text);
-  const clock = findClock(found?.rest ?? cell.text);
+  const rest = found?.rest ?? cell.text;
+  const clock = findClock(rest);
   const date = found?.date ?? dayOfSheet;
-  return date === null || clock === null ? null : zonedTime(date, clock.hour, clock.minute, timeZone);
+  if (date === null) return none;
+  if (clock !== null) return { at: zonedTime(date, clock.hour, clock.minute, timeZone), day: null, turn: null };
+  const turn = /#\s*(\d{1,3})\b/.exec(rest);
+  // A day from the sheet's title alone, with nothing in the cell, is no schedule at all.
+  if (found === null && turn === null) return none;
+  return { at: null, day: dayKey(date), turn: turn === null || Number(turn[1]) < 1 ? null : Number(turn[1]) };
 }
 
 const GROUP = /^(.*?)\s*(?:[-–—:]\s*)?\b(?:group|grup|pool|poule)\s+([a-z0-9]+)\s*$/i;
@@ -415,8 +435,11 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         continue;
       }
       seen.add(externalRef.toLowerCase());
-      const time = scheduledAt(cell('time'), dayOfSheet, timeZone);
-      if (time === null) {
+      const slot = scheduledAt(cell('time'), dayOfSheet, timeZone);
+      const time = slot.at;
+      if (time === null && slot.day !== null) {
+        warnings.push(`${event} #${matchNr}: tanpa jam, diimpor di hari ${slot.day}${slot.turn === null ? '' : ` giliran #${slot.turn}`}.`);
+      } else if (time === null) {
         warnings.push(cell('time') === undefined
           ? `${event} #${matchNr}: kolom Time kosong, pertandingan diimpor tanpa jam.`
           : `${event} #${matchNr}: jam "${cell('time')!.text}" tidak terbaca (contoh yang benar: "Sat 28/02/2026 09:00", atau "09:00" dengan tanggal di judul sheet), pertandingan diimpor tanpa jam.`);
@@ -433,6 +456,8 @@ export function parseOrderOfPlay(sheets: readonly XlsxSheet[], timeZone: string)
         roundLabel: label,
         roundNumber: number,
         scheduledAt: time,
+        scheduledDay: slot.day,
+        turn: slot.turn,
         home,
         away,
         homeCandidates: homeSlot.candidates,

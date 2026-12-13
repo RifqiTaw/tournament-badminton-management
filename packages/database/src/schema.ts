@@ -868,6 +868,13 @@ export const matches = pgTable(
     // here, the source system keeps the draw. `playOrder` is its row in the file.
     externalRef: text('external_ref'),
     playOrder: integer('play_order'),
+    /**
+     * A day without a time (migration 0026): an order of play that only says the day and
+     * its turn ("Sat 12/12/2026 #1", every match of turn 1 at once). Only meaningful while
+     * `scheduledAt` is null; a match with a time is placed by its time.
+     */
+    scheduledDay: date('scheduled_day', { mode: 'string' }),
+    turn: smallint('turn'),
     /** When the match desk called this match to its court; null while not called. */
     calledAt: timestamp('called_at', { withTimezone: true, mode: 'string' }),
     /**

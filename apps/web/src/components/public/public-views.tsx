@@ -65,6 +65,14 @@ import {
   showsScore,
 } from "@/lib/team-tie";
 import { hasCardScore, liveScoreFields } from "@/lib/live-score";
+import { longDay } from "@/lib/export/competition-export";
+import { compareSchedule, turnLabel } from "@/lib/schedule-slot";
+
+/** "Sabtu, 12 Desember 2026 · Giliran #1" for a match given a day but no time. */
+function scheduleWithoutTime(match: { scheduledAt?: string | null; scheduledDay?: string | null; turn?: number | null }): string {
+  const turn = turnLabel(match);
+  return turn ? `${longDay(match.scheduledDay!)} · ${turn}` : "Jam belum dijadwalkan";
+}
 
 /** Every status a public badge can show (tournament, category, stage, group, match), in Indonesian. */
 const STATUS_LABEL: Record<string, string> = {
@@ -1322,15 +1330,8 @@ export function PublicMatches({
           ? match.status === "COMPLETED"
           : match.status !== "COMPLETED" && match.status !== "CANCELLED"),
     )
-    .map((match, index) => {
-      const timestamp = match.scheduledAt ? Date.parse(match.scheduledAt) : NaN;
-      return {
-        match,
-        index,
-        timestamp: Number.isFinite(timestamp) ? timestamp : Infinity,
-      };
-    })
-    .sort((a, b) => a.timestamp - b.timestamp || a.index - b.index)
+    .map((match, index) => ({ match, index }))
+    .sort((a, b) => compareSchedule(a.match, b.match, timezone) || a.index - b.index)
     .map(({ match }) => match);
   if (visible.length === 0)
     return (
@@ -1375,6 +1376,8 @@ export function PublicMatches({
           revision: match.revision,
           categoryId: match.categoryId,
           scheduledAt: match.scheduledAt,
+          scheduledDay: match.scheduledDay,
+          turn: match.turn,
           home: names.get(match.homeTeamId ?? "") ?? "Belum ditentukan",
           away: names.get(match.awayTeamId ?? "") ?? "Belum ditentukan",
           result:
@@ -1469,6 +1472,15 @@ export function PublicMatches({
                         )}
                       </span>
                     </time>
+                  ) : turnLabel(match) ? (
+                    <span>
+                      <span className="block text-lg font-bold text-slate-900">
+                        {turnLabel(match)}
+                      </span>
+                      <span className="text-xs text-slate-500">
+                        {longDay(match.scheduledDay!)}
+                      </span>
+                    </span>
                   ) : (
                     <span className="text-slate-500">
                       Jam belum dijadwalkan
@@ -1913,7 +1925,7 @@ export function MatchDetailView({
                     timeStyle: "short",
                     timeZone: resolveTimeZone(tournament.timezone),
                   })
-                : "Jam belum dijadwalkan"}{" "}
+                : scheduleWithoutTime(match)}{" "}
               · {court}
             </p>
           </div>
@@ -2282,7 +2294,7 @@ function TieDetailView({
             <p className="mt-1 text-slate-600">
               {match.scheduledAt
                 ? new Date(match.scheduledAt).toLocaleString("id-ID")
-                : "Jam belum dijadwalkan"}{" "}
+                : scheduleWithoutTime(match)}{" "}
               · {court}
             </p>
           </div>
