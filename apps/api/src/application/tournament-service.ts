@@ -412,9 +412,28 @@ export function createTournamentService(context: ApplicationContext) {
           : action === 'complete' ? { type: 'complete' as const }
           : action === 'cancel' ? { type: 'cancel' as const, reason: reason ?? '' }
           : { type: 'reopen' as const, reason: reason ?? '' };
+        // An imported order of play has no stage to close in this app (draws and standings
+        // live in Tournament Planner), so such a category is over once its matches are.
+        const finishedImports: string[] = [];
+        if (action === 'complete' && before.status === 'IN_PROGRESS') {
+          const imported = categoryRows.filter((category) => category.scheduleSource === 'IMPORT' && category.status !== 'COMPLETED');
+          const tallies = imported.length === 0 ? [] : await transaction
+            .select({ categoryId: matches.categoryId, status: matches.status, value: count() })
+            .from(matches)
+            .where(inArray(matches.categoryId, imported.map((category) => category.id)))
+            .groupBy(matches.categoryId, matches.status);
+          const unfinished: string[] = [];
+          for (const category of imported) {
+            const own = tallies.filter((tally) => tally.categoryId === category.id);
+            const open = own.reduce((total, tally) => total + (tally.status === 'COMPLETED' || tally.status === 'CANCELLED' ? 0 : tally.value), 0);
+            if (open > 0) unfinished.push(`${category.name} (${open} partai)`);
+            else if (own.length > 0) finishedImports.push(category.id);
+          }
+          if (unfinished.length > 0) fail('INVALID_STATE_TRANSITION', `Masih ada partai yang belum selesai: ${unfinished.join(', ')}`);
+        }
         const status = unwrapDomain(transitionTournament(before.status, command, {
           categoryCount: categoryRows.length,
-          allCategoriesComplete: categoryRows.every((category) => category.status === 'COMPLETED'),
+          allCategoriesComplete: categoryRows.every((category) => category.status === 'COMPLETED' || finishedImports.includes(category.id)),
           allCategoriesMeetMinimumTeams: categoryRows.every((category) => (countByCategory.get(category.id) ?? 0) >= category.minTeams),
         }));
         const changed = await transaction.update(tournaments).set({
@@ -439,6 +458,14 @@ export function createTournamentService(context: ApplicationContext) {
             }));
             await transaction.update(tournamentCategories).set({ status: categoryStatus, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, category.id));
           }
+        }
+        if (finishedImports.length > 0) {
+          await transaction.update(tournamentCategories).set({ status: 'COMPLETED', updatedAt: context.now().toISOString() }).where(inArray(tournamentCategories.id, finishedImports));
+        }
+        // A reopened tournament takes new files again, so its imported categories open up too.
+        const reopened = action === 'reopen' ? categoryRows.filter((category) => category.scheduleSource === 'IMPORT' && category.status === 'COMPLETED') : [];
+        if (reopened.length > 0) {
+          await transaction.update(tournamentCategories).set({ status: 'REGISTRATION', updatedAt: context.now().toISOString() }).where(inArray(tournamentCategories.id, reopened.map((category) => category.id)));
         }
         await writeAudit(context, transaction, actor, { action: action.toUpperCase().replace('-', '_'), entityType: 'TOURNAMENT', entityId: id, tournamentId: id, beforeState: before, afterState: after, reason, requestId });
         return detail(after, true);

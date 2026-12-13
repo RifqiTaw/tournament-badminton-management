@@ -3225,6 +3225,31 @@ describe('order of play import and match desk', () => {
     return { headers, tournamentId, categoryId, teamIds, courtIds, preview, commit, imported };
   }
 
+  it('completes a tournament whose imported matches are all over, and opens its categories again on reopen', async () => {
+    const { headers, tournamentId, categoryId, teamIds, preview, commit } = await fixture();
+    const fileBase64 = fileOf(ROWS);
+    const changed = (await preview({ fileBase64 })).body.data.teams.find((team: { source: string }) => team.source.startsWith('Erman Sulanto+Roni Kusuma'));
+    expect((await commit({ fileBase64, teamMappings: { [changed.key]: teamIds.demak } })).status).toBe(200);
+    await connection.db.update(tournaments).set({ status: 'IN_PROGRESS' }).where(eq(tournaments.id, tournamentId));
+    const act = (action: string, body: Record<string, unknown> = {}) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/${action}`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(body);
+    const categoryStatus = async () => (await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)))[0]?.status;
+    const before = await categoryStatus();
+
+    const early = await act('complete');
+    expect(early.status).toBeGreaterThanOrEqual(400);
+    expect(early.body.error.message).toBe('Masih ada partai yang belum selesai: Kelas B (3 partai)');
+    expect(await categoryStatus()).toBe(before);
+
+    await connection.db.update(matches).set({ status: 'CANCELLED' }).where(eq(matches.categoryId, categoryId));
+    const done = await act('complete');
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.data.status).toBe('COMPLETED');
+    expect(await categoryStatus()).toBe('COMPLETED');
+
+    expect((await act('reopen', { reason: 'Ada hasil yang perlu dibetulkan' })).status).toBe(200);
+    expect(await categoryStatus()).toBe('REGISTRATION');
+  });
+
   it('previews, asks for the team whose partner changed, imports, then re-imports by itself', async () => {
     const { categoryId, teamIds, preview, commit, imported } = await fixture();
     const fileBase64 = fileOf(ROWS);
