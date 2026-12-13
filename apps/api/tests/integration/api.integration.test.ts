@@ -3325,6 +3325,19 @@ describe('order of play import and match desk', () => {
     expect((await commit({ fileBase64: file('Sat 12/12/2026 13:00') })).status).toBe(200);
     const timed = await request(app).get(`/api/v1/admin/matches/${final!.id}`).set(headers);
     expect(timed.body.data).toMatchObject({ scheduledAt: '2026-12-12T05:00:00.000Z', scheduledDay: null, turn: null });
+
+    // The match page's schedule form: clear the time, keep a day and a turn.
+    const dayOnly = await request(app).patch(`/api/v1/admin/matches/${final!.id}/schedule`).set(headers)
+      .send({ courtId: null, scheduledAt: null, scheduledDay: '2026-12-13', turn: 4 });
+    expect(dayOnly.status, JSON.stringify(dayOnly.body)).toBe(200);
+    expect(dayOnly.body.data).toMatchObject({ scheduledAt: null, scheduledDay: '2026-12-13', turn: 4 });
+    const badTurn = await request(app).patch(`/api/v1/admin/matches/${final!.id}/schedule`).set(headers)
+      .send({ scheduledAt: null, scheduledDay: '2026-12-13', turn: 0 });
+    expect(badTurn.status).toBe(400);
+    // Given a time again, the form clears the day and the turn.
+    const retimed = await request(app).patch(`/api/v1/admin/matches/${final!.id}/schedule`).set(headers)
+      .send({ scheduledAt: '2026-12-13T01:00:00.000Z', scheduledDay: null, turn: null });
+    expect(retimed.body.data).toMatchObject({ scheduledAt: '2026-12-13T01:00:00.000Z', scheduledDay: null, turn: null });
   });
 
   it('imports an undecided knockout slot ("A or B") with no team, then fills that same match when a later file names the pair', async () => {

@@ -11,6 +11,7 @@ import {
   bracketSheets,
   scheduleByDay,
   scheduleSheets,
+  slotsOfDay,
   scoreText,
   standingsSheets,
 } from '@/lib/export/competition-export';
@@ -202,6 +203,27 @@ describe('competition export rows', () => {
     });
     expect(sheets.map((sheet) => sheet.name)).toEqual(['Jadwal', 'Belum dijadwalkan']);
     expect(sheets[0]!.rows[1]!.slice(1, 4)).toEqual(['08:00', 'Lapangan 1', 'Open Singles']);
+  });
+
+  it('puts a match given a day but no time on that day, by turn after the timed matches', () => {
+    const timed = match({ id: 'timed', scheduledAt: '2026-12-12T02:00:00.000Z' });
+    const second = match({ id: 'second', scheduledDay: '2026-12-12', turn: 2 });
+    const tenth = match({ id: 'tenth', scheduledDay: '2026-12-12', turn: 10 });
+    const later = match({ id: 'later', scheduledDay: '2026-12-12', turn: null });
+    const first = match({ id: 'first', scheduledDay: '2026-12-12', turn: 1 });
+    const days = scheduleByDay([later, tenth, second, timed, first, match({ id: 'none' })], 'Asia/Jakarta');
+    const entries = days.get('2026-12-12')!;
+    expect(entries.map((entry) => [entry.match.id, entry.time])).toEqual([
+      ['timed', '09:00'], ['first', 'Giliran #1'], ['second', 'Giliran #2'], ['tenth', 'Giliran #10'], ['later', 'Jam menyusul'],
+    ]);
+    expect(slotsOfDay(entries)).toEqual(['09:00', 'Giliran #1', 'Giliran #2', 'Giliran #10', 'Jam menyusul']);
+
+    const sheets = scheduleSheets({
+      matches: [first, match({ id: 'none' })],
+      timeZone: 'Asia/Jakarta', names, courts: new Map(), categories: new Map([[category.id, { name: 'Open Singles', code: 'OPEN_MS' }]]),
+    });
+    expect(sheets[0]!.rows[1]!.slice(0, 2)).toEqual(['Sabtu, 12 Desember 2026', 'Giliran #1']);
+    expect(sheets[1]!.rows).toHaveLength(2);
   });
 
   it('splits a 64-position bracket into two 32-position parts and the finals', () => {

@@ -1237,7 +1237,12 @@ export function createMatchService(context: ApplicationContext) {
       const { rows, rubberIds } = await context.db.transaction(async (transaction) => {
         const updatedRows = await transaction.update(matches).set({ ...input, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
         // A tie's rubbers are played on its court; their time is the tie's.
-        const timing = { ...(input.courtId === undefined ? {} : { courtId: input.courtId }), ...(input.scheduledAt === undefined ? {} : { scheduledAt: input.scheduledAt }) };
+        const timing = {
+          ...(input.courtId === undefined ? {} : { courtId: input.courtId }),
+          ...(input.scheduledAt === undefined ? {} : { scheduledAt: input.scheduledAt }),
+          ...(input.scheduledDay === undefined ? {} : { scheduledDay: input.scheduledDay }),
+          ...(input.turn === undefined ? {} : { turn: input.turn }),
+        };
         const cascaded = before.kind === 'TIE' && Object.keys(timing).length > 0 ? await cascadeToRubbers(transaction, id, timing) : [];
         return { rows: updatedRows, rubberIds: cascaded };
       });
@@ -1554,7 +1559,7 @@ export function createMatchService(context: ApplicationContext) {
   };
 
   /** Applies a tie's court, time or scorer to its rubbers that are not finished yet. */
-  async function cascadeToRubbers(transaction: Transaction, tieId: string, values: { courtId?: string | null; scheduledAt?: string | null; assignedScorerId?: string | null }) {
+  async function cascadeToRubbers(transaction: Transaction, tieId: string, values: { courtId?: string | null; scheduledAt?: string | null; scheduledDay?: string | null; turn?: number | null; assignedScorerId?: string | null }) {
     const rows = await transaction.update(matches)
       .set({ ...values, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` })
       .where(and(eq(matches.parentMatchId, tieId), inArray(matches.status, [...OPEN_STATUSES])))

@@ -408,6 +408,10 @@ export const scheduleMatchRequestSchema = z
   .object({
     courtId: entityIdSchema.nullable().optional(),
     scheduledAt: isoDateTimeSchema.nullable().optional(),
+    // A day with no time yet, and the match's turn on it ("Giliran #2"). Only shown while
+    // scheduledAt is empty; a time always wins.
+    scheduledDay: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Tanggal tidak valid').nullable().optional(),
+    turn: z.number({ message: 'Giliran harus berupa angka' }).int('Giliran harus bilangan bulat').positive('Giliran minimal 1').max(999, 'Giliran maksimal 999').nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Isi minimal satu data',

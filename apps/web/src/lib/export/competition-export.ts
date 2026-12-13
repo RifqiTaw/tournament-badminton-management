@@ -280,23 +280,50 @@ export function bracketSheets(args: { view: BracketView; names: Names; courts: N
 export interface ScheduleEntry {
   readonly match: MatchSummary;
   readonly day: string;
+  /** "09:30", or "Giliran #2" / "Jam menyusul" for a match given a day but no time. */
   readonly time: string;
   readonly courtId: string | null;
 }
 
-/** Scheduled fixtures grouped by day (in the tournament's zone), each day in time order. */
+/** A match with a day and no time yet sits on that day (an order of play like "Sat 12/12 #1"). */
+const dayOnly = (match: MatchSummary): boolean => match.scheduledAt === null && Boolean(match.scheduledDay);
+
+/** Neither a time nor a day: listed apart as "Belum dijadwalkan". */
+export const isUnscheduled = (match: MatchSummary): boolean =>
+  match.status !== "CANCELLED" && match.scheduledAt === null && !match.scheduledDay;
+
+/**
+ * Scheduled fixtures grouped by day (in the tournament's zone). Each day lists its timed
+ * matches by time, then those with only a turn by turn, then the day's "Jam menyusul".
+ */
 export function scheduleByDay(matches: readonly MatchSummary[], timeZone: string): Map<string, ScheduleEntry[]> {
   const days = new Map<string, ScheduleEntry[]>();
-  const scheduled = matches
-    .filter((match) => match.scheduledAt !== null && match.status !== "CANCELLED")
-    .sort((a, b) => a.scheduledAt!.localeCompare(b.scheduledAt!));
-  for (const match of scheduled) {
-    const { day, time } = parts(match.scheduledAt!, timeZone);
-    const list = days.get(day) ?? [];
-    list.push({ match, day, time, courtId: match.courtId });
-    days.set(day, list);
+  const slotted = matches.filter((match) => (match.scheduledAt !== null || dayOnly(match)) && match.status !== "CANCELLED");
+  const entries = slotted.map((match): ScheduleEntry => {
+    if (match.scheduledAt !== null) {
+      const { day, time } = parts(match.scheduledAt, timeZone);
+      return { match, day, time, courtId: match.courtId };
+    }
+    const time = match.turn ? `Giliran #${match.turn}` : "Jam menyusul";
+    return { match, day: match.scheduledDay!, time, courtId: match.courtId };
+  });
+  entries.sort((a, b) => {
+    if (a.match.scheduledAt !== null && b.match.scheduledAt !== null) return a.match.scheduledAt.localeCompare(b.match.scheduledAt);
+    if (a.match.scheduledAt !== null) return -1;
+    if (b.match.scheduledAt !== null) return 1;
+    return (a.match.turn ?? Infinity) - (b.match.turn ?? Infinity);
+  });
+  for (const entry of entries) {
+    const list = days.get(entry.day) ?? [];
+    list.push(entry);
+    days.set(entry.day, list);
   }
   return new Map([...days].sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/** The day's time slots ("09:00", …, "Giliran #1", …, "Jam menyusul") in play order. */
+export function slotsOfDay(entries: readonly ScheduleEntry[]): string[] {
+  return [...new Set(entries.map((entry) => entry.time))];
 }
 
 export interface MatchDescriber {
@@ -310,8 +337,9 @@ export function scheduleSheets(args: { matches: readonly MatchSummary[]; timeZon
   const rows: (string | number)[][] = [["Tanggal", "Jam", "Lapangan", "Kategori", "Babak", "No", "Tim / pasangan 1", "Skor", "Tim / pasangan 2", "Pemenang", "Status"]];
   const courtOrder = [...courts.keys()];
   for (const [day, entries] of scheduleByDay(matches, timeZone)) {
+    // Entries already come in play order; a stable sort by court keeps it within each court.
     const sorted = entries.slice().sort((a, b) =>
-      (a.courtId === null ? Infinity : courtOrder.indexOf(a.courtId)) - (b.courtId === null ? Infinity : courtOrder.indexOf(b.courtId)) || a.time.localeCompare(b.time));
+      (a.courtId === null ? Infinity : courtOrder.indexOf(a.courtId)) - (b.courtId === null ? Infinity : courtOrder.indexOf(b.courtId)));
     for (const { match, time } of sorted) {
       rows.push([
         longDay(day),
@@ -328,8 +356,8 @@ export function scheduleSheets(args: { matches: readonly MatchSummary[]; timeZon
       ]);
     }
   }
-  const unscheduled = matches.filter((match) => match.scheduledAt === null && match.status !== "CANCELLED");
-  const sheets: Sheet[] = [{ name: "Jadwal", rows, widths: [28, 7, 16, 24, 18, 6, 34, 22, 34, 34, 12] }];
+  const unscheduled = matches.filter(isUnscheduled);
+  const sheets: Sheet[] = [{ name: "Jadwal", rows, widths: [28, 12, 16, 24, 18, 6, 34, 22, 34, 34, 12] }];
   if (unscheduled.length > 0) {
     sheets.push({
       name: "Belum dijadwalkan",

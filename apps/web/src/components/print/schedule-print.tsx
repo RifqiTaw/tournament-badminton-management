@@ -9,11 +9,12 @@ import { PrintFrame, PrintHeading, PrintPending, ToolbarSelect } from "@/compone
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
 import {
-  dayKeyOf,
+  isUnscheduled,
   longDay,
   scheduleByDay,
   scheduleSheets,
   scoreText,
+  slotsOfDay,
   teamName,
   zoneLabel,
   type MatchDescriber,
@@ -21,6 +22,7 @@ import {
   type ScheduleEntry,
 } from "@/lib/export/competition-export";
 import { downloadXlsx } from "@/lib/export/xlsx";
+import { playDay } from "@/lib/schedule-slot";
 import { cn } from "@/lib/utils";
 
 type Layout = "board" | "court";
@@ -66,8 +68,8 @@ export function SchedulePrint({ tournamentId }: { tournamentId: string }) {
   const days = [...allDays].filter(([day]) => dayFilter === "all" || day === dayFilter);
   const exported = dayFilter === "all"
     ? inCategory
-    : inCategory.filter((match) => match.scheduledAt !== null && dayKeyOf(match.scheduledAt, timeZone) === dayFilter);
-  const unscheduled = inCategory.filter((match) => match.scheduledAt === null && match.status !== "CANCELLED").length;
+    : inCategory.filter((match) => playDay(match, timeZone) === dayFilter);
+  const unscheduled = inCategory.filter(isUnscheduled).length;
   const categoryName = categoryFilter === "all" ? null : lookups.categories.get(categoryFilter)?.name ?? null;
   const title = ["Jadwal pertandingan", categoryName, dayFilter === "all" ? null : longDay(dayFilter)].filter(Boolean).join(" - ");
 
@@ -157,12 +159,12 @@ function courtsOf(entries: readonly ScheduleEntry[], courts: Names): [string, Sc
 
 function Board({ entries, lookups }: { entries: readonly ScheduleEntry[]; lookups: MatchDescriber }) {
   const columns = courtsOf(entries, lookups.courts);
-  const times = [...new Set(entries.map((entry) => entry.time))].sort();
+  const times = slotsOfDay(entries);
   return (
     <table className="w-full table-fixed border-collapse text-[10px]">
       <thead>
         <tr className="bg-slate-900 text-white">
-          <th className="w-14 border border-slate-900 px-1 py-1">Jam</th>
+          <th className="w-16 border border-slate-900 px-1 py-1">Jam</th>
           {columns.map(([courtId]) => (
             <th key={courtId} className="border border-slate-900 px-1 py-1">
               {courtId === NO_COURT ? "Belum ada lapangan" : lookups.courts.get(courtId) ?? "Lapangan"}
@@ -211,7 +213,7 @@ function CourtSheet({ entries, lookups }: { entries: readonly ScheduleEntry[]; l
     <table className="w-full border-collapse text-[11px]">
       <thead>
         <tr className="bg-slate-900 text-left text-white">
-          <th className="w-12 px-1.5 py-1">Jam</th>
+          <th className="w-16 px-1.5 py-1">Jam</th>
           <th className="w-10 px-1.5 py-1">No</th>
           <th className="px-1.5 py-1">Kategori · babak</th>
           <th className="px-1.5 py-1">Tim / pasangan 1</th>

@@ -49,6 +49,7 @@ import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
 import { useRealtimeInvalidation } from "@/hooks/use-realtime-invalidation";
 import { adminApi } from "@/lib/api/admin";
 import { matchStatusLabel } from "@/lib/labels";
+import { dayTurnText } from "@/lib/schedule-slot";
 import { rubberTitle } from "@/lib/team-tie";
 import { cn } from "@/lib/utils";
 
@@ -140,17 +141,27 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
   // trigger, which would wipe a time still being typed.
   const storedCourtId = resource.data?.match.courtId ?? "";
   const storedScheduledAt = resource.data?.match.scheduledAt ?? null;
+  // A day with no time yet (from an order of play like "Sat 12/12/2026 #1"); only kept
+  // while there is no time.
+  const storedDay = resource.data?.match.scheduledDay ?? "";
+  const storedTurn = resource.data?.match.turn ? String(resource.data.match.turn) : "";
   const [courtDraft, setCourtId] = useState<string | null>(null);
   const [timeDraft, setScheduledAt] = useState<string | null>(null);
-  const storedKey = `${matchId}|${storedCourtId}|${storedScheduledAt ?? ""}`;
+  const [dayDraft, setScheduledDay] = useState<string | null>(null);
+  const [turnDraft, setTurn] = useState<string | null>(null);
+  const storedKey = `${matchId}|${storedCourtId}|${storedScheduledAt ?? ""}|${storedDay}|${storedTurn}`;
   const [seenKey, setSeenKey] = useState(storedKey);
   if (seenKey !== storedKey) {
     setSeenKey(storedKey);
     setCourtId(null);
     setScheduledAt(null);
+    setScheduledDay(null);
+    setTurn(null);
   }
   const courtId = courtDraft ?? storedCourtId;
   const scheduledAt = timeDraft ?? (storedScheduledAt ? toLocalInput(storedScheduledAt) : "");
+  const scheduledDay = dayDraft ?? storedDay;
+  const turn = turnDraft ?? storedTurn;
   if (!resource.data)
     return resource.error ? (
       <ErrorState description={errorMessage(resource.error)} />
@@ -219,9 +230,14 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
   const freeCount = courts.filter((court) => availability(court).usable).length;
 
   async function saveSchedule() {
+    // A time always wins: with one, the day and turn are cleared; without one, the day
+    // (and its turn) keep the match on that day's order of play.
+    const dayOnly = startIso === null && scheduledDay !== "";
     const parsed = scheduleMatchRequestSchema.safeParse({
       courtId: courtId || null,
       scheduledAt: startIso,
+      scheduledDay: dayOnly ? scheduledDay : null,
+      turn: dayOnly && turn.trim() !== "" ? Number(turn) : null,
     });
     if (!parsed.success) {
       await mutation.run(
@@ -245,7 +261,7 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
       <PageHeading
         eyebrow={`${categoryName} · ${isRubberMatch ? rubberTitle(match) : isTieMatch ? "pertandingan beregu" : "kelola pertandingan"}`}
         title={`${team(match.homeTeamId)} vs ${team(match.awayTeamId)}`}
-        description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString("id-ID") : "belum dijadwalkan"} · ${courtName}`}
+        description={`${match.roundLabel} · ${match.scheduledAt ? new Date(match.scheduledAt).toLocaleString("id-ID") : dayTurnText(match) ?? "belum dijadwalkan"} · ${courtName}`}
         action={
           <div className="flex flex-wrap items-center gap-3">
             <Badge
@@ -388,7 +404,7 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                   Partai dimainkan di lapangan dan jam pertandingan beregunya:{" "}
                   {courtName}, {match.scheduledAt
                     ? new Date(match.scheduledAt).toLocaleString("id-ID")
-                    : "jam belum dijadwalkan"}
+                    : dayTurnText(match) ?? "jam belum dijadwalkan"}
                   . Ubah jadwalnya di halaman pertandingan beregu.
                 </CardDescription>
               </CardHeader>
@@ -412,6 +428,34 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
                   onChange={(event) => setScheduledAt(event.target.value)}
                 />
               </Field>
+              {startIso === null ? (
+                <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
+                  <Field label="Hari main (jam menyusul)">
+                    <Input
+                      type="date"
+                      value={scheduledDay}
+                      onChange={(event) => setScheduledDay(event.target.value)}
+                    />
+                  </Field>
+                  <Field label="Giliran">
+                    <Input
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={999}
+                      placeholder="#"
+                      disabled={scheduledDay === ""}
+                      value={turn}
+                      onChange={(event) => setTurn(event.target.value)}
+                    />
+                  </Field>
+                  <p className="col-span-2 -mt-2 text-xs text-slate-500">
+                    {scheduledDay === ""
+                      ? "Belum tahu jamnya? Isi harinya saja, dan urutan gilirannya kalau ada. Partai tampil di hari itu sebagai \"Giliran #n\"."
+                      : "Tampil di hari itu sebagai " + (turn.trim() ? `"Giliran #${turn.trim()}"` : '"Jam menyusul"') + ". Begitu jam main diisi, jam yang dipakai."}
+                  </p>
+                </div>
+              ) : null}
               <Field
                 label="Lapangan"
                 hint={

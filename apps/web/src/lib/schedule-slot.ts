@@ -1,4 +1,4 @@
-import { dayKeyOf } from "@/lib/export/competition-export";
+import { dayKeyOf, longDay } from "@/lib/export/competition-export";
 
 /**
  * When a match is played, as far as it is known. A time (`scheduledAt`) always wins; an
@@ -21,6 +21,15 @@ export function playDay(match: Slotted, timeZone: string): string | null {
 export function turnLabel(match: Slotted): string | null {
   if (match.scheduledAt || !match.scheduledDay) return null;
   return match.turn ? `Giliran #${match.turn}` : "Jam menyusul";
+}
+
+/**
+ * "Minggu, 13 Desember 2026 · Giliran #2" for a match with a day but no time; null
+ * otherwise (the caller formats a time its own way).
+ */
+export function dayTurnText(match: Slotted): string | null {
+  const turn = turnLabel(match);
+  return turn ? `${longDay(match.scheduledDay!)} · ${turn}` : null;
 }
 
 /** Order of play: by day, then the timed matches by time, then the turns; no day last. */
