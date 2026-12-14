@@ -1,6 +1,7 @@
 'use client';
 
 import type { MatchSummary, RelayCommandRequest } from '@tournament/contracts';
+import { Undo2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,6 +34,16 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
     const kind = kindOf(segment);
     return kind ? ` · ${rubberKindLabel(kind.discipline, kind.gender)}` : '';
   };
+  // A point can be taken back down to where the running segment started, no further.
+  const before = relay.state.segments.at(-2);
+  const running = relay.state.segments.length;
+  const takeBack = (side: 'HOME' | 'AWAY') => void send({ type: 'CORRECT_SCORE', segmentNumber: running, homeScore: relay.homeScore - (side === 'HOME' ? 1 : 0), awayScore: relay.awayScore - (side === 'AWAY' ? 1 : 0) }, 'Batalkan poin');
+  /** The last target ends the match for good, so that one point is asked about first. */
+  const point = (side: 'HOME' | 'AWAY') => {
+    const score = (side === 'HOME' ? relay.homeScore : relay.awayScore) + 1;
+    if (score === relay.state.configuration.checkpoints.at(-1) && !window.confirm(`Poin ini mengakhiri pertandingan: ${side === 'HOME' ? home : away} menang. Lanjutkan?`)) return;
+    void send({ type: 'POINT', side });
+  };
   return <Card><CardHeader><CardTitle>Estafet — skor kumulatif</CardTitle><p>{matchStatusLabel[match.status]}{match.resultType ? ` · ${resultTypeLabel[match.resultType]}` : ''}</p></CardHeader><CardContent className="space-y-5">
     <div className="grid grid-cols-2 gap-4 text-center"><div><p>{home}</p><strong className="text-5xl" data-testid="relay-home-score">{relay.homeScore}</strong></div><div><p>{away}</p><strong className="text-5xl" data-testid="relay-away-score">{relay.awayScore}</strong></div></div>
     <p>Checkpoint: {relay.state.configuration.checkpoints.join(' → ')}</p>
@@ -42,7 +53,8 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
     {failure && <p role="alert">{failure}</p>}
     {onCommand && <>
       {relay.canStartSegment && <RelayLineup key={relay.activeSegment} kind={kindOf(relay.activeSegment ?? 1)} home={home} away={away} rosters={relay.rosters} disabled={disabled} send={send} />}
-      {relay.canScore && <div className="grid grid-cols-2 gap-3"><Button disabled={disabled} className="h-20 text-xl" onClick={() => void send({ type: 'POINT', side: 'HOME' })}>+1 {home}</Button><Button disabled={disabled} className="h-20 text-xl" onClick={() => void send({ type: 'POINT', side: 'AWAY' })}>+1 {away}</Button></div>}
+      {relay.canScore && <div className="grid grid-cols-2 gap-3"><Button disabled={disabled} className="h-auto min-h-20 whitespace-normal py-2 text-xl" onClick={() => point('HOME')}>+1 {home}</Button><Button disabled={disabled} className="h-auto min-h-20 whitespace-normal py-2 text-xl" onClick={() => point('AWAY')}>+1 {away}</Button></div>}
+      {relay.canCorrect && <div className="grid grid-cols-2 gap-3"><Button variant="outline" className="h-auto min-h-12 whitespace-normal py-2" disabled={disabled || relay.homeScore <= (before?.homeScore ?? 0)} onClick={() => takeBack('HOME')}><Undo2 aria-hidden="true" className="size-4 shrink-0" />Batalkan poin {home}</Button><Button variant="outline" className="h-auto min-h-12 whitespace-normal py-2" disabled={disabled || relay.awayScore <= (before?.awayScore ?? 0)} onClick={() => takeBack('AWAY')}><Undo2 aria-hidden="true" className="size-4 shrink-0" />Batalkan poin {away}</Button></div>}
       {relay.canCorrect && <RelayCorrection key={match.revision} segmentNumber={relay.state.segments.length} homeScore={relay.homeScore} awayScore={relay.awayScore} disabled={disabled} send={send} />}
       {relay.state.status === 'READY' && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => { if (window.confirm(`${home} tidak hadir?`)) void send({ type: 'WALKOVER', side: 'HOME' }); }}>Walkover {home}</Button><Button variant="outline" disabled={disabled} onClick={() => { if (window.confirm(`${away} tidak hadir?`)) void send({ type: 'WALKOVER', side: 'AWAY' }); }}>Walkover {away}</Button></div>}
       {relay.state.status === 'IN_PROGRESS' && <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={disabled} onClick={() => { if (window.confirm(`${home} mundur?`)) void send({ type: 'RETIRE', side: 'HOME' }); }}>Mundur {home}</Button><Button variant="outline" disabled={disabled} onClick={() => { if (window.confirm(`${away} mundur?`)) void send({ type: 'RETIRE', side: 'AWAY' }); }}>Mundur {away}</Button></div>}

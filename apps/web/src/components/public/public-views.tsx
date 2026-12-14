@@ -1,5 +1,5 @@
 import { resolveTimeZone } from "@tournament/contracts";
-import { RelayPanel } from "@/components/relay-panel";
+import { RelayScoreboard } from "@/components/public/relay-scoreboard";
 import { MatchClock } from "@/components/match-clock";
 import { PublicViewerCount } from "@/components/viewer-count";
 import type {
@@ -1855,17 +1855,32 @@ export function MatchDetailView({
     "Lapangan belum ditentukan";
   if (match.relay)
     return (
-      <div className="min-w-0 space-y-6 motion-safe:animate-fade-up">
-        <Link
-          href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
-        >
-          Pertandingan {category.name}
-        </Link>
-        <h1 className="text-3xl font-bold">{match.roundLabel}</h1>
-        <p>
-          {tournament.name} ? {court}
-        </p>
-        <RelayPanel match={match} home={home} away={away} />
+      <div className="min-w-0 space-y-4 motion-safe:animate-fade-up sm:space-y-5">
+        <div className="space-y-3">
+          <Link
+            href={`/tournaments/${tournament.slug}/category/${category.id}/matches`}
+            className="inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold text-brand-800 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          >
+            <ArrowLeft aria-hidden="true" className="size-4" />
+            Pertandingan {category.name}
+          </Link>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wide text-brand-700">
+                {tournament.name} · {category.name}
+              </p>
+              <h1 className="mt-1 break-words text-xl font-bold tracking-tight text-slate-950 sm:text-2xl">
+                {match.roundLabel}
+              </h1>
+              <p className="mt-1 text-sm text-slate-500">{court}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <PublicViewerCount tournamentId={tournament.id} />
+              <StatusBadge status={match.status} />
+            </div>
+          </div>
+        </div>
+        <RelayScoreboard match={match} home={home} away={away} />
       </div>
     );
   const orderedSets = [...match.sets].sort((a, b) => a.setNumber - b.setNumber);

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScorerMatch } from '@tournament/contracts';
 import { RelayPanel } from '@/components/relay-panel';
+import { RelayScoreboard } from '@/components/public/relay-scoreboard';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
 import { scorerApi } from '@/lib/api/scorer';
 import { ApiClientError } from '@/lib/api/client';
@@ -60,6 +61,32 @@ describe('relay UI', () => {
     fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' })); fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
     expect(send).toHaveBeenCalledTimes(1); resolve();
     await waitFor(() => expect(screen.getByRole('button', { name: '+1 Alpha' })).toBeEnabled());
+  });
+  it('takes back a point with one tap, and asks before the point that ends the match', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const { rerender } = render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByRole('button', { name: 'Batalkan poin Bravo' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin Alpha' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 0 }, 'Batalkan poin'));
+
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    rerender(<RelayPanel match={{ ...live, relay: { ...live.relay!, homeScore: 3 } }} home="Alpha" away="Bravo" onCommand={send} />);
+    send.mockClear();
+    await waitFor(() => expect(screen.getByRole('button', { name: '+1 Alpha' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
+    expect(confirm).toHaveBeenCalledWith('Poin ini mengakhiri pertandingan: Alpha menang. Lanjutkan?');
+    expect(send).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'POINT', side: 'HOME' }, undefined));
+  });
+  it('shows the public the running total, who is on court and what each segment added', () => {
+    render(<RelayScoreboard match={{ ...live, relay: { ...live.relay!, homeScore: 1 } }} home="Alpha" away="Bravo" />);
+    expect(screen.getByRole('status', { name: 'Skor estafet' })).toHaveTextContent('Alpha: 1');
+    expect(screen.getByText('Target 2')).toBeInTheDocument();
+    expect(screen.getAllByText('Home One')).toHaveLength(2);
+    expect(screen.getByText('+1 / +0')).toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
   it('sends latest-segment correction with a required reason', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
