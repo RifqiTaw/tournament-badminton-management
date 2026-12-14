@@ -862,8 +862,12 @@ export function createMatchService(context: ApplicationContext) {
       // The games of what is on court, for its score.
       const setRows = playing.length === 0 ? [] : await context.db.select().from(matchSets).where(inArray(matchSets.matchId, playing.map((row) => row.id))).orderBy(asc(matchSets.setNumber));
 
+      // A relay has no games: its points are read from its own state.
+      const relays = new Map(await Promise.all(playing.map(async (row) => [row.id, (await matchSummaryWithRelay(context.db, row)).relay] as const)));
+
       const view = (row: typeof matches.$inferSelect) => ({
         ...matchSummary(row),
+        relay: relays.get(row.id) ?? null,
         sets: setRows.filter((set) => set.matchId === row.id).map(matchSetDto),
         scorerDeviceId: row.scorerDeviceId,
         context: {

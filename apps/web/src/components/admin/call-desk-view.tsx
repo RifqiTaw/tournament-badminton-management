@@ -31,6 +31,7 @@ import { refereeCallReasonLabel } from "@/lib/labels";
 import { playRefereeAlert } from "@/lib/referee-alert";
 import { cn } from "@/lib/utils";
 import { playDay, turnLabel } from "@/lib/schedule-slot";
+import { relayBoard } from "@/lib/monitor-board";
 
 type DeskCourt = CallDesk["courts"][number];
 type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]> | DeskCourt["queued"][number];
@@ -271,6 +272,7 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
         className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4"
       >
         {courts.map((court) => {
+          const relay = court.playing ? relayBoard(court.playing) : null;
           const active =
             court.playing?.sets?.find((set) => set.status === "IN_PROGRESS") ??
             court.playing?.sets?.at(-1);
@@ -353,7 +355,15 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
                     <p className="break-words text-slate-900">
                       {teamsOf(court.playing)}
                     </p>
-                    {active ? (
+                    {relay?.segment ? (
+                      <p className="font-bold tabular-nums text-slate-900">
+                        Segmen {relay.segment.number}: {relay.sets[0]!.homeScore}–
+                        {relay.sets[0]!.awayScore}
+                        <span className="ml-2 text-xs font-normal text-slate-500">
+                          {relay.segment.waiting ? "menunggu pemain" : `target ${relay.segment.target}`}
+                        </span>
+                      </p>
+                    ) : active ? (
                       <p className="font-bold tabular-nums text-slate-900">
                         Gim {active.setNumber}: {active.homeScore}–
                         {active.awayScore}

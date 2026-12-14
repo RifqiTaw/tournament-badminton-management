@@ -21,6 +21,8 @@ export interface Placement {
 export function isScoreOnly(desk: CallDesk, event: MatchEvent): boolean {
   return (
     event.score?.status === 'IN_PROGRESS' &&
+    // A relay's points are not in the event: they need a read.
+    !event.score.relay &&
     desk.courts.some((court) => court.id === event.score!.courtId && court.playing?.id === event.matchId)
   );
 }

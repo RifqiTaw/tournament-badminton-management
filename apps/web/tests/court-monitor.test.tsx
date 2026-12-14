@@ -147,8 +147,9 @@ describe('court monitor', () => {
     vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
     const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(relayed(4));
     renderBoard();
-    await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
-    expect(screen.getByText('SEGMEN 1 · TARGET 20')).toBeInTheDocument();
+    // The queue has games of its own, so wait for what only the relay read brings.
+    expect(await screen.findByText('SEGMEN 1 · TARGET 20')).toBeInTheDocument();
+    expect(points('Alpha')).toHaveTextContent('4');
     expect(screen.getByText('Andi')).toBeInTheDocument();
 
     get.mockResolvedValue(relayed(9));

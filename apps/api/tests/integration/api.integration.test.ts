@@ -2865,6 +2865,17 @@ async function play(auth: Record<string, string>, match: MatchDetail, cmd: Relay
 const lineup = (match: MatchDetail): RelayCommandRequest['command'] => ({ type: 'START_SEGMENT', homeLineup: match.relay!.rosters.home.slice(0, 2).map((p) => p.id), awayLineup: match.relay!.rosters.away.slice(0, 2).map((p) => p.id) });
 
 describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
+  it('shows the running segment\'s points on the match desk', async () => {
+    const f = await relayFixture(); const [row] = await fixtures(f);
+    const court = await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan 1' });
+    await f.send(`matches/${row!.id}/call`, { courtId: court.id });
+    let match = await details(f.auth, row!.id);
+    match = await play(f.auth, match, lineup(match));
+    await play(f.auth, match, { type: 'POINT', side: 'HOME' });
+    const desk = await request(app).get(`/api/v1/admin/tournaments/${f.tournamentId}/call-desk`).set(f.auth).expect(200);
+    expect(desk.body.data.courts[0].playing.relay).toMatchObject({ homeScore: 1, awayScore: 0, activeSegment: 1, checkpoint: 2 });
+  });
+
   it('plays a singles segment and a mixed one, checked against the players\' profiles', async () => {
     const f = await relayFixture();
     const update = (body: object) => request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send(body);

@@ -88,6 +88,17 @@ describe('match desk data', () => {
     expect(get).toHaveBeenCalledTimes(1);
   });
 
+  it('reads the desk again for a relay point, which the event does not carry', async () => {
+    const get = vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue(desk());
+    const { result } = renderHook(() => useCallDesk('tournament-1'));
+    await waitFor(() => expect(result.current.data).not.toBeNull());
+
+    const event = scored(6, 4);
+    emit({ ...event, score: { ...event.score, sets: [], relay: true } });
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    expect(result.current.data!.courts[0]!.playing!.sets).toHaveLength(1);
+  });
+
   it('reads once more after the read under way, keeping its answer, however often it is asked', async () => {
     let answer: (value: CallDesk) => void = () => undefined;
     const get = vi.spyOn(adminApi.callDesk, 'get').mockResolvedValueOnce(desk())
