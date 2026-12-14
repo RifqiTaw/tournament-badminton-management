@@ -360,7 +360,20 @@ function CourtQueue({
                   </p>
                 ) : null}
                 {current.relay ? null : <QueueOpening key={current.id} match={current} />}
-                {/* Stays above the phone's bottom menu however long the names are. */}
+                {/* A relay starts with its first segment's players, chosen on the match screen. */}
+                {current.relay ? (
+                  <Button
+                    asChild
+                    size="lg"
+                    className="min-h-14 w-full rounded-2xl text-lg font-bold"
+                  >
+                    <Link href={`/scorer/matches/${current.id}`}>
+                      Isi susunan pemain
+                      <ArrowRight aria-hidden="true" className="size-5" />
+                    </Link>
+                  </Button>
+                ) : (
+                /* Stays above the phone's bottom menu however long the names are. */
                 <Button
                   size="lg"
                   className="sticky bottom-24 z-10 min-h-14 w-full rounded-2xl text-xl font-black shadow-lg sm:static sm:shadow-none"
@@ -374,6 +387,7 @@ function CourtQueue({
                   <Play aria-hidden="true" className="size-6" />
                   {pending ? "Memulai…" : "Mulai"}
                 </Button>
+                )}
               </>
             )}
           </CardContent>

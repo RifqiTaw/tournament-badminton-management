@@ -1178,6 +1178,12 @@ export function createMatchService(context: ApplicationContext) {
       const row = await loadMatch(id);
       if (row.kind === 'RUBBER') fail('INVALID_MATCH_TRANSITION', 'Catat walkover di pertandingan beregunya, bukan partainya');
       if (row.status !== 'SCHEDULED' && row.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Pertandingan ini sudah dimulai atau selesai. Walkover saat bermain dicatat dari HP wasit.');
+      // A relay has no games: its walkover is one of its own commands.
+      const [relay] = await context.db.select({ matchId: relayStates.matchId }).from(relayStates).where(eq(relayStates.matchId, id));
+      if (relay) {
+        if (teamId !== row.homeTeamId && teamId !== row.awayTeamId) fail('VALIDATION_FAILED', 'Tim ini tidak bermain di pertandingan ini');
+        return this.relayCommand(id, { command: { type: 'WALKOVER', side: teamId === row.homeTeamId ? 'HOME' : 'AWAY' }, expectedRevision: expectedRevision ?? row.revision, reason: 'Walkover dari meja panggil' }, principal, true, requestId);
+      }
       return command(id, { type: 'reportWalkover', walkoverAgainstTeamId: teamId }, expectedRevision, principal, undefined, { action: 'WALKOVER', reason: 'Walkover dari meja panggil', requestId });
     },
     retire(id: string, teamId: string, expectedRevision: number | undefined, principal: Principal, device?: string) {

@@ -60,6 +60,16 @@ describe('scorer workflow', () => {
     expect(screen.getByRole('button', { name: 'Mulai' })).toBeInTheDocument();
   });
 
+  it('opens a relay to pick its players instead of starting it as games', async () => {
+    window.localStorage.setItem('scorer-court', JSON.stringify({ tournamentId: 'tournament-1', courtId: 'court-1' }));
+    vi.spyOn(scorerApi, 'courts').mockResolvedValue(collection(scorerCourts));
+    const relay = { state: { configuration: { checkpoints: [5, 10] }, status: 'READY' as const, segments: [], resultType: null, winner: null, forfeitingSide: null }, homeScore: 0, awayScore: 0, activeSegment: 1, checkpoint: 5, canScore: false, canStartSegment: true, canCorrect: false, rosters: { home: [], away: [] } };
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([{ ...assignedMatch, relay }]));
+    renderAsScorer(<CourtQueueView />);
+    expect(await screen.findByRole('link', { name: 'Isi susunan pemain' })).toHaveAttribute('href', '/scorer/matches/match-1');
+    expect(screen.queryByRole('button', { name: 'Mulai' })).not.toBeInTheDocument();
+  });
+
   it("starts the court's next match with one tap and lists what follows", async () => {
     onCourtOne();
     const later = { ...assignedMatch, id: 'match-2', scheduledAt: '2026-10-01T10:00:00.000Z', context: { ...assignedMatch.context, homeTeam: { id: 'team-c', displayName: 'Charlie' }, awayTeam: { id: 'team-d', displayName: 'Delta' } } };

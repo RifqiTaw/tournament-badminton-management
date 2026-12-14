@@ -2865,6 +2865,13 @@ async function play(auth: Record<string, string>, match: MatchDetail, cmd: Relay
 const lineup = (match: MatchDetail): RelayCommandRequest['command'] => ({ type: 'START_SEGMENT', homeLineup: match.relay!.rosters.home.slice(0, 2).map((p) => p.id), awayLineup: match.relay!.rosters.away.slice(0, 2).map((p) => p.id) });
 
 describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
+  it('records a walkover at the match desk for a relay', async () => {
+    const f = await relayFixture(); const [row] = await fixtures(f);
+    const match = await details(f.auth, row!.id);
+    await request(app).post(`/api/v1/admin/matches/${match.id}/walkover`).set(f.auth).send({ walkoverAgainstTeamId: match.homeTeamId, expectedRevision: match.revision }).expect(200);
+    expect(await details(f.auth, match.id)).toMatchObject({ status: 'COMPLETED', resultType: 'WALKOVER', winnerTeamId: match.awayTeamId });
+  });
+
   it('shows the running segment\'s points on the match desk', async () => {
     const f = await relayFixture(); const [row] = await fixtures(f);
     const court = await f.send(`tournaments/${f.tournamentId}/courts`, { name: 'Lapangan 1' });
