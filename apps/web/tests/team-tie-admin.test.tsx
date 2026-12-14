@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MatchDetailView } from '@/components/admin/match-detail-view';
+import { RelayConfigurationCard } from '@/components/admin/relay-configuration-card';
 import { adminApi } from '@/lib/api/admin';
 import { communitiesApi } from '@/lib/api/communities';
 
@@ -210,5 +211,28 @@ describe('admin TEAM NORMAL tie', () => {
     expect(screen.getByText(/Open Singles · kelola pertandingan/)).toBeInTheDocument();
     expect(screen.getByText('Skor per gim')).toBeInTheDocument();
     expect(screen.queryByText('Partai')).not.toBeInTheDocument();
+  });
+});
+
+describe('admin relay segments', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('gives every checkpoint a kind, and saves none while all are open doubles', async () => {
+    const update = vi.spyOn(adminApi.categories, 'update').mockResolvedValue(category);
+    const relay = { ...category, competitionMode: 'TEAM' as const, teamMatchFormat: 'RELAY' as const, status: 'DRAFT' as const, relayCheckpoints: [20, 40] };
+    renderAsAdmin(<RelayConfigurationCard api={{} as never} category={relay} onSaved={async () => undefined} />);
+    const save = await screen.findByRole('button', { name: 'Simpan checkpoint' });
+
+    fireEvent.click(save);
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.anything(), relay.id, { relayCheckpoints: [20, 40], relaySegments: null }));
+
+    fireEvent.change(screen.getByLabelText('Checkpoint estafet'), { target: { value: '20,40,60' } });
+    fireEvent.change(screen.getByLabelText('Segmen 3 · sampai 60'), { target: { value: 'SINGLES:MALE' } });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith(expect.anything(), relay.id, {
+      relayCheckpoints: [20, 40, 60],
+      relaySegments: [{ discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'SINGLES', gender: 'MALE' }],
+    }));
   });
 });

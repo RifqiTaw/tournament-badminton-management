@@ -104,7 +104,7 @@ export function validateLineup(input: {
   readonly rosterPlayerIds: readonly string[];
   readonly playerIds: readonly string[];
   readonly gender?: RubberGender | null | undefined;
-  readonly players?: ReadonlyMap<string, LineupPlayer>;
+  readonly players?: ReadonlyMap<string, LineupPlayer> | undefined;
 }): Result<readonly string[], DomainError> {
   const required = lineupSize(input.discipline);
   if (input.playerIds.length !== required) {

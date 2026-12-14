@@ -210,11 +210,11 @@ export function createMatchService(context: ApplicationContext) {
     }
   }
 
-  async function detail(row: typeof matches.$inferSelect, admin = false) {
+  async function detail(row: typeof matches.$inferSelect, admin = false, relayGenders = admin) {
     const projection = await context.db.transaction(async (transaction) => {
       const [latest] = await transaction.select().from(matches).where(eq(matches.id, row.id)).for('share');
       if (!latest) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
-      return { row: latest, relay: await relayProjection(transaction, latest) };
+      return { row: latest, relay: await relayProjection(transaction, latest, { genders: relayGenders }) };
     });
     const sets = await context.db.select().from(matchSets).where(eq(matchSets.matchId, projection.row.id)).orderBy(asc(matchSets.setNumber));
     const base = detailOf(projection.row, projection.relay, sets, admin);
@@ -366,7 +366,7 @@ export function createMatchService(context: ApplicationContext) {
 
   async function scorerDetail(row: typeof matches.$inferSelect) {
     const fresh = (await context.db.select({ scorerDeviceId: matches.scorerDeviceId }).from(matches).where(eq(matches.id, row.id)))[0];
-    return { ...await detail(row), incidents: await incidentsOf(row.id), context: await scorerContext(row), scorerDeviceId: fresh?.scorerDeviceId ?? row.scorerDeviceId };
+    return { ...await detail(row, false, true), incidents: await incidentsOf(row.id), context: await scorerContext(row), scorerDeviceId: fresh?.scorerDeviceId ?? row.scorerDeviceId };
   }
 
   /**
@@ -701,7 +701,10 @@ export function createMatchService(context: ApplicationContext) {
             if (occupied.length) fail('COURT_OCCUPIED', 'Lapangan sedang dipakai');
           }
         }
-        const next = unwrapDomain(transitionRelay(state, input.command, { home: await rosterOf(transaction, row.homeTeamId), away: await rosterOf(transaction, row.awayTeamId) }));
+        const lineupPlayers = input.command.type === 'START_SEGMENT'
+          ? await lineupPlayersOf(transaction, row.tournamentId, [...input.command.homeLineup, ...input.command.awayLineup])
+          : undefined;
+        const next = unwrapDomain(transitionRelay(state, input.command, { home: await rosterOf(transaction, row.homeTeamId), away: await rosterOf(transaction, row.awayTeamId) }, lineupPlayers));
         await persistRelayState(transaction, row, next, context.now().toISOString());
         if (next.status === 'COMPLETED') {
           const winnerId = next.winner === 'HOME' ? row.homeTeamId : row.awayTeamId;

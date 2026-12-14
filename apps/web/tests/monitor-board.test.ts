@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeGame, bestColumns, gameLabel, markedSide, type BoardScore } from '@/lib/monitor-board';
+import { activeGame, bestColumns, gameLabel, markedSide, relayBoard, type BoardScore } from '@/lib/monitor-board';
 
 const teams = { homeTeamId: 'h', awayTeamId: 'a' };
 const score = (overrides: Partial<BoardScore> = {}): BoardScore => ({
@@ -11,7 +11,27 @@ const set = (setNumber: number, homeScore: number, awayScore: number, status: st
   ...(serviceSide ? { serviceState: { side: serviceSide, playerIndex: 0 as const, homeRight: 0 as const, awayRight: 0 as const } } : {}),
 });
 
+const relay = (canScore: boolean) => ({
+  status: 'IN_PROGRESS' as const,
+  relay: {
+    state: { configuration: { checkpoints: [20, 40] }, status: 'IN_PROGRESS' as const, segments: [{ segmentNumber: 1, homeLineup: ['h1'], awayLineup: ['a1'], homeScore: 20, awayScore: 12 }], resultType: null, winner: null, forfeitingSide: null },
+    rosters: { home: [{ id: 'h1', name: 'Andi' }], away: [{ id: 'a1', name: 'Candra' }] },
+    homeScore: 20, awayScore: 12, activeSegment: canScore ? 1 : 2, checkpoint: canScore ? 20 : 40, canScore, canStartSegment: !canScore, canCorrect: true,
+  },
+});
+
 describe('monitor board', () => {
+  it('draws a relay as its cumulative points, the segment and who is playing it', () => {
+    const playing = relayBoard(relay(true))!;
+    expect(playing.sets).toEqual([{ setNumber: 1, homeScore: 20, awayScore: 12, status: 'IN_PROGRESS' }]);
+    expect(gameLabel(score(playing))).toBe('SEGMEN 1 · TARGET 20');
+    expect(playing.players).toEqual({ home: ['Andi'], away: ['Candra'] });
+    expect(gameLabel(score(relayBoard(relay(false))!))).toBe('SEGMEN 2 · MENUNGGU PEMAIN');
+    expect(relayBoard(relay(false))!.players).toBeNull();
+    expect(gameLabel(score({ ...playing, status: 'COMPLETED' }))).toBe('SELESAI');
+    expect(relayBoard({ status: 'IN_PROGRESS' })).toBeNull();
+  });
+
   it('lights the side that served the last rally, the game winner between games, the match winner at the end', () => {
     expect(markedSide(score({ sets: [set(1, 0, 0, 'IN_PROGRESS', 'HOME')] }), teams)).toBeNull();
     expect(markedSide(score({ sets: [set(1, 4, 3, 'IN_PROGRESS', 'HOME')] }), teams)).toBe('home');

@@ -25,6 +25,25 @@ describe('relay UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'] }, undefined));
   });
+  it('asks for one player in a singles segment and offers only the right gender', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const singles: ScorerMatch = { ...ready, relay: { ...ready.relay!,
+      state: { ...ready.relay!.state, configuration: { checkpoints: [2, 4], segments: [{ discipline: 'SINGLES', gender: 'FEMALE' }, { discipline: 'DOUBLES' }] } },
+      rosters: {
+        home: [{ id: 'h1', name: 'Home Man', gender: 'MALE' }, { id: 'h2', name: 'Home Woman', gender: 'FEMALE' }, { id: 'h3', name: 'Home Unknown' }],
+        away: [{ id: 'a1', name: 'Away Woman', gender: 'FEMALE' }],
+      },
+    } };
+    render(<RelayPanel match={singles} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByText(/Segmen 1 · Tunggal Putri · Target 2/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Alpha pemain 2')).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Home Man' })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Home Unknown (jenis kelamin belum diisi)' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Alpha pemain 1'), { target: { value: 'h2' } });
+    fireEvent.change(screen.getByLabelText('Bravo pemain 1'), { target: { value: 'a1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: ['h2'], awayLineup: ['a1'] }, undefined));
+  });
   it('shows cumulative points and gates the next checkpoint using server capabilities', () => {
     const next = { ...live, relay: { ...live.relay!, homeScore: 2, activeSegment: 2, checkpoint: 4, canScore: false, canStartSegment: true } };
     render(<RelayPanel match={next} home="Alpha" away="Bravo" onCommand={vi.fn()} />);

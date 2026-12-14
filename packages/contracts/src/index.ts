@@ -22,6 +22,7 @@ export * from './resources/community.js';
 export * from './resources/auth.js';
 export * from './resources/tournament.js';
 export * from './resources/category.js';
+export * from './resources/rubber.js';
 export * from './resources/player.js';
 export * from './resources/team.js';
 export * from './resources/registration.js';

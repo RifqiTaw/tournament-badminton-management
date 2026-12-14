@@ -39,6 +39,7 @@ import {
   transitionCategory,
   transitionTournament,
   validateAgainstTeamCount,
+  validateRelayConfiguration,
   validateStructure,
   validateTieRubbers,
   type TieRubberDefinition,
@@ -253,6 +254,7 @@ export function createTournamentService(context: ApplicationContext) {
       rosterMaxSize: row.rosterMaxSize,
       teamMatchFormat: row.teamMatchFormat,
       relayCheckpoints: row.relayCheckpoints,
+      relaySegments: row.relaySegments as TieRubberDefinition[] | null,
       tieRubbers: row.tieRubbers as TieRubberDefinition[] | null,
       scheduleSource: row.scheduleSource as 'APP' | 'IMPORT',
       confirmedTeams: confirmed[0]?.value ?? 0,
@@ -539,6 +541,7 @@ export function createTournamentService(context: ApplicationContext) {
           teamMatchFormat: input.competitionMode === 'TEAM' ? input.teamMatchFormat ?? 'NORMAL' : null,
           tieRubbers: input.tieRubbers ?? null,
           relayCheckpoints: input.relayCheckpoints ?? null,
+          relaySegments: input.relaySegments ?? null,
           format: configuration.format,
           formatChosen,
           minTeams: input.minTeams,
@@ -564,6 +567,14 @@ export function createTournamentService(context: ApplicationContext) {
       const before = await loadCategory(id);
       if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
       if (input.relayCheckpoints !== undefined && before.teamMatchFormat !== 'RELAY') fail('VALIDATION_FAILED', 'Checkpoint hanya untuk estafet');
+      if (input.relaySegments !== undefined && before.teamMatchFormat !== 'RELAY') fail('VALIDATION_FAILED', 'Jenis segmen hanya untuk estafet');
+      if (input.relayCheckpoints !== undefined || input.relaySegments !== undefined) {
+        // Checked as they will be together: there is one segment kind per checkpoint.
+        const checkpoints = input.relayCheckpoints ?? before.relayCheckpoints;
+        const segments = input.relaySegments === undefined ? before.relaySegments as TieRubberDefinition[] | null : input.relaySegments;
+        if (checkpoints !== null) unwrapDomain(validateRelayConfiguration({ checkpoints, ...(segments === null ? {} : { segments }) }));
+        else if (segments !== null) fail('VALIDATION_FAILED', 'Isi checkpoint estafet dulu');
+      }
       if (input.tieRubbers !== undefined && before.teamMatchFormat !== 'NORMAL') fail('VALIDATION_FAILED', 'Susunan partai hanya untuk kategori beregu format normal');
       if (input.tieRubbers !== undefined) unwrapDomain(validateTieRubbers(input.tieRubbers));
       const resizing = input.rosterSize !== undefined || input.rosterMaxSize !== undefined;

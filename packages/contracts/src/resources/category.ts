@@ -9,11 +9,12 @@ import {
 import {
   categoryStatusSchema,
   competitionModeSchema,
-  disciplineSchema, rubberGenderSchema,
+  disciplineSchema,
   teamMatchFormatSchema,
   tournamentFormatSchema,
 } from '../enums.js';
 import { tournamentConfigurationSchema } from './configuration.js';
+import { tieRubberDefinitionSchema } from './rubber.js';
 
 /**
  * Tournament category resources (api-design.md §5.2).
@@ -52,11 +53,6 @@ export const formatSummarySchema = z.object({
 export type FormatSummary = z.infer<typeof formatSummarySchema>;
 
 /** One rubber of a TEAM NORMAL tie; its position in the list is its order of play. */
-export const tieRubberDefinitionSchema = z
-  .object({ discipline: disciplineSchema, /** Omitted or null: open to anyone. */ gender: rubberGenderSchema.nullable().optional() })
-  .refine((rubber) => rubber.gender !== 'MIXED' || rubber.discipline === 'DOUBLES', { message: 'Campuran hanya untuk partai ganda', path: ['gender'] });
-export type TieRubberDefinition = z.infer<typeof tieRubberDefinitionSchema>;
-
 /** Odd so the winning squad always holds an outright majority (Phase 12.5). */
 export const tieRubbersSchema = z
   .array(tieRubberDefinitionSchema)
@@ -78,6 +74,8 @@ export const categoryDetailSchema = categorySummarySchema.extend({
   /** The rubbers of every NORMAL tie, in order of play; null until configured. */
   tieRubbers: z.array(tieRubberDefinitionSchema).nullable(),
   relayCheckpoints: relayConfigurationSchema.shape.checkpoints.nullable().optional(),
+  /** Who plays each relay segment, one per checkpoint; null means every segment is open doubles. */
+  relaySegments: z.array(tieRubberDefinitionSchema).nullable().optional(),
   /**
    * APP: this app draws and lays out the matches. IMPORT: they come from an imported
    * order of play (Tournament Planner, the PBSI system), whose draw stays the source.
@@ -121,6 +119,8 @@ export const createCategoryRequestSchema = z
     /** NORMAL only; may also be set later, before the draw. */
     tieRubbers: tieRubbersSchema.optional(),
     relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
+    /** RELAY only, one per checkpoint; omitted means every segment is open doubles. */
+    relaySegments: z.array(tieRubberDefinitionSchema).optional(),
     /** Omitted means the organiser picks the format later, in the configuration. */
     format: tournamentFormatSchema.optional(),
     minTeams: positiveIntSchema.min(2).default(2),
@@ -130,6 +130,7 @@ export const createCategoryRequestSchema = z
     configuration: tournamentConfigurationSchema.optional(),
   })
   .refine((body) => body.relayCheckpoints === undefined || (body.competitionMode === 'TEAM' && body.teamMatchFormat === 'RELAY'), { message: 'Checkpoint hanya untuk estafet', path: ['relayCheckpoints'] })
+  .refine((body) => body.relaySegments === undefined || (body.teamMatchFormat === 'RELAY' && body.relaySegments.length === body.relayCheckpoints?.length), { message: 'Jumlah segmen estafet harus sama dengan jumlah checkpoint', path: ['relaySegments'] })
   .refine((body) => body.teamMatchFormat !== 'RELAY' || (body.rosterSize !== undefined && body.rosterSize >= 2), { message: 'Estafet membutuhkan minimal dua pemain per skuad', path: ['rosterSize'] })
   .refine((body) => body.maxTeams === undefined || body.maxTeams >= body.minTeams, {
     message: 'Maksimal tim tidak boleh kurang dari minimal tim',
@@ -169,6 +170,8 @@ export const updateCategoryRequestSchema = z
     /** Only on a TEAM NORMAL category, and only before the draw. */
     tieRubbers: tieRubbersSchema.optional(),
     relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
+    /** RELAY only; null returns every segment to open doubles. */
+    relaySegments: z.array(tieRubberDefinitionSchema).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Isi minimal satu data',

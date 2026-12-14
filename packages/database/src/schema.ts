@@ -287,6 +287,8 @@ export const tournamentCategories = pgTable(
      */
     tieRubbers: jsonb('tie_rubbers'),
     relayCheckpoints: integer('relay_checkpoints').array(),
+    // Who plays each relay segment, one per checkpoint; null means every segment is open doubles.
+    relaySegments: jsonb('relay_segments'),
     /**
      * Who lays out this category's matches: APP (its own draw, groups and bracket) or
      * IMPORT (an order of play imported from Tournament Planner, the PBSI system, whose
@@ -303,6 +305,7 @@ export const tournamentCategories = pgTable(
     check('chk_categories_team_match_format', sql`(${table.competitionMode} = 'TEAM') = (${table.teamMatchFormat} is not null)`),
     check('chk_categories_tie_rubbers', sql`${table.tieRubbers} is null or (${table.teamMatchFormat} = 'NORMAL' and jsonb_typeof(${table.tieRubbers}) = 'array' and jsonb_array_length(${table.tieRubbers}) % 2 = 1)`),
     check('chk_categories_relay_checkpoints', sql`${table.relayCheckpoints} is null or (${table.teamMatchFormat} is not null and ${table.teamMatchFormat} = 'RELAY' and relay_checkpoints_valid(${table.relayCheckpoints}))`),
+    check('chk_categories_relay_segments', sql`${table.relaySegments} is null or (${table.relayCheckpoints} is not null and jsonb_typeof(${table.relaySegments}) = 'array' and jsonb_array_length(${table.relaySegments}) = cardinality(${table.relayCheckpoints}))`),
     unique('uniq_categories_tournament_code').on(table.tournamentId, table.code),
     unique('uniq_categories_id_tournament').on(table.id, table.tournamentId),
     check('chk_categories_min_teams', sql`${table.minTeams} >= 2`),
@@ -961,7 +964,12 @@ export const matches = pgTable(
 export const relayStates = pgTable('relay_states', {
   matchId: uuid('match_id').primaryKey().references(() => matches.id, { onDelete: 'cascade' }),
   checkpoints: integer('checkpoints').array().notNull(),
-}, (table) => [check('chk_relay_checkpoints', sql`relay_checkpoints_valid(${table.checkpoints})`)]);
+  // The category's segment kinds as they were at the draw; as immutable as the checkpoints.
+  segmentKinds: jsonb('segment_kinds'),
+}, (table) => [
+  check('chk_relay_checkpoints', sql`relay_checkpoints_valid(${table.checkpoints})`),
+  check('chk_relay_segment_kinds', sql`${table.segmentKinds} is null or (jsonb_typeof(${table.segmentKinds}) = 'array' and jsonb_array_length(${table.segmentKinds}) = cardinality(${table.checkpoints}))`),
+]);
 
 export const relaySegments = pgTable('relay_segments', {
   id: uuid('id').primaryKey(),
@@ -975,7 +983,9 @@ export const relaySegments = pgTable('relay_segments', {
   unique('uniq_relay_segment_number').on(table.matchId, table.segmentNumber),
   check('chk_relay_segment_number', sql`${table.segmentNumber} > 0`),
   check('chk_relay_segment_scores', sql`${table.homeScore} >= 0 and ${table.awayScore} >= 0`),
-  check('chk_relay_segment_lineups', sql`cardinality(${table.homeLineup}) = 2 and cardinality(${table.awayLineup}) = 2 and array_position(${table.homeLineup}, null) is null and array_position(${table.awayLineup}, null) is null and ${table.homeLineup}[1] <> ${table.homeLineup}[2] and ${table.awayLineup}[1] <> ${table.awayLineup}[2] and not (${table.homeLineup} && ${table.awayLineup})`),
+  // One player each for a singles segment, two each for doubles. A missing second element
+  // makes the comparison null, which a check lets through.
+  check('chk_relay_segment_lineups', sql`cardinality(${table.homeLineup}) in (1, 2) and cardinality(${table.awayLineup}) = cardinality(${table.homeLineup}) and array_position(${table.homeLineup}, null) is null and array_position(${table.awayLineup}, null) is null and ${table.homeLineup}[1] <> ${table.homeLineup}[2] and ${table.awayLineup}[1] <> ${table.awayLineup}[2] and not (${table.homeLineup} && ${table.awayLineup})`),
 ]);
 
 export const matchSets = pgTable(

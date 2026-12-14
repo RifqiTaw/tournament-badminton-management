@@ -8,10 +8,11 @@ describe('relay contracts', () => {
     for (const checkpoints of [[1], [20, 40, 60], [5, 7, 12, 19]]) expect(relayConfigurationSchema.safeParse({ checkpoints }).success).toBe(true);
     for (const checkpoints of [[], [0], [2, 2], [3, 1], [1.2], [2147483648]]) expect(relayConfigurationSchema.safeParse({ checkpoints }).success).toBe(false);
   });
-  it('uses doubles lineups, entity identities and cumulative integer scores', () => {
+  it('uses one- or two-player lineups, entity identities and cumulative integer scores', () => {
     const segment = { segmentNumber: 2, homeLineup, awayLineup, homeScore: 40, awayScore: 37 };
     expect(relaySegmentSchema.safeParse(segment).success).toBe(true);
-    for (const patch of [{ homeLineup: [homeLineup[0]] }, { homeLineup: [homeLineup[0], homeLineup[0]] }, { homeLineup: ['', 'h2'] }, { awayScore: -1 }, { segmentNumber: 0 }]) expect(relaySegmentSchema.safeParse({ ...segment, ...patch }).success).toBe(false);
+    expect(relaySegmentSchema.safeParse({ ...segment, homeLineup: [homeLineup[0]], awayLineup: [awayLineup[0]] }).success).toBe(true);
+    for (const patch of [{ homeLineup: [] }, { homeLineup: [...homeLineup, ...awayLineup] }, { homeLineup: [homeLineup[0], homeLineup[0]] }, { homeLineup: ['', 'h2'] }, { awayScore: -1 }, { segmentNumber: 0 }]) expect(relaySegmentSchema.safeParse({ ...segment, ...patch }).success).toBe(false);
   });
   it('carries the owning match revision and independent relay state', () => {
     const value = { matchId: homeLineup[0], revision: 3, state: { configuration: { checkpoints: [20, 40] }, status: 'READY', segments: [], winner: null, resultType: null, forfeitingSide: null } };

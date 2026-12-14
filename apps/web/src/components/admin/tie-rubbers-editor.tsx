@@ -47,6 +47,37 @@ const kindValue = (rubber: TieRubberDefinition) =>
 const kindName = (rubber: TieRubberDefinition) =>
   `${rubberKindLabel(rubber.discipline, rubber.gender)}${rubber.gender ? "" : " bebas"}`;
 
+/** Picks what one partai, or one relay segment, is played as. */
+export function KindSelect({
+  value,
+  onChange,
+  disabled = false,
+  ...props
+}: {
+  value: TieRubberDefinition;
+  onChange: (kind: TieRubberDefinition) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <select
+      {...props}
+      className={selectClassName}
+      disabled={disabled}
+      value={kindValue(value)}
+      onChange={(event) => {
+        const kind = KINDS.find((entry) => kindValue(entry) === event.target.value);
+        if (kind) onChange(kind);
+      }}
+    >
+      {KINDS.map((kind) => (
+        <option key={kindValue(kind)} value={kindValue(kind)}>
+          {kindName(kind)}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** How many rubbers a tie is made of and what each one is, in order of play. */
 export function TieRubbersEditor({
   value,
@@ -104,28 +135,17 @@ export function TieRubbersEditor({
       <div className="grid gap-3 sm:grid-cols-2">
         {value.map((rubber, index) => (
           <Field key={index} label={`Partai ${index + 1}`}>
-            <select
-              className={selectClassName}
+            <KindSelect
+              value={rubber}
               disabled={disabled}
-              value={kindValue(rubber)}
-              onChange={(event) => {
-                const kind = KINDS.find(
-                  (entry) => kindValue(entry) === event.target.value,
-                );
-                if (kind)
-                  onChange(
-                    value.map((entry, position) =>
-                      position === index ? kind : entry,
-                    ),
-                  );
-              }}
-            >
-              {KINDS.map((kind) => (
-                <option key={kindValue(kind)} value={kindValue(kind)}>
-                  {kindName(kind)}
-                </option>
-              ))}
-            </select>
+              onChange={(kind) =>
+                onChange(
+                  value.map((entry, position) =>
+                    position === index ? kind : entry,
+                  ),
+                )
+              }
+            />
           </Field>
         ))}
       </div>

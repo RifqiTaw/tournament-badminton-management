@@ -135,6 +135,28 @@ describe('court monitor', () => {
     expect(points('Alpha')).toHaveTextContent('5');
   });
 
+  it('reads a relay again on every event, and shows the segment and its players', async () => {
+    const relayed = (homeScore: number) => ({
+      ...liveMatch, revision: homeScore, sets: [],
+      relay: {
+        state: { configuration: { checkpoints: [20, 40] }, status: 'IN_PROGRESS' as const, segments: [{ segmentNumber: 1, homeLineup: ['h1'], awayLineup: ['a1'], homeScore, awayScore: 3 }], resultType: null, winner: null, forfeitingSide: null },
+        rosters: { home: [{ id: 'h1', name: 'Andi' }], away: [{ id: 'a1', name: 'Candra' }] },
+        homeScore, awayScore: 3, activeSegment: 1, checkpoint: 20, canScore: true, canStartSegment: false, canCorrect: true,
+      },
+    });
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
+    const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(relayed(4));
+    renderBoard();
+    await waitFor(() => expect(points('Alpha')).toHaveTextContent('4'));
+    expect(screen.getByText('SEGMEN 1 · TARGET 20')).toBeInTheDocument();
+    expect(screen.getByText('Andi')).toBeInTheDocument();
+
+    get.mockResolvedValue(relayed(9));
+    const event = scored(9, 0, 0) as Extract<RealtimeChangeEvent, { type: 'match.changed' }>;
+    act(() => realtime.listeners.forEach((listener) => listener({ ...event, score: { ...event.score!, sets: [], relay: true } })));
+    await waitFor(() => expect(points('Alpha')).toHaveTextContent('9'));
+  });
+
   it('keeps a finished match up with its result until the next one starts', async () => {
     const queue = vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);

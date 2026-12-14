@@ -11,6 +11,10 @@ export interface BoardScore {
   startedAt?: string | null;
   completedAt?: string | null;
   sets: BoardSet[];
+  /** A relay's running segment; its cumulative points are the one entry of `sets`. */
+  segment?: { number: number; target: number; waiting: boolean } | null;
+  /** Who of each squad plays that segment; absent between segments. */
+  players?: Record<BoardSide, string[]> | null;
 }
 
 export interface BoardSet {
@@ -50,9 +54,33 @@ export function markedSide(score: BoardScore, teams: { homeTeamId: string | null
   return service?.side === 'HOME' ? 'home' : service?.side === 'AWAY' ? 'away' : null;
 }
 
+/**
+ * A relay as the board draws a match: the cumulative points as one running "game", the
+ * segment they are being played in and, while it runs, who is on court. Null for any
+ * other match.
+ */
+export function relayBoard(match: Pick<ScorerMatch, 'relay' | 'status'>): Pick<BoardScore, 'sets' | 'segment' | 'players'> | null {
+  const relay = match.relay;
+  if (!relay) return null;
+  const number = relay.activeSegment ?? Math.max(relay.state.segments.length, 1);
+  const segment = relay.canScore ? relay.state.segments.at(-1) : undefined;
+  const names = new Map([...relay.rosters.home, ...relay.rosters.away].map((player) => [player.id, player.name]));
+  const named = (ids: readonly string[]) => ids.map((id) => names.get(id) ?? 'Pemain');
+  return {
+    sets: [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS' }],
+    segment: {
+      number,
+      target: relay.state.configuration.checkpoints[number - 1] ?? 0,
+      waiting: relay.activeSegment !== null && !relay.canScore,
+    },
+    players: segment ? { home: named(segment.homeLineup), away: named(segment.awayLineup) } : null,
+  };
+}
+
 /** The header's game label: "GIM 2", "GIM 2 SELESAI" between games, "SELESAI" at the end. */
 export function gameLabel(score: BoardScore): string {
   if (score.status === 'COMPLETED') return 'SELESAI';
+  if (score.segment) return `SEGMEN ${score.segment.number} · ${score.segment.waiting ? 'MENUNGGU PEMAIN' : `TARGET ${score.segment.target}`}`;
   const active = activeGame(score.sets);
   if (active === null) return '';
   return `GIM ${active.setNumber}${active.status === 'COMPLETED' ? ' SELESAI' : ''}`;

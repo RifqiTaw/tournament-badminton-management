@@ -24,6 +24,8 @@ export const realtimeMatchScoreSchema = z.object({
   awaySetsWon: z.number().int().nonnegative(),
   winnerTeamId: entityIdSchema.nullable(),
   updatedAt: isoDateTimeSchema,
+  /** A relay's points are not in `sets`: read the match for them. */
+  relay: z.boolean().optional(),
   sets: z.array(z.object({
     setNumber: z.number().int().positive(),
     homeScore: z.number().int().nonnegative(),

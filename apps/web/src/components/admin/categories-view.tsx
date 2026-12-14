@@ -3,6 +3,7 @@
 import {
   createCategoryRequestSchema,
   type AdminCategoryDetail,
+  type TieRubberDefinition,
 } from "@tournament/contracts";
 import { ArrowRight, LayoutGrid, Plus, Settings2, Upload, Users } from "lucide-react";
 import Link from "next/link";
@@ -10,6 +11,12 @@ import { useState } from "react";
 
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
+import {
+  RelaySegmentsEditor,
+  allOpenDoubles,
+  parseCheckpoints,
+  segmentsFor,
+} from "@/components/admin/relay-segments-editor";
 import {
   DEFAULT_TIE_RUBBERS,
   TieRubbersEditor,
@@ -61,6 +68,7 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
     rosterMaxSize: "",
     teamMatchFormat: "NORMAL",
     relayCheckpoints: "",
+    relaySegments: [] as TieRubberDefinition[],
     tieRubbers: [...DEFAULT_TIE_RUBBERS],
     minTeams: "2",
     maxTeams: "",
@@ -69,6 +77,7 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
+    const kinds = segmentsFor(parseCheckpoints(form.relayCheckpoints), form.relaySegments);
     // No format here: like a category imported from TMS, it is picked afterwards in "Format & aturan".
     const parsed = createCategoryRequestSchema.safeParse({
       ...form,
@@ -79,6 +88,12 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
         form.teamMatchFormat === "RELAY" &&
         form.relayCheckpoints.trim()
           ? form.relayCheckpoints.split(",").map(Number)
+          : undefined,
+      relaySegments:
+        form.competitionMode === "TEAM" &&
+        form.teamMatchFormat === "RELAY" &&
+        !allOpenDoubles(kinds)
+          ? kinds
           : undefined,
       tieRubbers:
         form.competitionMode === "TEAM" && form.teamMatchFormat === "NORMAL"
@@ -288,6 +303,17 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                               }
                             />
                           </Field>
+                        )}
+                        {form.teamMatchFormat === "RELAY" && (
+                          <div className="sm:col-span-2">
+                            <RelaySegmentsEditor
+                              checkpoints={parseCheckpoints(form.relayCheckpoints)}
+                              value={form.relaySegments}
+                              onChange={(relaySegments) =>
+                                setForm({ ...form, relaySegments })
+                              }
+                            />
+                          </div>
                         )}
                       </>
                     )}

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { Feedback } from "@/components/admin/feedback";
+import { LineupOptions, requiredGender } from "@/components/lineup-options";
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -314,11 +315,8 @@ function LineupSide({
   onChange: (next: string[]) => void;
 }) {
   const members = roster ?? [];
-  /** Who may take this place: null means anyone. */
-  const requiredAt = (index: number) =>
-    gender === "MIXED" ? (index === 0 ? "MALE" : "FEMALE") : (gender ?? null);
   const short = value.some((_, index) => {
-    const required = requiredAt(index);
+    const required = requiredGender(gender, index);
     return required !== null && !members.some((member) => member.gender === required);
   });
   return (
@@ -345,32 +343,16 @@ function LineupSide({
             }
           >
             <option value="">Pilih dari skuad…</option>
-            {members
-              .filter((member) => {
-                const required = requiredAt(index);
-                return (
-                  required === null ||
-                  member.player.id === selected ||
-                  !member.gender ||
-                  member.gender === required
-                );
-              })
-              .map((member) => {
-                const unknown = requiredAt(index) !== null && !member.gender;
-                return (
-                  <option
-                    key={member.player.id}
-                    value={member.player.id}
-                    disabled={
-                      member.player.id !== selected &&
-                      (unknown || value.includes(member.player.id))
-                    }
-                  >
-                    {member.player.displayName ?? member.player.fullName}
-                    {unknown ? " (jenis kelamin belum diisi)" : ""}
-                  </option>
-                );
-              })}
+            <LineupOptions
+              members={members.map((member) => ({
+                id: member.player.id,
+                name: member.player.displayName ?? member.player.fullName,
+                gender: member.gender,
+              }))}
+              required={requiredGender(gender, index)}
+              selected={selected}
+              taken={value}
+            />
           </select>
         </Field>
       ))}

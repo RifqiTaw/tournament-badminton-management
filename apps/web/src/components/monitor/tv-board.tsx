@@ -100,6 +100,8 @@ export const TvBoard = memo(function TvBoard({
 }) {
   const active = score ? activeGame(score.sets) : null;
   const marked = shown && score ? markedSide(score, shown) : null;
+  // In a relay the names are the segment's players, and the squad takes the club's line.
+  const segmentPlayers = score?.players ?? null;
   const finished = score?.status === "COMPLETED";
   const idle = waiting !== null && shown === null;
   const [boardRef, unit] = useMeasuredUnit();
@@ -120,8 +122,8 @@ export const TvBoard = memo(function TvBoard({
         {shown && score ? (
           <section aria-label="Skor" className="tvb-board">
             {SIDES.map((side) => {
-              const players = playersOf(shown, side);
-              const clubs = shown.context.clubs?.[side];
+              const players = segmentPlayers?.[side] ?? playersOf(shown, side);
+              const clubs = segmentPlayers ? [teamName(shown, side)] : shown.context.clubs?.[side];
               // The lit side is the serving side; in doubles the server is also named for screen readers.
               const servingIndex =
                 !finished && active?.status === "IN_PROGRESS" && active.serviceState?.side === side.toUpperCase()

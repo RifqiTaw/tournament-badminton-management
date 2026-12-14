@@ -2865,6 +2865,35 @@ async function play(auth: Record<string, string>, match: MatchDetail, cmd: Relay
 const lineup = (match: MatchDetail): RelayCommandRequest['command'] => ({ type: 'START_SEGMENT', homeLineup: match.relay!.rosters.home.slice(0, 2).map((p) => p.id), awayLineup: match.relay!.rosters.away.slice(0, 2).map((p) => p.id) });
 
 describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
+  it('plays a singles segment and a mixed one, checked against the players\' profiles', async () => {
+    const f = await relayFixture();
+    const update = (body: object) => request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send(body);
+    await update({ relaySegments: [{ discipline: 'SINGLES' }] }).expect(422);
+    const relaySegments = [{ discipline: 'SINGLES', gender: 'MALE' }, { discipline: 'DOUBLES', gender: 'MIXED' }];
+    expect((await update({ relaySegments }).expect(200)).body.data.relaySegments).toEqual(relaySegments);
+    const [row] = await fixtures(f);
+    let match = await details(f.auth, row!.id);
+    expect(match.relay!.state.configuration.segments).toEqual(relaySegments);
+    for (const roster of [match.relay!.rosters.home, match.relay!.rosters.away]) {
+      for (const [index, gender] of (['MALE', 'FEMALE'] as const).entries()) {
+        await request(app).put(`/api/v1/admin/communities/${f.owner.communityId}/player-profiles/${roster[index]!.id}`).set(f.auth).send({ gender }).expect(200);
+      }
+    }
+    match = await details(f.auth, row!.id);
+    const { home, away } = match.relay!.rosters;
+    expect(home.map((player) => player.gender ?? null)).toEqual(['MALE', 'FEMALE', null]);
+    // Never to the public.
+    const shown = await request(app).get(`/api/v1/public/matches/${match.id}`).expect(200);
+    expect(JSON.stringify(shown.body.data.relay.rosters)).not.toContain('gender');
+    expect((await command(f.auth, match, lineup(match))).status).toBe(422);
+    expect((await command(f.auth, match, { type: 'START_SEGMENT', homeLineup: [home[1]!.id], awayLineup: [away[0]!.id] })).status).toBe(422);
+    match = await play(f.auth, match, { type: 'START_SEGMENT', homeLineup: [home[0]!.id], awayLineup: [away[0]!.id] });
+    match = await play(f.auth, match, { type: 'POINT', side: 'HOME' });
+    match = await play(f.auth, match, { type: 'POINT', side: 'HOME' });
+    expect(match.relay).toMatchObject({ activeSegment: 2, canStartSegment: true });
+    match = await play(f.auth, match, lineup(match));
+    expect(match.relay!.state.segments.map((segment) => segment.homeLineup.length)).toEqual([1, 2]);
+  });
   it('requires valid checkpoints before activation and freezes configured group fixtures', async () => {
     const f = await relayFixture(false, null);
     await request(app).post(`/api/v1/admin/stages/${f.stageId}/activate`).set(f.auth).send({}).expect(422);

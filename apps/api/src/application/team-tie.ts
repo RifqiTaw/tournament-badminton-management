@@ -51,13 +51,17 @@ export async function tieRubbersFor(db: Queryable, categoryId: string): Promise<
     teamMatchFormat: tournamentCategories.teamMatchFormat,
     tieRubbers: tournamentCategories.tieRubbers,
     relayCheckpoints: tournamentCategories.relayCheckpoints,
+    relaySegments: tournamentCategories.relaySegments,
     rosterSize: tournamentCategories.rosterSize,
   }).from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)).limit(1))[0];
   if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id: categoryId });
   if (category.competitionMode !== 'TEAM') return null;
   if (category.teamMatchFormat === 'RELAY') {
     if ((category.rosterSize ?? 0) < 2) fail('INVALID_CONFIGURATION', 'Estafet membutuhkan minimal dua pemain per skuad');
-    unwrapDomain(validateRelayConfiguration({ checkpoints: category.relayCheckpoints ?? [] }));
+    unwrapDomain(validateRelayConfiguration({
+      checkpoints: category.relayCheckpoints ?? [],
+      ...(category.relaySegments === null ? {} : { segments: category.relaySegments as TieRubberDefinition[] }),
+    }));
     return null;
   }
   if (category.tieRubbers === null) fail('INVALID_CONFIGURATION', 'Atur susunan partai kategori beregu ini dulu sebelum undian atau pembuatan bagan');

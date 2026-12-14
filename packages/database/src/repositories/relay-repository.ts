@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq, inArray } from 'drizzle-orm';
-import { createRelay, transitionRelay, unwrap, type RelayCommand, type RelayState } from '@tournament/domain';
+import { createRelay, transitionRelay, unwrap, type RelayCommand, type RelayState, type TieRubberDefinition } from '@tournament/domain';
 import type { Database } from '../connection.js';
 import { lockMatchById, type Transaction } from '../transaction.js';
 import { matches, relaySegments, relayStates, teamRosterMembers, tournamentCategories } from '../schema.js';
@@ -13,7 +13,10 @@ export async function readRelayState(transaction: Database | Transaction, match:
   const segments = await transaction.select().from(relaySegments).where(eq(relaySegments.matchId, match.id)).orderBy(asc(relaySegments.segmentNumber));
   const forfeitingId = match.walkoverAgainstTeamId ?? match.retiredTeamId;
   return {
-    configuration: { checkpoints: snapshot.checkpoints },
+    configuration: {
+      checkpoints: snapshot.checkpoints,
+      ...(snapshot.segmentKinds === null ? {} : { segments: snapshot.segmentKinds as TieRubberDefinition[] }),
+    },
     status: (match.status === 'SCHEDULED' ? 'READY' : match.status) as RelayState['status'],
     resultType: match.resultType as RelayState['resultType'],
     winner: match.winnerTeamId === null ? null : match.winnerTeamId === match.homeTeamId ? 'HOME' : 'AWAY',
@@ -49,8 +52,11 @@ export async function writeRelay(
     let state: RelayState;
     if (command === null) {
       if (previous || !['SCHEDULED', 'READY'].includes(match.status) || !category.relayCheckpoints) throw new Error('Relay cannot be initialized');
-      state = unwrap(createRelay({ checkpoints: category.relayCheckpoints }));
-      await transaction.insert(relayStates).values({ matchId, checkpoints: [...state.configuration.checkpoints] });
+      state = unwrap(createRelay({
+        checkpoints: category.relayCheckpoints,
+        ...(category.relaySegments === null ? {} : { segments: category.relaySegments as TieRubberDefinition[] }),
+      }));
+      await transaction.insert(relayStates).values({ matchId, checkpoints: [...state.configuration.checkpoints], segmentKinds: category.relaySegments });
     } else {
       if (!previous) throw new Error('Relay is not initialized');
       const roster = await transaction.select().from(teamRosterMembers).where(inArray(teamRosterMembers.teamId, [match.homeTeamId, match.awayTeamId]));

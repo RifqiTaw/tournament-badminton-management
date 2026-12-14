@@ -98,6 +98,29 @@ describe('TV court monitor', () => {
     expect(markedSide(detail('m', 'COMPLETED', [game(18, 25, 'COMPLETED', { winner: 'AWAY' })], { winnerTeamId: 'a' }))).toBe('away');
   });
 
+  it('draws a relay as its cumulative points, with the segment and who is playing it', () => {
+    const tv = load(true) as MonitorTv & {
+      asBoard: (match: unknown) => { sets: unknown[]; context: { players: unknown; clubs: unknown } };
+      gameLabel: (match: unknown) => string;
+      sideNames: (match: unknown, side: string) => string[];
+    };
+    const match = (canScore: boolean) => detail('m', 'IN_PROGRESS', [], {
+      context: context({ homeTeam: { id: 'h', displayName: 'PB Alfa' }, awayTeam: { id: 'a', displayName: 'PB Bravo' }, players: undefined, clubs: undefined }),
+      relay: {
+        state: { configuration: { checkpoints: [20, 40] }, segments: [{ segmentNumber: 1, homeLineup: ['h1'], awayLineup: ['a1'] }] },
+        rosters: { home: [{ id: 'h1', name: 'Andi' }], away: [{ id: 'a1', name: 'Candra' }] },
+        homeScore: 20, awayScore: 12, activeSegment: canScore ? 1 : 2, canScore,
+      },
+    });
+    const playing = tv.asBoard(match(true));
+    expect(playing.sets).toMatchObject([{ homeScore: 20, awayScore: 12 }]);
+    expect(playing.context).toMatchObject({ players: { home: ['Andi'], away: ['Candra'] }, clubs: { home: ['PB Alfa'], away: ['PB Bravo'] } });
+    expect(tv.gameLabel(playing)).toBe('SEGMEN 1 · TARGET 20');
+    const between = tv.asBoard(match(false));
+    expect(tv.sideNames(between, 'home')).toEqual(['PB Alfa']);
+    expect(tv.gameLabel(between)).toBe('SEGMEN 2 · MENUNGGU PEMAIN');
+  });
+
   it('labels the game in the header', () => {
     const { gameLabel } = load(true) as MonitorTv & { gameLabel: (match: unknown) => string };
     const game = (setNumber: number, status: string) => ({ setNumber, homeScore: 0, awayScore: 0, status, winner: null, serviceState: null });

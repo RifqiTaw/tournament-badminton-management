@@ -142,9 +142,44 @@
     return service && service.side === 'HOME' ? 'home' : service && service.side === 'AWAY' ? 'away' : null;
   }
 
+  /**
+   * A relay drawn as any match: its cumulative points as one running "game", and the
+   * segment's players in place of the squad, whose name takes the club's line.
+   */
+  function asBoard(match) {
+    var relay = match.relay;
+    if (!relay) return match;
+    var number = relay.activeSegment || Math.max(relay.state.segments.length, 1);
+    var view = {};
+    var key;
+    for (key in match) view[key] = match[key];
+    view.sets = [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS' }];
+    view.segment = { number: number, target: relay.state.configuration.checkpoints[number - 1], waiting: relay.activeSegment !== null && !relay.canScore };
+    var segment = relay.canScore ? relay.state.segments[relay.state.segments.length - 1] : null;
+    if (!segment) return view;
+    var names = {};
+    var roster = relay.rosters.home.concat(relay.rosters.away);
+    for (var i = 0; i < roster.length; i += 1) names[roster[i].id] = roster[i].name;
+    var named = function (ids) {
+      var list = [];
+      for (var j = 0; j < ids.length; j += 1) list.push(names[ids[j]] || 'Pemain');
+      return list;
+    };
+    var context = {};
+    for (key in match.context) context[key] = match.context[key];
+    context.players = { home: named(segment.homeLineup), away: named(segment.awayLineup) };
+    context.clubs = {
+      home: context.homeTeam ? [context.homeTeam.displayName] : [],
+      away: context.awayTeam ? [context.awayTeam.displayName] : []
+    };
+    view.context = context;
+    return view;
+  }
+
   /** The header's game label: "GIM 2", "GIM 2 SELESAI" between games, "SELESAI" at the end. */
   function gameLabel(match) {
     if (match.status === 'COMPLETED') return 'SELESAI';
+    if (match.segment) return 'SEGMEN ' + match.segment.number + ' · ' + (match.segment.waiting ? 'MENUNGGU PEMAIN' : 'TARGET ' + match.segment.target);
     var active = activeGame(match.sets);
     if (!active) return '';
     return 'GIM ' + active.setNumber + (active.status === 'COMPLETED' ? ' SELESAI' : '');
@@ -448,7 +483,7 @@
       }
       var score = event.score;
       var shown = state.detail && state.detail.id === event.matchId && event.matchId === state.shownId ? state.detail : null;
-      if (shown && score) {
+      if (shown && score && !score.relay) {
         if (event.revision > shown.revision) {
           applyScore(shown, event.revision, score);
           state.lastUpdate = Date.now();
@@ -458,6 +493,7 @@
         if (score.status !== 'IN_PROGRESS' || score.courtId !== state.courtId) readQueue = true;
       } else if (event.matchId === state.shownId) {
         readScore = true;
+        if (score && (score.status !== 'IN_PROGRESS' || score.courtId !== state.courtId)) readQueue = true;
       } else if ((score && score.courtId === state.courtId) || inQueue(event.matchId) || !score) {
         readQueue = true;
       }
@@ -610,7 +646,7 @@
 
   /** One court's match, from its view: the court's name, last score time and failed reads. */
   function matchScreen(view, model) {
-    var shown = model.shown;
+    var shown = model.shown && asBoard(model.shown);
     var screen = el('div', 'screen');
 
     // Header.
@@ -821,7 +857,11 @@
         var court = wall[j];
         if (court.shownId === event.matchId) {
           var shown = court.detail && court.detail.id === event.matchId ? court.detail : null;
-          if (!shown || !score) { readMatch(court); continue; }
+          if (!shown || !score || score.relay) {
+            readMatch(court);
+            if (score && (score.status !== 'IN_PROGRESS' || score.courtId !== court.courtId)) readCourt(court);
+            continue;
+          }
           if (event.revision > shown.revision) {
             applyScore(shown, event.revision, score);
             court.lastUpdate = Date.now();
@@ -897,7 +937,7 @@
     render(view);
   }
 
-  window.MonitorTv = { boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
+  window.MonitorTv = { asBoard: asBoard, boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
 
   // ------------------------------------------------------- awake all day
   var mode = 'boot'; // 'boot', 'login', 'menu' or 'court'

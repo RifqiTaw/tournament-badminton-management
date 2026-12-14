@@ -26,7 +26,7 @@ import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useWaitingScreen } from "@/hooks/use-waiting-screen";
 import { useWakeLock } from "@/hooks/use-wake-lock";
 import { savedScorerCourt, scorerApi } from "@/lib/api/scorer";
-import { bestColumns, type BoardScore } from "@/lib/monitor-board";
+import { bestColumns, relayBoard, type BoardScore } from "@/lib/monitor-board";
 import { subscribeLocalScore } from "@/lib/scorer/local-channel";
 
 export type { BoardScore };
@@ -45,6 +45,7 @@ const fromMatch = (
     | "awaySetsWon"
     | "winnerTeamId"
     | "sets"
+    | "relay"
   >,
 ): BoardScore => ({
   revision: match.revision,
@@ -63,6 +64,7 @@ const fromMatch = (
       serviceState,
     }),
   ),
+  ...relayBoard(match),
 });
 
 const fromEvent = (
@@ -153,7 +155,14 @@ export function useCourtMonitor(tournamentId: string, courtId: string) {
         if (event.type !== "match.changed") return;
         const onThisCourt = event.score?.courtId === courtId;
         if (!onThisCourt && !knownIds.current.has(event.matchId)) return;
-        if (event.score)
+        if (event.score?.relay) {
+          // A relay's points and segment players are not in the event: read them.
+          void reloadQueue.current();
+          void scorerApi
+            .get(api, event.matchId)
+            .then((match) => keep(match.id, fromMatch(match)))
+            .catch(() => undefined);
+        } else if (event.score)
           keep(event.matchId, fromEvent(event.revision, event.score));
         // A start, a finish or a move changes what this court plays: list it again.
         if (
@@ -164,7 +173,7 @@ export function useCourtMonitor(tournamentId: string, courtId: string) {
           void reloadQueue.current();
         }
       }),
-    [courtId, keep, realtime, tournamentId],
+    [api, courtId, keep, realtime, tournamentId],
   );
   useEffect(
     () => realtime.onReconnect(() => void reloadQueue.current()),

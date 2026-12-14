@@ -3,6 +3,8 @@ import type { RelayState as DomainRelayState } from '@tournament/domain';
 import type { Expect, Equals } from '../common/type-assert.js';
 import { entityIdSchema, revisionSchema } from '../common/primitives.js';
 import { sideSchema } from '../enums.js';
+import { genderSchema } from './player.js';
+import { tieRubberDefinitionSchema } from './rubber.js';
 
 const score = z.number().int().min(0).max(2147483647);
 export const relayConfigurationSchema = z.object({
@@ -10,9 +12,12 @@ export const relayConfigurationSchema = z.object({
     (values) => values.every((value, index) => index === 0 || value > values[index - 1]!),
     'Relay checkpoints must strictly increase',
   ),
+  /** Who plays each segment; absent when every segment is open doubles. */
+  segments: z.array(tieRubberDefinitionSchema).optional(),
 });
 export type RelayConfiguration = z.infer<typeof relayConfigurationSchema>;
-const lineup = z.array(entityIdSchema).length(2).refine((ids) => new Set(ids).size === ids.length, 'Players must be distinct');
+/** One player for a singles segment, two for doubles; which is checked by the domain. */
+const lineup = z.array(entityIdSchema).min(1).max(2).refine((ids) => new Set(ids).size === ids.length, 'Players must be distinct');
 export const relaySegmentSchema = z.object({
   segmentNumber: z.number().int().positive(),
   homeLineup: lineup,
@@ -54,6 +59,7 @@ export const relayCommandRequestSchema = z.object({
   reason: z.string().trim().min(1).max(1000).optional(),
 }).refine((body) => !['CORRECT_SCORE', 'CANCEL'].includes(body.command.type) || !!body.reason, { message: 'Alasan wajib diisi', path: ['reason'] });
 export type RelayCommandRequest = z.infer<typeof relayCommandRequestSchema>;
+const rosterPlayer = z.object({ id: entityIdSchema, name: z.string(), gender: genderSchema.nullable().optional() });
 export const relayProjectionSchema = z.object({
   state: relayStateSchema,
   homeScore: score,
@@ -63,6 +69,7 @@ export const relayProjectionSchema = z.object({
   canScore: z.boolean(),
   canStartSegment: z.boolean(),
   canCorrect: z.boolean(),
-  rosters: z.object({ home: z.array(z.object({ id: entityIdSchema, name: z.string() })), away: z.array(z.object({ id: entityIdSchema, name: z.string() })) }),
+  /** `gender` only where the reader may pick lineups (organisers and court phones) and a segment asks for it. */
+  rosters: z.object({ home: z.array(rosterPlayer), away: z.array(rosterPlayer) }),
 });
 export type RelayProjection = z.infer<typeof relayProjectionSchema>;

@@ -1,10 +1,12 @@
 import { domainError, DomainErrorCode } from '../errors/domain-error.js';
 import { err, ok, type Result } from '../support/result.js';
-import { validateLineup } from '../team-tie/tie.js';
-import { Discipline, Side } from '../types/enums.js';
+import { validateLineup, type LineupPlayer, type TieRubberDefinition } from '../team-tie/tie.js';
+import { Discipline, RubberGender, Side } from '../types/enums.js';
 
 export interface RelayConfiguration {
   readonly checkpoints: readonly number[];
+  /** Who plays each segment, one per checkpoint; omitted means every segment is open doubles. */
+  readonly segments?: readonly TieRubberDefinition[] | undefined;
 }
 export interface RelayRosters {
   readonly home: readonly string[];
@@ -37,13 +39,29 @@ export function validateRelayConfiguration(configuration: RelayConfiguration): R
     !scoreValid(point) || point === 0 || (i > 0 && point <= all[i - 1]!))) {
     return err(domainError(DomainErrorCode.INVALID_CONFIGURATION, 'Relay checkpoints must be positive, strictly increasing integers'));
   }
+  const { segments } = configuration;
+  if (segments !== undefined && segments.length !== configuration.checkpoints.length) {
+    return err(domainError(DomainErrorCode.INVALID_CONFIGURATION, 'Jumlah segmen estafet harus sama dengan jumlah checkpoint'));
+  }
+  if (segments?.some((segment) => segment.gender === RubberGender.MIXED && segment.discipline !== Discipline.DOUBLES)) {
+    return err(domainError(DomainErrorCode.INVALID_CONFIGURATION, 'Campuran hanya untuk segmen ganda'));
+  }
   return ok(configuration);
 }
+
+/** The discipline of segment `index` (from 0): doubles unless the configuration says otherwise. */
+const segmentDiscipline = (configuration: RelayConfiguration, index: number): Discipline =>
+  configuration.segments?.[index]?.discipline ?? Discipline.DOUBLES;
+
+const copyConfiguration = (configuration: RelayConfiguration): RelayConfiguration => ({
+  checkpoints: [...configuration.checkpoints],
+  ...(configuration.segments === undefined ? {} : { segments: configuration.segments.map((segment) => ({ ...segment })) }),
+});
 
 export function createRelay(configuration: RelayConfiguration): Result<RelayState> {
   const valid = validateRelayConfiguration(configuration);
   if (!valid.ok) return valid;
-  return ok({ configuration: { checkpoints: [...configuration.checkpoints] }, status: 'READY', segments: [], resultType: null, winner: null, forfeitingSide: null });
+  return ok({ configuration: copyConfiguration(configuration), status: 'READY', segments: [], resultType: null, winner: null, forfeitingSide: null });
 }
 
 export function relayScore(state: RelayState): { homeScore: number; awayScore: number } {
@@ -65,7 +83,7 @@ export function validateRelayState(state: RelayState, rosters: RelayRosters): Re
     const checkpoint = state.configuration.checkpoints[index]!;
     if (segment.segmentNumber !== index + 1) return invalid('Relay segments must be contiguous');
     for (const side of ['home', 'away'] as const) {
-      const valid = validateLineup({ discipline: Discipline.DOUBLES, rosterPlayerIds: rosters[side], playerIds: side === 'home' ? segment.homeLineup : segment.awayLineup });
+      const valid = validateLineup({ discipline: segmentDiscipline(state.configuration, index), rosterPlayerIds: rosters[side], playerIds: side === 'home' ? segment.homeLineup : segment.awayLineup });
       if (!valid.ok) return valid;
     }
     if (!scoreValid(segment.homeScore) || !scoreValid(segment.awayScore) ||
@@ -99,7 +117,11 @@ export type RelayCommand =
   | { readonly type: 'WALKOVER' | 'RETIRE'; readonly side: Side }
   | { readonly type: 'CANCEL' };
 
-export function transitionRelay(state: RelayState, command: RelayCommand, rosters: RelayRosters): Result<RelayState> {
+/**
+ * `players` is needed to start a men's, women's or mixed segment. Gender is checked only
+ * for the lineup being set, so a later change to a profile never blocks play.
+ */
+export function transitionRelay(state: RelayState, command: RelayCommand, rosters: RelayRosters, players?: ReadonlyMap<string, LineupPlayer>): Result<RelayState> {
   const valid = validateRelayState(state, rosters);
   if (!valid.ok) return valid;
   // Explicit correction can reopen a normally finished relay; external bracket guards
@@ -110,6 +132,13 @@ export function transitionRelay(state: RelayState, command: RelayCommand, roster
   let next: RelayState;
   if (command.type === 'START_SEGMENT') {
     if (last && Math.max(last.homeScore, last.awayScore) !== checkpoint) return invalid('Current segment is still active');
+    const kind = state.configuration.segments?.[state.segments.length];
+    if (kind?.gender) {
+      for (const side of ['home', 'away'] as const) {
+        const lineup = validateLineup({ discipline: kind.discipline, gender: kind.gender, players, rosterPlayerIds: rosters[side], playerIds: side === 'home' ? command.homeLineup : command.awayLineup });
+        if (!lineup.ok) return lineup;
+      }
+    }
     next = { ...state, status: 'IN_PROGRESS', segments: [...state.segments, { segmentNumber: state.segments.length + 1, homeLineup: [...command.homeLineup], awayLineup: [...command.awayLineup], ...relayScore(state) }] };
   } else if (command.type === 'POINT' || command.type === 'CORRECT_SCORE') {
     if (!last) return invalid('Start a segment with valid lineups before scoring');

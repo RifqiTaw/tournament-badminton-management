@@ -8,6 +8,12 @@ import { adminApi } from "@/lib/api/admin";
 import type { ApiClient } from "@/lib/api/client";
 import { useAdminMutation } from "@/hooks/use-admin-resource";
 import { Feedback } from "@/components/admin/feedback";
+import {
+  RelaySegmentsEditor,
+  allOpenDoubles,
+  parseCheckpoints,
+  segmentsFor,
+} from "@/components/admin/relay-segments-editor";
 import { Field } from "@/components/admin/form-field";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -22,12 +28,13 @@ export function RelayConfigurationCard({
   onSaved: () => Promise<void>;
 }) {
   const [text, setText] = useState((category.relayCheckpoints ?? []).join(","));
+  const [segments, setSegments] = useState([...(category.relaySegments ?? [])]);
   const mutation = useAdminMutation();
   const locked = !["DRAFT", "REGISTRATION"].includes(category.status);
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Checkpoint estafet</CardTitle>
+        <CardTitle>Checkpoint dan segmen estafet</CardTitle>
       </CardHeader>
       <CardContent>
         <form
@@ -38,8 +45,10 @@ export function RelayConfigurationCard({
               const configuration = relayConfigurationSchema.parse({
                 checkpoints: text.split(",").map(Number),
               });
+              const kinds = segmentsFor(configuration.checkpoints, segments);
               await adminApi.categories.update(api, category.id, {
                 relayCheckpoints: configuration.checkpoints,
+                relaySegments: allOpenDoubles(kinds) ? null : kinds,
               });
               await onSaved();
             }, "Checkpoint disimpan");
@@ -55,6 +64,12 @@ export function RelayConfigurationCard({
               onChange={(event) => setText(event.target.value)}
             />
           </Field>
+          <RelaySegmentsEditor
+            checkpoints={parseCheckpoints(text)}
+            value={segments}
+            onChange={setSegments}
+            disabled={locked || mutation.pending}
+          />
           <Button disabled={locked || mutation.pending}>
             Simpan checkpoint
           </Button>

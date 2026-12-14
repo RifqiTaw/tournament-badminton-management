@@ -451,7 +451,10 @@ function TeamRosterWorkspace({
   const min = category.rosterSize ?? 1;
   const max = category.rosterMaxSize ?? null;
   // Men's, women's and mixed partai can only be filled with players whose gender is known.
-  const needsGender = category.tieRubbers?.some((rubber) => rubber.gender) ?? false;
+  const needsGender = [
+    ...(category.tieRubbers ?? []),
+    ...(category.relaySegments ?? []),
+  ].some((rubber) => rubber.gender);
   const [displayName, setDisplayName] = useState("");
   const [clubName, setClubName] = useState("");
   const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(

@@ -42,6 +42,29 @@ describe('relay', () => {
     expect(transitionRelay(run(fresh(), start), start, rosters).ok).toBe(false);
     expect(transitionRelay(fresh(), start, { home: ['h1'], away: rosters.away }).ok).toBe(false);
   });
+  it('plays each segment as the kind set for it: singles, gendered or mixed', () => {
+    const segments = [{ discipline: 'SINGLES', gender: 'MALE' }, { discipline: 'DOUBLES', gender: 'MIXED' }] as const;
+    const players = new Map([['h1', 'MALE'], ['h2', 'FEMALE'], ['h3', 'MALE'], ['a1', 'MALE'], ['a2', 'FEMALE'], ['a3', null]]
+      .map(([id, gender]) => [id!, { name: id!, gender: gender as 'MALE' | 'FEMALE' | null }]));
+    const single: RelayCommand = { type: 'START_SEGMENT', homeLineup: ['h1'], awayLineup: ['a1'] };
+    const fresh = unwrap(createRelay({ checkpoints: [2, 4], segments }));
+    expect(transitionRelay(fresh, start, rosters, players).ok).toBe(false);
+    expect(transitionRelay(fresh, { ...single, homeLineup: ['h2'] }, rosters, players).ok).toBe(false);
+    let state = unwrap(transitionRelay(fresh, single, rosters, players));
+    state = score(state, 2, 0);
+    // Man and woman, in either order; two men or an unrecorded gender will not do.
+    for (const awayLineup of [['a1', 'a3'], ['a1', 'a4'], ['a1']]) {
+      expect(transitionRelay(state, { ...start, homeLineup: ['h1', 'h2'], awayLineup }, rosters, players).ok).toBe(false);
+    }
+    state = unwrap(transitionRelay(state, { type: 'START_SEGMENT', homeLineup: ['h2', 'h3'], awayLineup: ['a1', 'a2'] }, rosters, players));
+    expect(validateRelayState(state, rosters).ok).toBe(true);
+    expect(score(state, 4, 1)).toMatchObject({ status: 'COMPLETED', winner: 'HOME' });
+  });
+  it('requires one segment kind per checkpoint, and mixed only for doubles', () => {
+    expect(validateRelayConfiguration({ checkpoints: [2, 4], segments: [{ discipline: 'SINGLES' }] }).ok).toBe(false);
+    expect(validateRelayConfiguration({ checkpoints: [2], segments: [{ discipline: 'SINGLES', gender: 'MIXED' }] }).ok).toBe(false);
+    expect(validateRelayConfiguration({ checkpoints: [2], segments: [{ discipline: 'SINGLES', gender: 'FEMALE' }] }).ok).toBe(true);
+  });
   it('validates correction bounds, continuity and checkpoint winners', () => {
     let state = run(fresh(), start);
     for (const [homeScore, awayScore] of [[-1, 0], [1.5, 0], [21, 0], [20, 20], [NaN, 0]]) {

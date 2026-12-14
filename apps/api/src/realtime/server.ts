@@ -12,7 +12,7 @@ import {
   type RealtimeSubscriptionAck,
   type RealtimeViewers,
 } from '@tournament/contracts';
-import { matches, matchSets } from '@tournament/database';
+import { matches, matchSets, relayStates } from '@tournament/database';
 import { asc, eq } from 'drizzle-orm';
 import { Server } from 'socket.io';
 
@@ -263,6 +263,11 @@ export function createSocketRealtimePublisher(
       if (match === undefined) return;
       // The score is a shortcut; should reading it fail, the event still goes out and
       // screens fall back to refetching the match.
+      // A relay has no games; its event says so, and screens read the match for the points.
+      const relay = await (async () => {
+        const rows = await context.db.select({ matchId: relayStates.matchId }).from(relayStates).where(eq(relayStates.matchId, matchId));
+        return rows.length > 0;
+      })().catch(() => false);
       const sets = await context.db
         .select({ setNumber: matchSets.setNumber, homeScore: matchSets.homeScore, awayScore: matchSets.awayScore, status: matchSets.status, serviceState: matchSets.serviceState })
         .from(matchSets)
@@ -286,6 +291,7 @@ export function createSocketRealtimePublisher(
             awaySetsWon: match.awaySetsWon,
             winnerTeamId: match.winnerTeamId,
             updatedAt: new Date(match.updatedAt).toISOString(),
+            ...(relay ? { relay: true } : {}),
             sets: sets.map((set) => ({ ...set, serviceState: serviceStateSchema.nullable().parse(set.serviceState ?? null) })),
           },
         }),

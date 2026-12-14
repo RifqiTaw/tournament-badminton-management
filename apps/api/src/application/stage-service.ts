@@ -117,7 +117,7 @@ export function createStageService(context: ApplicationContext, standings: Stand
     await tieRubbersFor(transaction, rows[0]!.categoryId);
     await transaction.insert(matches).values(rows);
     if (category?.teamMatchFormat === 'RELAY') {
-      await transaction.insert(relayStates).values(rows.map((row) => ({ matchId: row.id, checkpoints: category.relayCheckpoints! })));
+      await transaction.insert(relayStates).values(rows.map((row) => ({ matchId: row.id, checkpoints: category.relayCheckpoints!, segmentKinds: category.relaySegments })));
     }
   }
 
