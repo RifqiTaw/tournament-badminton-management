@@ -30,7 +30,7 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
   const { home, away } = scoreOf(match);
   return {
     status: match.status,
-    score: hasCardScore(match) ? `${home}–${away}${isTie(match) ? ' partai' : ''}` : null,
+    score: hasCardScore(match) ? `${home}–${away}${isTie(match) ? ' partai' : match.relay ? ' poin' : ''}` : null,
     sets:
       match.resultType === 'WALKOVER' || isTie(match) || match.relay
         ? []

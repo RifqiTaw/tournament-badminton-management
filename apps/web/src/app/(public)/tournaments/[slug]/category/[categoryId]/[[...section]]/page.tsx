@@ -74,6 +74,7 @@ export default async function CategoryPage({
         <StandingsView
           standings={await publicApi.standings(api, categoryId)}
           teams={teams}
+          relay={category.teamMatchFormat === "RELAY"}
         />
       );
     } else if (active === "matches") {

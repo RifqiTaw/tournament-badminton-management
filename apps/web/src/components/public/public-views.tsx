@@ -58,6 +58,7 @@ import {
 import {
   inPlayOrder,
   isTie,
+  scoreUnit,
   lineupNames,
   rubberStatus,
   rubberTitle,
@@ -1077,9 +1078,12 @@ export function GroupsView({
 export function StandingsView({
   standings,
   teams,
+  relay = false,
 }: {
   standings: CategoryStandings;
   teams: Team[];
+  /** A relay has no games: its tables show the points scored instead. */
+  relay?: boolean;
 }) {
   const names = teamNames(teams);
   if (standings.tables.length === 0)
@@ -1168,7 +1172,7 @@ export function StandingsView({
                       scope="col"
                       className="hidden w-16 p-2 text-center sm:table-cell"
                     >
-                      Gim
+                      {relay ? "Angka" : "Gim"}
                     </th>
                     <th
                       scope="col"
@@ -1213,7 +1217,7 @@ export function StandingsView({
                           {names.get(row.teamId) ?? "Tim tidak tersedia"}
                           <div className="mt-2">{status}</div>
                           <p className="mt-2 text-[10px] font-normal text-slate-500 sm:hidden">
-                            Gim {row.setsWon}–{row.setsLost}
+                            {relay ? `Angka ${row.pointsFor}–${row.pointsAgainst}` : `Gim ${row.setsWon}–${row.setsLost}`}
                           </p>
                         </th>
                         <td className="px-1 py-4 text-center tabular-nums text-slate-500">
@@ -1226,7 +1230,7 @@ export function StandingsView({
                           {row.losses}
                         </td>
                         <td className="hidden p-2 text-center tabular-nums text-slate-600 sm:table-cell">
-                          {row.setsWon}–{row.setsLost}
+                          {relay ? `${row.pointsFor}–${row.pointsAgainst}` : `${row.setsWon}–${row.setsLost}`}
                         </td>
                         <td className="bg-brand-50/60 px-1 py-4 text-center text-lg font-black tabular-nums text-brand-800 sm:text-xl">
                           {row.matchPoints}
@@ -1238,7 +1242,7 @@ export function StandingsView({
               </table>
             </div>
             <p className="px-1 text-xs leading-relaxed text-slate-500">
-              M: main · Mn: menang · K: kalah · Gim: menang–kalah. Penanda hijau
+              M: main · Mn: menang · K: kalah · {relay ? "Angka: dicetak–kemasukan" : "Gim: menang–kalah"}. Penanda hijau
               menunjukkan peserta yang sudah lolos.
             </p>
             {table.unresolvedTies.map((tie) => (
@@ -1759,7 +1763,7 @@ export function BracketView({
                                           ) : null}
                                         </p>
                                         <span
-                                          aria-label={`${side.id ? (names.get(side.id) ?? "Tim tidak tersedia") : "Belum ditentukan"}: ${showsScore(match) ? `${side.score} ${isTie(match) ? "partai" : "gim"}` : "skor belum tersedia"}`}
+                                          aria-label={`${side.id ? (names.get(side.id) ?? "Tim tidak tersedia") : "Belum ditentukan"}: ${showsScore(match) ? `${side.score} ${scoreUnit(match)}` : "skor belum tersedia"}`}
                                           className={`grid min-h-9 place-items-center rounded-lg text-xl font-bold tabular-nums ${winner ? "bg-brand-800 text-white" : "bg-slate-100 text-slate-600"}`}
                                         >
                                           {showsScore(match) ? side.score : "–"}

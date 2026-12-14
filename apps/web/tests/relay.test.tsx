@@ -5,6 +5,7 @@ import { RelayPanel } from '@/components/relay-panel';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
 import { scorerApi } from '@/lib/api/scorer';
 import { ApiClientError } from '@/lib/api/client';
+import { liveScoreFields } from '@/lib/live-score';
 import { scoreOf, showsScore } from '@/lib/team-tie';
 import { renderAsScorer, scheduledMatch } from './scorer-support';
 
@@ -68,6 +69,9 @@ describe('relay UI', () => {
     fireEvent.change(screen.getByLabelText('Alasan koreksi'), { target: { value: 'Salah sentuh' } });
     fireEvent.click(screen.getByRole('button', { name: 'Simpan koreksi estafet' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 0 }, 'Salah sentuh'));
+  });
+  it('counts a relay in points on the public match list, never in games', () => {
+    expect(liveScoreFields({ ...live, relay: { ...live.relay!, homeScore: 7, awayScore: 5 } })).toMatchObject({ score: '7–5 poin', sets: [] });
   });
   it('public view has named lineups and terminal winners without scoring controls', () => {
     const completed = { ...live, status: 'COMPLETED' as const, winnerTeamId: live.homeTeamId, relay: { ...live.relay!, activeSegment: null, canScore: false, canStartSegment: false, canCorrect: false, state: { ...live.relay!.state, status: 'COMPLETED' as const } } };

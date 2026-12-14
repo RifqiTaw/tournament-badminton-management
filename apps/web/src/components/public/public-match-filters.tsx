@@ -665,7 +665,7 @@ export function PublicMatchFilters({
                                       {setLine}
                                       {entry.score && (
                                         <p className="text-xs font-semibold tabular-nums text-slate-500">
-                                          Gim {score}
+                                          {scores?.[2] ? "Skor" : "Gim"} {score}
                                         </p>
                                       )}
                                       {statusBadge}
