@@ -30,9 +30,23 @@ describe('admin category workflows', () => {
     fireEvent.change(within(dialog).getByLabelText('Nama'), { target: { value: 'Beregu Campuran' } });
     fireEvent.change(within(dialog).getByLabelText('Mode kompetisi'), { target: { value: 'TEAM' } });
     expect(within(dialog).getByText(/Beregu mendaftar lewat skuad tim/)).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Ukuran skuad')).toHaveValue(4);
+    expect(within(dialog).getByLabelText('Minimal pemain per tim')).toHaveValue(4);
+    fireEvent.change(within(dialog).getByLabelText('Maksimal pemain per tim'), { target: { value: '8' } });
+    fireEvent.change(within(dialog).getByLabelText('Jumlah partai'), { target: { value: '5' } });
+    fireEvent.change(within(dialog).getByLabelText('Partai 2'), { target: { value: 'SINGLES:FEMALE' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Buat kategori' }));
-    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({ competitionMode: 'TEAM', rosterSize: 4 })));
+    await waitFor(() => expect(create).toHaveBeenCalledWith(expect.anything(), tournament.id, expect.objectContaining({
+      competitionMode: 'TEAM',
+      rosterSize: 4,
+      rosterMaxSize: 8,
+      tieRubbers: [
+        { discipline: 'SINGLES' },
+        { discipline: 'SINGLES', gender: 'FEMALE' },
+        { discipline: 'SINGLES' },
+        { discipline: 'DOUBLES' },
+        { discipline: 'DOUBLES' },
+      ],
+    })));
   });
 
   it('edits and saves a contract-valid category configuration', async () => {
@@ -171,6 +185,27 @@ describe('admin category workflows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Daftarkan skuad' }));
     await waitFor(() => expect(createRoster).toHaveBeenCalledWith(expect.anything(), category.id, expect.objectContaining({ displayName: 'Garuda A', playerIds: ['player-1', 'player-2'] })));
     expect(search).toHaveBeenCalled();
+  });
+
+  it('adds places up to the squad maximum and fills in a missing gender from the squad list', async () => {
+    const teamCategory = { ...category, competitionMode: 'TEAM' as const, rosterSize: 2, rosterMaxSize: 3, teamMatchFormat: 'NORMAL' as const, tieRubbers: [{ discipline: 'DOUBLES' as const, gender: 'MIXED' as const }] };
+    const squad: AdminTeam = { ...teamA, members: [], registrationId: null, roster: [{ position: 1, player, gender: 'MALE' }, { position: 2, player: { ...player, id: 'player-2', fullName: 'Player Two' }, gender: null }] };
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    vi.spyOn(adminApi.registrations, 'list').mockResolvedValue(collection([]));
+    vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([squad]));
+    const saveProfile = vi.spyOn(adminApi.players, 'saveProfile').mockResolvedValue({ communityId: tournament.communityId, playerId: 'player-2', contactEmail: null, contactPhone: null, birthDate: null, gender: 'FEMALE', notes: null, updatedAt: null });
+    renderAsAdmin(<RegistrationsTeams api={new (await import('@/lib/api/client')).ApiClient({ baseUrl: '/api/v1' })} category={teamCategory} />);
+
+    expect(await screen.findByText(/tiap tim berisi 2 sampai 3 pemain/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Tambah pemain' }));
+    expect(screen.getByRole('button', { name: 'Pilih pemain 3…' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Tambah pemain' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Hapus pemain 3' }));
+    expect(screen.queryByRole('button', { name: 'Pilih pemain 3…' })).not.toBeInTheDocument();
+
+    expect(screen.getByText(/1 putra · 0 putri · 1 belum diisi/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Jenis kelamin Player Two'), { target: { value: 'FEMALE' } });
+    await waitFor(() => expect(saveProfile).toHaveBeenCalledWith(expect.anything(), tournament.communityId, 'player-2', { gender: 'FEMALE' }));
   });
 
   it('lays a random draw on the board, lets it be adjusted, and activates exactly the board', async () => {

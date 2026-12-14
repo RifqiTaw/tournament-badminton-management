@@ -190,6 +190,13 @@
       "when": 1797130134146,
       "tag": "0026_match_day_turn",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797212543494,
+      "tag": "0027_team_roster_range_and_rubber_gender",
+      "breakpoints": true
     }
   ]
 }

@@ -105,6 +105,21 @@ describe('admin TEAM NORMAL tie', () => {
     await waitFor(() => expect(setLineup).toHaveBeenCalledWith(expect.anything(), 'rubber-1', { homePlayerIds: ['h2'], awayPlayerIds: ['a4'] }));
   });
 
+  it('offers a mixed pair the man first and the woman second, and holds back a player of unknown gender', async () => {
+    mockPage([tieMatch(), rubber(1, 'DOUBLES', { rubberGender: 'MIXED' })]);
+    const genders = ['MALE', 'MALE', 'FEMALE', null] as const;
+    const gendered = (team: AdminTeam): AdminTeam => ({ ...team, roster: team.roster!.map((member, index) => ({ ...member, gender: genders[index] })) });
+    vi.spyOn(adminApi.teams, 'list').mockResolvedValue(collection([gendered(alpha), gendered(bravo)]));
+    renderAsAdmin(<MatchDetailView matchId="tie-1" />);
+
+    expect(await screen.findByText('Partai 1 · Ganda Campuran')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Atur susunan' }));
+    const texts = (label: string) => within(screen.getByLabelText(label)).getAllByRole('option').map((option) => option.textContent);
+    expect(texts('Kandang · putra')).toEqual(['Pilih dari skuad…', 'Home 1', 'Home 2', 'Home 4 (jenis kelamin belum diisi)']);
+    expect(texts('Kandang · putri')).toEqual(['Pilih dari skuad…', 'Home 3', 'Home 4 (jenis kelamin belum diisi)']);
+    expect(within(screen.getByLabelText('Kandang · putri')).getByRole('option', { name: /Home 4/ })).toBeDisabled();
+  });
+
   it('does not offer a doubles pair the same player twice', async () => {
     mockPage([tieMatch(), rubber(1, 'DOUBLES')]);
     renderAsAdmin(<MatchDetailView matchId="tie-1" />);

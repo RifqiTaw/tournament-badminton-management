@@ -65,6 +65,21 @@ describe('category workspace UX', () => {
     expect(navigation.replace).toHaveBeenCalledWith('/admin/categories/category-1?tab=configuration', { scroll: false });
   });
 
+  it('asks a team category for its susunan partai and saves it from the format tab', async () => {
+    const team = { ...category, competitionMode: 'TEAM' as const, rosterSize: 4, teamMatchFormat: 'NORMAL' as const, tieRubbers: null };
+    vi.spyOn(adminApi.categories, 'get').mockResolvedValue(team);
+    vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
+    const update = vi.spyOn(adminApi.categories, 'update').mockResolvedValue(team);
+    renderAsAdmin(<CategoryDetailView categoryId={category.id} />);
+    expect(await screen.findByText(/Susunan partai belum diisi/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Atur sekarang' }));
+    fireEvent.change(await screen.findByLabelText('Partai 3'), { target: { value: 'DOUBLES:MIXED' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Simpan susunan partai' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.anything(), category.id, {
+      tieRubbers: [{ discipline: 'SINGLES' }, { discipline: 'DOUBLES' }, { discipline: 'DOUBLES', gender: 'MIXED' }],
+    }));
+  });
+
   it('makes the organiser pick a format before saving an imported category', async () => {
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
     const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockImplementation(async (_api, _id, body) => body);

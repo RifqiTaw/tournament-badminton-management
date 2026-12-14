@@ -31,6 +31,15 @@ export const Discipline = {
 } as const;
 export type Discipline = (typeof Discipline)[keyof typeof Discipline];
 
+/** Who may play a rubber of a TEAM tie; a rubber without one is open to anyone. */
+export const RubberGender = {
+  MALE: 'MALE',
+  FEMALE: 'FEMALE',
+  /** One man and one woman; doubles only. */
+  MIXED: 'MIXED',
+} as const;
+export type RubberGender = (typeof RubberGender)[keyof typeof RubberGender];
+
 /**
  * A category's competition mode (Phase 12.2, tournament-rules.md §3).
  *

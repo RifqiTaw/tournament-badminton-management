@@ -7,6 +7,7 @@ import type {
   MatchKind as DomainMatchKind,
   TeamMatchFormat as DomainTeamMatchFormat,
   Discipline as DomainDiscipline,
+  RubberGender as DomainRubberGender,
   GroupStatus as DomainGroupStatus,
   MatchResultType as DomainMatchResultType,
   MatchStatus as DomainMatchStatus,
@@ -53,6 +54,9 @@ export type CategoryStatus = z.infer<typeof categoryStatusSchema>;
 
 export const disciplineSchema = z.enum(['SINGLES', 'DOUBLES']);
 export type Discipline = z.infer<typeof disciplineSchema>;
+
+export const rubberGenderSchema = z.enum(['MALE', 'FEMALE', 'MIXED']);
+export type RubberGender = z.infer<typeof rubberGenderSchema>;
 
 export const competitionModeSchema = z.enum(['INDIVIDUAL', 'TEAM']);
 export type CompetitionMode = z.infer<typeof competitionModeSchema>;
@@ -162,6 +166,7 @@ export type TieBreakMethod = z.infer<typeof tieBreakMethodSchema>;
 type _AssertTournamentStatus = Expect<Equals<TournamentStatus, DomainTournamentStatus>>;
 type _AssertCategoryStatus = Expect<Equals<CategoryStatus, DomainCategoryStatus>>;
 type _AssertDiscipline = Expect<Equals<Discipline, DomainDiscipline>>;
+type _AssertRubberGender = Expect<Equals<RubberGender, DomainRubberGender>>;
 type _AssertCompetitionMode = Expect<Equals<CompetitionMode, DomainCompetitionMode>>;
 type _AssertTeamMatchFormat = Expect<Equals<TeamMatchFormat, DomainTeamMatchFormat>>;
 type _AssertMatchKind = Expect<Equals<MatchKind, DomainMatchKind>>;
@@ -187,6 +192,7 @@ export type ContractEnumAssertions = [
   _AssertTournamentStatus,
   _AssertCategoryStatus,
   _AssertDiscipline,
+  _AssertRubberGender,
   _AssertCompetitionMode,
   _AssertTeamMatchFormat,
   _AssertMatchKind,

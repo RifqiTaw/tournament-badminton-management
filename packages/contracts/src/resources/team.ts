@@ -7,6 +7,7 @@ import {
   reasonSchema,
 } from '../common/primitives.js';
 import { teamStatusSchema } from '../enums.js';
+import { genderSchema } from './player.js';
 
 /**
  * Team resources (api-design.md §5.5).
@@ -64,6 +65,8 @@ export const teamSchema = z.object({
 export type Team = z.infer<typeof teamSchema>;
 
 export const adminTeamSchema = teamSchema.extend({
+  /** As `teamSchema.roster`, with each player's gender as this community records it. */
+  roster: z.array(teamRosterMemberSchema.extend({ gender: genderSchema.nullable().optional() })).nullable(),
   withdrawnAt: isoDateTimeSchema.nullable(),
   withdrawalReason: z.string().nullable(),
   registrationId: entityIdSchema.nullable(),

@@ -11,7 +11,7 @@ import {
   revisionSchema,
 } from '../common/primitives.js';
 import {
-  disciplineSchema,
+  disciplineSchema, rubberGenderSchema,
   matchKindSchema,
   matchResultTypeSchema,
   matchStatusSchema,
@@ -80,6 +80,8 @@ export const matchSummarySchema = z.object({
   parentMatchId: entityIdSchema.nullable(),
   rubberNumber: positiveIntSchema.nullable(),
   rubberDiscipline: disciplineSchema.nullable(),
+  /** Who may play this rubber; null or absent when it is open to anyone. */
+  rubberGender: rubberGenderSchema.nullable().optional(),
   /** Player IDs in on-court order for a TEAM NORMAL rubber. */
   homeLineup: z.array(entityIdSchema).nullable().optional(),
   awayLineup: z.array(entityIdSchema).nullable().optional(),

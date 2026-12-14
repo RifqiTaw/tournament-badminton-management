@@ -36,7 +36,7 @@ import { toIsoString, toIsoStringOrNull } from './context.js';
 import { fail, unwrapDomain } from './errors.js';
 import { writeAudit } from './persistence.js';
 import { loadSharedIdentities, readSnapshot, snapshotOf, type SnapshotSource } from './player-directory-service.js';
-import { cancelRubbers, settleTie, syncRubberSides } from './team-tie.js';
+import { cancelRubbers, lineupPlayersOf, settleTie, syncRubberSides } from './team-tie.js';
 
 type Queryable = Database | Transaction;
 
@@ -87,6 +87,13 @@ export async function scheduledMatchesOf(db: Queryable, teamId: string): Promise
     .where(and(or(eq(matches.homeTeamId, teamId), eq(matches.awayTeamId, teamId)), ne(matches.kind, 'RUBBER')))
     .orderBy(asc(matches.matchNumber));
   return rows.map((row) => `${row.externalRef?.replace(/#[^#]*$/, '') ?? row.roundLabel} #${row.matchNumber}`);
+}
+
+/** A TEAM squad must hold between `min` and `max` players; no `max` means no upper limit. */
+function assertSquadSize(min: number, max: number | null, size: number) {
+  if (size >= min && (max === null || size <= max)) return;
+  const rule = max === min ? `harus tepat ${min}` : max === null ? `minimal ${min}` : `${min} sampai ${max}`;
+  fail('VALIDATION_FAILED', `Skuad kategori ini ${rule} pemain, bukan ${size}`);
 }
 
 export function createRegistrationService(context: ApplicationContext) {
@@ -203,6 +210,10 @@ export function createRegistrationService(context: ApplicationContext) {
     ]);
     const memberPlayers = new Map(memberships.map((member, index) => [member.id, memberSnapshots[index]]));
     const rosterPlayers = new Map(rosterRows.map((member, index) => [member.id, rosterSnapshots[index]]));
+    // Gender is the community's private record: only the admin projection carries it.
+    const rosterDetails = admin && rosterRows.length > 0
+      ? await lineupPlayersOf(context.db, (await loadCategory(categoryId)).tournamentId, rosterRows.map((member) => member.playerId))
+      : null;
     const registrationRows = admin
       ? await context.db.select({ teamId: registrations.teamId, id: registrations.id }).from(registrations).where(inArray(registrations.teamId, teamIds))
       : [];
@@ -212,7 +223,9 @@ export function createRegistrationService(context: ApplicationContext) {
         .filter((member) => member.teamId === team.id)
         .flatMap((member) => {
           const snapshot = rosterPlayers.get(member.id);
-          return snapshot === undefined ? [] : [{ position: member.position, player: teamMemberPlayer(snapshot) }];
+          if (snapshot === undefined) return [];
+          const entry = { position: member.position, player: teamMemberPlayer(snapshot) };
+          return [rosterDetails === null ? entry : { ...entry, gender: (rosterDetails.get(member.playerId)?.gender ?? null) as 'MALE' | 'FEMALE' | 'OTHER' | null }];
         });
       const base = {
         id: team.id,
@@ -492,7 +505,7 @@ export function createRegistrationService(context: ApplicationContext) {
       const category = await loadCategory(categoryId);
       if (category.competitionMode !== 'TEAM') fail('VALIDATION_FAILED', 'Kategori ini bukan kategori beregu');
       if (category.rosterSize === null) fail('INTERNAL_ERROR', 'Kategori beregu ini belum punya ukuran skuad yang valid');
-      if (input.playerIds.length !== category.rosterSize) fail('VALIDATION_FAILED', `Skuad kategori ini harus tepat ${category.rosterSize} pemain, bukan ${input.playerIds.length}`);
+      assertSquadSize(category.rosterSize, category.rosterMaxSize, input.playerIds.length);
       const teamId = await context.db.transaction(async (transaction) => {
         const activeCount = await transaction.select({ value: count() }).from(teams).where(and(eq(teams.categoryId, categoryId), eq(teams.status, 'ACTIVE')));
         if (category.maxTeams !== null && (activeCount[0]?.value ?? 0) >= category.maxTeams) fail('INVALID_TEAM_STATE', 'Kategori sudah mencapai jumlah tim maksimal');
@@ -513,7 +526,7 @@ export function createRegistrationService(context: ApplicationContext) {
       const category = await loadCategory(teamRow.categoryId);
       if (category.competitionMode !== 'TEAM') fail('VALIDATION_FAILED', 'Kategori ini bukan kategori beregu');
       if (category.rosterSize === null) fail('INTERNAL_ERROR', 'Kategori beregu ini belum punya ukuran skuad yang valid');
-      if (input.playerIds.length !== category.rosterSize) fail('VALIDATION_FAILED', `Skuad kategori ini harus tepat ${category.rosterSize} pemain, bukan ${input.playerIds.length}`);
+      assertSquadSize(category.rosterSize, category.rosterMaxSize, input.playerIds.length);
       // Lineups are drawn from the roster, so it is frozen once any stage is under way —
       // the same moment the category's configuration locks.
       const started = await context.db.select({ id: stages.id }).from(stages).where(and(eq(stages.categoryId, category.id), ne(stages.status, 'PENDING'))).limit(1);

@@ -967,7 +967,7 @@ describe('team roster registration (Phase 12.3)', () => {
 
     const tooFew = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Garuda A', playerIds: playerIds.slice(0, 3) });
     expect(tooFew.status, JSON.stringify(tooFew.body)).toBe(400);
-    expect(tooFew.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('tepat 4 pemain') });
+    expect(tooFew.body.error).toMatchObject({ code: 'VALIDATION_FAILED', message: expect.stringContaining('minimal 4 pemain') });
 
     const created = await request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName: 'Garuda A', clubName: 'PB Garuda', playerIds });
     expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -981,6 +981,31 @@ describe('team roster registration (Phase 12.3)', () => {
     const row = listed.body.data.find((team: { id: string }) => team.id === teamId);
     expect(row.roster).toHaveLength(4);
     expect(row.members).toEqual([]);
+  });
+
+  it('lets squads differ in size inside the range, and moves the range only while every squad fits', async () => {
+    const admin = await seedMember('ADMIN', 'roster-range-admin@example.test');
+    const { token } = await login(admin.email, admin.password);
+    const headers = bearer(token);
+    const { categoryId } = await teamCategory(headers, admin.communityId, 'Roster Range Open', 2);
+    const limit = (body: Record<string, unknown>) => request(app).patch(`/api/v1/admin/categories/${categoryId}`).set(headers).send(body);
+    const register = (displayName: string, playerIds: string[]) => request(app).post(`/api/v1/admin/categories/${categoryId}/teams`).set(headers).send({ displayName, playerIds });
+    const ids = await createPlayers(headers, admin.communityId, ['Ani', 'Bima', 'Caca', 'Doni', 'Eka', 'Fajar', 'Gina']);
+
+    await limit({ rosterMaxSize: 1 }).expect(400);
+    await limit({ rosterMaxSize: 4 }).expect(200);
+    await register('Pendek', ids.slice(0, 2)).expect(201);
+    await register('Panjang', ids.slice(2, 6)).expect(201);
+    const tooMany = await register('Kebanyakan', [ids[6]!, ids[0]!, ids[1]!, ids[2]!, ids[3]!]);
+    expect(tooMany.body.error.message).toContain('2 sampai 4 pemain');
+
+    const tooTight = await limit({ rosterMaxSize: 3 });
+    expect(tooTight.status).toBe(400);
+    expect(tooTight.body.error.message).toContain('Panjang');
+    await limit({ rosterSize: 3 }).expect(400);
+    const open = await limit({ rosterMaxSize: null });
+    expect(open.status, JSON.stringify(open.body)).toBe(200);
+    expect(open.body.data).toMatchObject({ rosterSize: 2, rosterMaxSize: null });
   });
 
   it('rejects a squad sharing a player already rostered elsewhere in the same category', async () => {
@@ -1200,6 +1225,40 @@ describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
     expect(roster.status).toBe(409);
     expect(roster.body.error.code).toBe('INVALID_TEAM_STATE');
     expect((await request(app).patch(`/api/v1/admin/categories/${categoryId}`).set(headers).send({ tieRubbers: [{ discipline: 'SINGLES' }] })).status).toBe(409);
+  });
+
+  it('carries a partai\'s gender onto the rubber and checks lineups against the players\' profiles', async () => {
+    const { headers, communityId } = await organiser('ties-gender@example.test');
+    const rubberKinds = [{ discipline: 'DOUBLES', gender: 'MALE' }, { discipline: 'DOUBLES', gender: 'MIXED' }, { discipline: 'SINGLES', gender: 'FEMALE' }];
+    const { categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 2, tieRubbers: rubberKinds });
+    // Slots 0 and 1 are men, slot 2 a woman, slot 3 never filled in.
+    for (const squad of squads) {
+      for (const [slot, gender] of (['MALE', 'MALE', 'FEMALE'] as const).entries()) {
+        await request(app).put(`/api/v1/admin/communities/${communityId}/player-profiles/${squad.playerIds[slot]}`).set(headers).send({ gender }).expect(200);
+      }
+    }
+    const listed = (await request(app).get(`/api/v1/admin/categories/${categoryId}/teams`).set(headers)).body.data as Array<{ roster: Array<{ gender: string | null }> }>;
+    expect(listed[0]!.roster.map((entry) => entry.gender)).toEqual(['MALE', 'MALE', 'FEMALE', null]);
+
+    const group = (await planStages(headers, categoryId)).find((stage) => stage.type === 'GROUP')!;
+    await request(app).post(`/api/v1/admin/stages/${group.id}/activate`).set(headers).send({}).expect(200);
+    const tie = ((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data as MatchRow[])[0]!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!.playerIds;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!.playerIds;
+    const rubbers = await rubbersOf(headers, tie.id);
+    expect(rubbers.map((rubber) => (rubber as MatchRow & { rubberGender: string | null }).rubberGender)).toEqual(['MALE', 'MIXED', 'FEMALE']);
+    const [men, mixed, women] = rubbers;
+    const pair = (squad: string[], slots: number[]) => slots.map((slot) => squad[slot]!);
+
+    const wrong = await setLineup(headers, men!.id, pair(home, [0, 2]), pair(away, [0, 1]));
+    expect(wrong.status, JSON.stringify(wrong.body)).toBe(422);
+    expect(wrong.body.error).toMatchObject({ code: 'INVALID_LINEUP', message: expect.stringContaining('Partai putra') });
+    const unknown = await setLineup(headers, women!.id, pair(home, [3]), pair(away, [2]));
+    expect(unknown.body.error.message).toContain('belum diisi');
+    await setLineup(headers, men!.id, pair(home, [0, 1]), pair(away, [0, 1])).expect(200);
+    await setLineup(headers, mixed!.id, pair(home, [0, 1]), pair(away, [0, 2])).expect(422);
+    await setLineup(headers, mixed!.id, pair(home, [0, 2]), pair(away, [1, 2])).expect(200);
+    await setLineup(headers, women!.id, pair(home, [2]), pair(away, [2])).expect(200);
   });
 
   it('validates lineups, keeps a player off two live rubbers, decides on a majority, and scores standings in games', async () => {

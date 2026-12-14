@@ -63,6 +63,7 @@ import {
   cancelRubbers,
   isTerminalStatus,
   lineupOf,
+  lineupPlayersOf,
   rosterOf,
   settleTie,
   syncRubberSides,
@@ -104,6 +105,7 @@ export function matchSummary(row: typeof matches.$inferSelect) {
     parentMatchId: row.parentMatchId,
     rubberNumber: row.rubberNumber,
     rubberDiscipline: row.rubberDiscipline,
+    rubberGender: row.rubberGender as 'MALE' | 'FEMALE' | 'MIXED' | null,
     homeLineup: lineupOf(row.homeLineup),
     awayLineup: lineupOf(row.awayLineup),
     homeRubbersWon: row.homeRubbersWon,
@@ -1284,8 +1286,10 @@ export function createMatchService(context: ApplicationContext) {
         if (row.status !== 'SCHEDULED' && row.status !== 'READY') fail('INVALID_MATCH_TRANSITION', 'Susunan pemain hanya bisa diubah sebelum partai dimulai');
         if (row.homeTeamId === null || row.awayTeamId === null) fail('INVALID_LINEUP', 'Kedua tim untuk partai ini belum ditentukan');
         const [homeRoster, awayRoster] = await Promise.all([rosterOf(transaction, row.homeTeamId), rosterOf(transaction, row.awayTeamId)]);
-        const homeLineup = unwrapDomain(validateLineup({ discipline, rosterPlayerIds: homeRoster, playerIds: input.homePlayerIds }));
-        const awayLineup = unwrapDomain(validateLineup({ discipline, rosterPlayerIds: awayRoster, playerIds: input.awayPlayerIds }));
+        const gender = row.rubberGender as 'MALE' | 'FEMALE' | 'MIXED' | null;
+        const players = await lineupPlayersOf(transaction, row.tournamentId, [...input.homePlayerIds, ...input.awayPlayerIds]);
+        const homeLineup = unwrapDomain(validateLineup({ discipline, gender, players, rosterPlayerIds: homeRoster, playerIds: input.homePlayerIds }));
+        const awayLineup = unwrapDomain(validateLineup({ discipline, gender, players, rosterPlayerIds: awayRoster, playerIds: input.awayPlayerIds }));
         const rows = await transaction.update(matches).set({ homeLineup, awayLineup, updatedAt: context.now().toISOString(), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, id)).returning();
         const after = rows[0];
         if (after === undefined) fail('INTERNAL_ERROR', 'Gagal menyimpan susunan pemain');

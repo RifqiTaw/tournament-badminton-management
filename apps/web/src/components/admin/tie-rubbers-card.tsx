@@ -241,10 +241,16 @@ function LineupForm({
   onSaved: () => void;
 }) {
   const size = rubber.rubberDiscipline === "SINGLES" ? 1 : 2;
-  const initial = (ids: readonly string[] | null) =>
-    Array.from({ length: size }, (_, index) => ids?.[index] ?? "");
-  const [home, setHome] = useState(initial(rubber.homeLineup));
-  const [away, setAway] = useState(initial(rubber.awayLineup));
+  const gender = rubber.rubberGender ?? null;
+  // A mixed pair is picked man first, then woman, whatever order it was saved in.
+  const initial = (ids: readonly string[] | null, roster: AdminTeam["roster"]) => {
+    const saved = [...(ids ?? [])];
+    if (gender === "MIXED")
+      saved.sort((id) => (roster?.find((member) => member.player.id === id)?.gender === "MALE" ? -1 : 1));
+    return Array.from({ length: size }, (_, index) => saved[index] ?? "");
+  };
+  const [home, setHome] = useState(() => initial(rubber.homeLineup, homeRoster));
+  const [away, setAway] = useState(() => initial(rubber.awayLineup, awayRoster));
   const mutation = useAdminMutation();
   const complete = [...home, ...away].every((id) => id !== "");
 
@@ -267,6 +273,7 @@ function LineupForm({
           label="Kandang"
           team={teamName(rubber.homeTeamId)}
           roster={homeRoster}
+          gender={gender}
           value={home}
           onChange={setHome}
         />
@@ -274,6 +281,7 @@ function LineupForm({
           label="Tamu"
           team={teamName(rubber.awayTeamId)}
           roster={awayRoster}
+          gender={gender}
           value={away}
           onChange={setAway}
         />
@@ -294,23 +302,36 @@ function LineupSide({
   label,
   team,
   roster,
+  gender,
   value,
   onChange,
 }: {
   label: string;
   team: string;
   roster: AdminTeam["roster"];
+  gender: AdminMatchDetail["rubberGender"];
   value: string[];
   onChange: (next: string[]) => void;
 }) {
   const members = roster ?? [];
+  /** Who may take this place: null means anyone. */
+  const requiredAt = (index: number) =>
+    gender === "MIXED" ? (index === 0 ? "MALE" : "FEMALE") : (gender ?? null);
+  const short = value.some((_, index) => {
+    const required = requiredAt(index);
+    return required !== null && !members.some((member) => member.gender === required);
+  });
   return (
     <fieldset className="space-y-2">
       <legend className="text-sm font-semibold">{team}</legend>
       {value.map((selected, index) => (
         <Field
           key={index}
-          label={`${label} · pemain ${index + 1}`}
+          label={
+            gender === "MIXED"
+              ? `${label} · ${index === 0 ? "putra" : "putri"}`
+              : `${label} · pemain ${index + 1}`
+          }
         >
           <select
             className={selectClassName}
@@ -324,21 +345,41 @@ function LineupSide({
             }
           >
             <option value="">Pilih dari skuad…</option>
-            {members.map((member) => (
-              <option
-                key={member.player.id}
-                value={member.player.id}
-                disabled={
-                  member.player.id !== selected &&
-                  value.includes(member.player.id)
-                }
-              >
-                {member.player.displayName ?? member.player.fullName}
-              </option>
-            ))}
+            {members
+              .filter((member) => {
+                const required = requiredAt(index);
+                return (
+                  required === null ||
+                  member.player.id === selected ||
+                  !member.gender ||
+                  member.gender === required
+                );
+              })
+              .map((member) => {
+                const unknown = requiredAt(index) !== null && !member.gender;
+                return (
+                  <option
+                    key={member.player.id}
+                    value={member.player.id}
+                    disabled={
+                      member.player.id !== selected &&
+                      (unknown || value.includes(member.player.id))
+                    }
+                  >
+                    {member.player.displayName ?? member.player.fullName}
+                    {unknown ? " (jenis kelamin belum diisi)" : ""}
+                  </option>
+                );
+              })}
           </select>
         </Field>
       ))}
+      {short && (
+        <p className="text-xs text-amber-800">
+          Belum ada pemain yang cocok di skuad ini. Lengkapi jenis kelamin atau
+          pemainnya di tab Pendaftaran & tim.
+        </p>
+      )}
     </fieldset>
   );
 }

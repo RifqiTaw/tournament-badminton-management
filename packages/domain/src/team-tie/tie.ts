@@ -3,7 +3,7 @@ import type { DomainError } from '../errors/domain-error.js';
 import { err, ok } from '../support/result.js';
 import type { Result } from '../support/result.js';
 import { WalkoverPolicy } from '../config/scoring-rules.js';
-import { Discipline, MatchStatus, Side } from '../types/enums.js';
+import { Discipline, MatchStatus, RubberGender, Side } from '../types/enums.js';
 import type { Match } from '../types/entities.js';
 
 /**
@@ -16,6 +16,14 @@ import type { Match } from '../types/entities.js';
 
 export interface TieRubberDefinition {
   readonly discipline: Discipline;
+  readonly gender?: RubberGender | null | undefined;
+}
+
+/** What a lineup check needs to know about a player in a men's, women's or mixed rubber. */
+export interface LineupPlayer {
+  readonly name: string;
+  /** As recorded on the player's profile; null when nobody filled it in. */
+  readonly gender: string | null;
 }
 
 /** Ties need an outright majority, so a level split is impossible by construction. */
@@ -28,6 +36,18 @@ export function validateTieRubbers(
         DomainErrorCode.INVALID_CONFIGURATION,
         `Jumlah partai harus ganjil dan minimal 1, bukan ${rubbers.length}`,
         { rubberCount: rubbers.length },
+      ),
+    );
+  }
+  const singlesMixed = rubbers.findIndex(
+    (rubber) => rubber.gender === RubberGender.MIXED && rubber.discipline !== Discipline.DOUBLES,
+  );
+  if (singlesMixed >= 0) {
+    return err(
+      domainError(
+        DomainErrorCode.INVALID_CONFIGURATION,
+        `Partai ${singlesMixed + 1}: campuran hanya untuk partai ganda`,
+        { rubberNumber: singlesMixed + 1 },
       ),
     );
   }
@@ -83,6 +103,8 @@ export function validateLineup(input: {
   readonly discipline: Discipline;
   readonly rosterPlayerIds: readonly string[];
   readonly playerIds: readonly string[];
+  readonly gender?: RubberGender | null | undefined;
+  readonly players?: ReadonlyMap<string, LineupPlayer>;
 }): Result<readonly string[], DomainError> {
   const required = lineupSize(input.discipline);
   if (input.playerIds.length !== required) {
@@ -104,7 +126,34 @@ export function validateLineup(input: {
       domainError(DomainErrorCode.INVALID_LINEUP, 'Pemain harus berasal dari skuad tim ini', { playerIds: outsiders }),
     );
   }
+  const genderProblem = input.gender ? lineupGenderProblem(input.gender, input.playerIds, input.players) : null;
+  if (genderProblem !== null) return err(genderProblem);
   return ok(input.playerIds);
+}
+
+function lineupGenderProblem(
+  required: RubberGender,
+  playerIds: readonly string[],
+  players: ReadonlyMap<string, LineupPlayer> | undefined,
+): DomainError | null {
+  const entries = playerIds.map((id) => ({ id, name: players?.get(id)?.name ?? 'Pemain', gender: players?.get(id)?.gender ?? null }));
+  const refuse = (message: string, offenders: typeof entries) =>
+    domainError(DomainErrorCode.INVALID_LINEUP, message, { playerIds: offenders.map((entry) => entry.id) });
+  const names = (list: typeof entries) => list.map((entry) => entry.name).join(', ');
+
+  const unknown = entries.filter((entry) => entry.gender === null);
+  if (unknown.length > 0) return refuse(`Jenis kelamin ${names(unknown)} belum diisi`, unknown);
+
+  if (required === RubberGender.MIXED) {
+    const genders = entries.map((entry) => entry.gender).sort();
+    return genders[0] === RubberGender.FEMALE && genders[1] === RubberGender.MALE
+      ? null
+      : refuse('Ganda campuran butuh satu pemain putra dan satu pemain putri', entries);
+  }
+  const wrong = entries.filter((entry) => entry.gender !== required);
+  return wrong.length === 0
+    ? null
+    : refuse(`Partai ${required === RubberGender.MALE ? 'putra' : 'putri'} tidak bisa diisi ${names(wrong)}`, wrong);
 }
 
 /**

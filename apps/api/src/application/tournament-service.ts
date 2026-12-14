@@ -26,6 +26,7 @@ import {
   registrations,
   standingsSnapshots,
   stages,
+  teamRosterMembers,
   teams,
   tournamentCategories,
   tournamentConfigurations,
@@ -39,6 +40,8 @@ import {
   transitionTournament,
   validateAgainstTeamCount,
   validateStructure,
+  validateTieRubbers,
+  type TieRubberDefinition,
   type TournamentConfiguration,
 } from '@tournament/domain';
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lte, max, ne, or, sql } from 'drizzle-orm';
@@ -49,6 +52,22 @@ import { fail, unwrapDomain } from './errors.js';
 import { renumberGroupFixtures } from './group-fixture-order.js';
 import { refreshImportedRules } from './schedule-import/imported-rules.js';
 import { writeAudit } from './persistence.js';
+
+/** A new squad size range must suit the category's format and every squad already registered. */
+async function assertSquadsFit(transaction: Transaction, category: typeof tournamentCategories.$inferSelect, input: UpdateCategoryRequest) {
+  const min = input.rosterSize ?? category.rosterSize ?? 1;
+  const max = input.rosterMaxSize === undefined ? category.rosterMaxSize : input.rosterMaxSize;
+  if (max !== null && max < min) fail('VALIDATION_FAILED', 'Maksimal pemain per tim tidak boleh kurang dari minimalnya');
+  if (category.teamMatchFormat === 'RELAY' && min < 2) fail('VALIDATION_FAILED', 'Estafet membutuhkan minimal dua pemain per skuad');
+  const squads = await transaction
+    .select({ name: teams.displayName, size: count(teamRosterMembers.id) })
+    .from(teams)
+    .leftJoin(teamRosterMembers, eq(teamRosterMembers.teamId, teams.id))
+    .where(and(eq(teams.categoryId, category.id), eq(teams.status, 'ACTIVE')))
+    .groupBy(teams.id, teams.displayName);
+  const outside = squads.find((squad) => Number(squad.size) < min || (max !== null && Number(squad.size) > max));
+  if (outside !== undefined) fail('VALIDATION_FAILED', `Skuad "${outside.name}" berisi ${Number(outside.size)} pemain, di luar batas baru`);
+}
 
 /** Tournament statuses in which categories may still be added. */
 /** Key order differs between stored JSON and a request, so values are compared canonically. */
@@ -231,9 +250,10 @@ export function createTournamentService(context: ApplicationContext) {
       minTeams: row.minTeams,
       maxTeams: row.maxTeams,
       rosterSize: row.rosterSize,
+      rosterMaxSize: row.rosterMaxSize,
       teamMatchFormat: row.teamMatchFormat,
       relayCheckpoints: row.relayCheckpoints,
-      tieRubbers: row.tieRubbers as Array<{ discipline: 'SINGLES' | 'DOUBLES' }> | null,
+      tieRubbers: row.tieRubbers as TieRubberDefinition[] | null,
       scheduleSource: row.scheduleSource as 'APP' | 'IMPORT',
       confirmedTeams: confirmed[0]?.value ?? 0,
       formatSummary: { ...formatSummary(configuration), ...(row.teamMatchFormat === 'RELAY' ? { scoring: 'Estafet: ' + (row.relayCheckpoints?.join(' / ') ?? 'checkpoint belum diatur') } : {}) },
@@ -515,6 +535,7 @@ export function createTournamentService(context: ApplicationContext) {
           discipline: input.discipline,
           competitionMode: input.competitionMode,
           rosterSize: input.rosterSize ?? null,
+          rosterMaxSize: input.rosterMaxSize ?? null,
           teamMatchFormat: input.competitionMode === 'TEAM' ? input.teamMatchFormat ?? 'NORMAL' : null,
           tieRubbers: input.tieRubbers ?? null,
           relayCheckpoints: input.relayCheckpoints ?? null,
@@ -544,9 +565,13 @@ export function createTournamentService(context: ApplicationContext) {
       if (before.status !== 'DRAFT' && before.status !== 'REGISTRATION') fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci karena undian sudah dilakukan');
       if (input.relayCheckpoints !== undefined && before.teamMatchFormat !== 'RELAY') fail('VALIDATION_FAILED', 'Checkpoint hanya untuk estafet');
       if (input.tieRubbers !== undefined && before.teamMatchFormat !== 'NORMAL') fail('VALIDATION_FAILED', 'Susunan partai hanya untuk kategori beregu format normal');
+      if (input.tieRubbers !== undefined) unwrapDomain(validateTieRubbers(input.tieRubbers));
+      const resizing = input.rosterSize !== undefined || input.rosterMaxSize !== undefined;
+      if (resizing && before.competitionMode !== 'TEAM') fail('VALIDATION_FAILED', 'Jumlah pemain per tim hanya untuk kategori beregu');
       const rows = await context.db.transaction(async (transaction) => {
         const [locked] = await transaction.select().from(tournamentCategories).where(eq(tournamentCategories.id, id)).for('update');
         if (!locked || !['DRAFT', 'REGISTRATION'].includes(locked.status)) fail('CONFIGURATION_LOCKED', 'Data kategori sudah terkunci');
+        if (resizing) await assertSquadsFit(transaction, locked, input);
         const changed = await transaction.update(tournamentCategories).set({ ...input, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, id)).returning();
         const after = changed[0];
         if (after === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');

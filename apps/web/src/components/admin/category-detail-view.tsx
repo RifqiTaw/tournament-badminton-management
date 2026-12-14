@@ -20,6 +20,7 @@ import { useEffect, useState } from "react";
 
 import { BracketAdminView } from "@/components/admin/bracket-admin-view";
 import { RelayConfigurationCard } from "@/components/admin/relay-configuration-card";
+import { TieRubbersConfigurationCard } from "@/components/admin/tie-rubbers-configuration-card";
 import { ReasonAction } from "@/components/admin/confirm-action";
 import { ConfigurationEditor } from "@/components/admin/configuration-editor";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
@@ -105,6 +106,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
     minTeams: "2",
     maxTeams: "",
     displayOrder: "0",
+    rosterSize: "",
+    rosterMaxSize: "",
   });
   useEffect(() => {
     if (resource.data)
@@ -113,6 +116,8 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
         minTeams: String(resource.data.minTeams),
         maxTeams: resource.data.maxTeams?.toString() ?? "",
         displayOrder: String(resource.data.displayOrder),
+        rosterSize: resource.data.rosterSize?.toString() ?? "",
+        rosterMaxSize: resource.data.rosterMaxSize?.toString() ?? "",
       });
   }, [resource.data]);
   // Only the first load replaces the page; later reloads keep the tabs mounted.
@@ -125,6 +130,13 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
   const category = resource.data;
   // Draw, standings and bracket of an imported (PBSI) schedule live in Tournament Planner.
   const imported = category.scheduleSource === "IMPORT";
+  // A team category cannot be drawn until it knows how two squads play each other.
+  const missingTeamSetup =
+    category.teamMatchFormat === "NORMAL" && category.tieRubbers === null
+      ? "Susunan partai"
+      : category.teamMatchFormat === "RELAY" && !category.relayCheckpoints
+        ? "Checkpoint estafet"
+        : null;
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
@@ -133,6 +145,12 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       minTeams: Number(form.minTeams),
       maxTeams: form.maxTeams ? Number(form.maxTeams) : null,
       displayOrder: Number(form.displayOrder),
+      ...(category.competitionMode === "TEAM"
+        ? {
+            rosterSize: Number(form.rosterSize),
+            rosterMaxSize: form.rosterMaxSize ? Number(form.rosterMaxSize) : null,
+          }
+        : {}),
     });
     if (!parsed.success) {
       await mutation.run(
@@ -168,13 +186,15 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           </div>
         }
       />
-      {category.competitionMode === "TEAM" && (
+      {missingTeamSetup && tab !== "configuration" && (
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
           <p>
-            Kategori beregu mendaftar lewat skuad tim di tab Pendaftaran & tim.
-            Undian, bagan, dan pencatatan skor masih ditolak sampai fitur beregu
-            lengkap tersedia.
+            {missingTeamSetup} belum diisi. Isi dulu di tab{" "}
+            <strong>Format & aturan</strong> sebelum undian atau pembuatan bagan.
           </p>
+          <Button size="sm" onClick={() => changeTab("configuration")}>
+            Atur sekarang
+          </Button>
         </div>
       )}
       {!category.formatChosen && tab !== "configuration" && (
@@ -243,6 +263,36 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                     />
                   </Field>
                   <div className="grid gap-5 sm:grid-cols-2">
+                    {category.competitionMode === "TEAM" && (
+                      <>
+                        <Field
+                          label="Minimal pemain per tim"
+                          hint="Tiap skuad paling sedikit berisi sejumlah ini."
+                        >
+                          <Input
+                            min="1"
+                            type="number"
+                            value={form.rosterSize}
+                            onChange={(event) =>
+                              setForm({ ...form, rosterSize: event.target.value })
+                            }
+                          />
+                        </Field>
+                        <Field
+                          label="Maksimal pemain per tim"
+                          hint="Kosongkan jika jumlahnya bebas."
+                        >
+                          <Input
+                            min="1"
+                            type="number"
+                            value={form.rosterMaxSize}
+                            onChange={(event) =>
+                              setForm({ ...form, rosterMaxSize: event.target.value })
+                            }
+                          />
+                        </Field>
+                      </>
+                    )}
                     <Field
                       label="Minimal tim"
                       hint="Jumlah tim terkonfirmasi yang dibutuhkan sebelum turnamen dimulai. Di ganda, satu pasangan = satu tim."
@@ -375,6 +425,13 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
           </div>
         </TabsContent>
         <TabsContent value="configuration">
+          {category.teamMatchFormat === "NORMAL" && (
+            <TieRubbersConfigurationCard
+              api={api}
+              category={category}
+              onSaved={() => resource.reload()}
+            />
+          )}
           {category.teamMatchFormat === "RELAY" && (
             <RelayConfigurationCard
               api={api}

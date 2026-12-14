@@ -73,10 +73,18 @@ export function showsScore(
   return match.status === 'COMPLETED' || ((match.kind === 'TIE' || !!match.relay) && match.status === 'IN_PROGRESS');
 }
 
-/** "Partai 2 · Ganda" */
-export function rubberTitle(rubber: Pick<MatchSummary, 'rubberNumber' | 'rubberDiscipline'>): string {
-  const discipline = rubber.rubberDiscipline === 'DOUBLES' ? 'Ganda' : rubber.rubberDiscipline === 'SINGLES' ? 'Tunggal' : null;
-  return `Partai ${rubber.rubberNumber ?? '?'}${discipline ? ` · ${discipline}` : ''}`;
+const GENDER_WORD = { MALE: ' Putra', FEMALE: ' Putri', MIXED: ' Campuran' } as const;
+
+/** "Ganda Putri", "Ganda Campuran", or plain "Ganda" when anyone may play. */
+export function rubberKindLabel(discipline: MatchSummary['rubberDiscipline'], gender?: MatchSummary['rubberGender']): string | null {
+  const base = discipline === 'DOUBLES' ? 'Ganda' : discipline === 'SINGLES' ? 'Tunggal' : null;
+  return base && `${base}${gender ? GENDER_WORD[gender] : ''}`;
+}
+
+/** "Partai 2 · Ganda Putri" */
+export function rubberTitle(rubber: Pick<MatchSummary, 'rubberNumber' | 'rubberDiscipline' | 'rubberGender'>): string {
+  const kind = rubberKindLabel(rubber.rubberDiscipline, rubber.rubberGender);
+  return `Partai ${rubber.rubberNumber ?? '?'}${kind ? ` · ${kind}` : ''}`;
 }
 
 /** The rubbers of a tie in order of play. */

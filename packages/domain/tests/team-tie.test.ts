@@ -87,6 +87,41 @@ describe('rubber lineups', () => {
     if (!result.ok) expect(result.error.details).toEqual({ playerIds: ['outsider'] });
   });
 
+  const players = new Map([
+    ['p1', { name: 'Budi', gender: 'MALE' }],
+    ['p2', { name: 'Andi', gender: 'MALE' }],
+    ['p3', { name: 'Citra', gender: 'FEMALE' }],
+    ['p4', { name: 'Dewi', gender: null }],
+  ]);
+  const check = (discipline: Discipline, gender: 'MALE' | 'FEMALE' | 'MIXED' | null, playerIds: string[]) =>
+    validateLineup({ discipline, gender, players, rosterPlayerIds: roster, playerIds });
+
+  it('keeps men\'s and women\'s partai to players of that gender, and names who does not fit', () => {
+    expect(check(Discipline.DOUBLES, 'MALE', ['p1', 'p2']).ok).toBe(true);
+    expect(check(Discipline.SINGLES, 'FEMALE', ['p3']).ok).toBe(true);
+    const wrong = check(Discipline.DOUBLES, 'MALE', ['p1', 'p3']);
+    expect(wrong.ok).toBe(false);
+    if (!wrong.ok) expect(wrong.error).toMatchObject({ message: 'Partai putra tidak bisa diisi Citra', details: { playerIds: ['p3'] } });
+  });
+
+  it('wants one man and one woman in a mixed pair, in either order', () => {
+    expect(check(Discipline.DOUBLES, 'MIXED', ['p1', 'p3']).ok).toBe(true);
+    expect(check(Discipline.DOUBLES, 'MIXED', ['p3', 'p1']).ok).toBe(true);
+    expect(check(Discipline.DOUBLES, 'MIXED', ['p1', 'p2']).ok).toBe(false);
+  });
+
+  it('refuses a gendered partai while a gender is unknown, but not an open one', () => {
+    const unknown = check(Discipline.SINGLES, 'FEMALE', ['p4']);
+    expect(unknown.ok).toBe(false);
+    if (!unknown.ok) expect(unknown.error.message).toBe('Jenis kelamin Dewi belum diisi');
+    expect(check(Discipline.DOUBLES, null, ['p3', 'p4']).ok).toBe(true);
+  });
+
+  it('allows mixed only on a doubles partai', () => {
+    expect(validateTieRubbers([{ discipline: Discipline.DOUBLES, gender: 'MIXED' }]).ok).toBe(true);
+    expect(validateTieRubbers([{ discipline: Discipline.SINGLES, gender: 'MIXED' }]).ok).toBe(false);
+  });
+
   it('finds players who would be on court in two active rubbers at once', () => {
     expect(overlappingPlayers(['p1', 'p2'], [['p3'], ['p2', 'p4']])).toEqual(['p2']);
     expect(overlappingPlayers(['p1'], [])).toEqual([]);

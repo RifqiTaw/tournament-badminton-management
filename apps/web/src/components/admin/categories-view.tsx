@@ -10,6 +10,10 @@ import { useState } from "react";
 
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field, selectClassName } from "@/components/admin/form-field";
+import {
+  DEFAULT_TIE_RUBBERS,
+  TieRubbersEditor,
+} from "@/components/admin/tie-rubbers-editor";
 import { useAuth } from "@/components/auth/auth-provider";
 import { PageHeading } from "@/components/page-heading";
 import { Badge } from "@/components/ui/badge";
@@ -54,8 +58,10 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
     discipline: "SINGLES",
     competitionMode: "INDIVIDUAL",
     rosterSize: "4",
+    rosterMaxSize: "",
     teamMatchFormat: "NORMAL",
     relayCheckpoints: "",
+    tieRubbers: [...DEFAULT_TIE_RUBBERS],
     minTeams: "2",
     maxTeams: "",
     displayOrder: "0",
@@ -74,8 +80,16 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
         form.relayCheckpoints.trim()
           ? form.relayCheckpoints.split(",").map(Number)
           : undefined,
+      tieRubbers:
+        form.competitionMode === "TEAM" && form.teamMatchFormat === "NORMAL"
+          ? form.tieRubbers
+          : undefined,
       rosterSize:
         form.competitionMode === "TEAM" ? Number(form.rosterSize) : undefined,
+      rosterMaxSize:
+        form.competitionMode === "TEAM" && form.rosterMaxSize
+          ? Number(form.rosterMaxSize)
+          : undefined,
       minTeams: Number(form.minTeams),
       maxTeams: form.maxTeams ? Number(form.maxTeams) : undefined,
       displayOrder: Number(form.displayOrder),
@@ -123,7 +137,7 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                 Kategori baru
               </Button>
             </DialogTrigger>
-            <DialogContent>
+            <DialogContent className="max-h-[90vh] overflow-y-auto">
               <DialogHeader>
                 <DialogTitle>Buat kategori</DialogTitle>
                 <DialogDescription>
@@ -200,19 +214,34 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                     </select>
                   </Field>
                   {form.competitionMode === "TEAM" && (
-                    <Field
-                      label="Ukuran skuad"
-                      hint="Jumlah pemain tepat yang harus didaftarkan per tim."
-                    >
-                      <Input
-                        min="1"
-                        type="number"
-                        value={form.rosterSize}
-                        onChange={(event) =>
-                          setForm({ ...form, rosterSize: event.target.value })
-                        }
-                      />
-                    </Field>
+                    <>
+                      <Field
+                        label="Minimal pemain per tim"
+                        hint="Tiap tim paling sedikit berisi sejumlah ini."
+                      >
+                        <Input
+                          min="1"
+                          type="number"
+                          value={form.rosterSize}
+                          onChange={(event) =>
+                            setForm({ ...form, rosterSize: event.target.value })
+                          }
+                        />
+                      </Field>
+                      <Field
+                        label="Maksimal pemain per tim"
+                        hint="Kosongkan jika jumlahnya bebas."
+                      >
+                        <Input
+                          min="1"
+                          type="number"
+                          value={form.rosterMaxSize}
+                          onChange={(event) =>
+                            setForm({ ...form, rosterMaxSize: event.target.value })
+                          }
+                        />
+                      </Field>
+                    </>
                   )}
                   <>
                     {form.competitionMode === "TEAM" && (
@@ -228,12 +257,22 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                               })
                             }
                           >
-                            <option value="NORMAL">Normal ? partai</option>
+                            <option value="NORMAL">Normal (per partai)</option>
                             <option value="RELAY">
-                              Estafet ? skor kumulatif
+                              Estafet (skor kumulatif)
                             </option>
                           </select>
                         </Field>
+                        {form.teamMatchFormat === "NORMAL" && (
+                          <div className="sm:col-span-2">
+                            <TieRubbersEditor
+                              value={form.tieRubbers}
+                              onChange={(tieRubbers) =>
+                                setForm({ ...form, tieRubbers })
+                              }
+                            />
+                          </div>
+                        )}
                         {form.teamMatchFormat === "RELAY" && (
                           <Field
                             label="Checkpoint estafet"

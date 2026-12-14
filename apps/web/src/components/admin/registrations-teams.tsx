@@ -448,11 +448,14 @@ function TeamRosterWorkspace({
   onChanged: () => Promise<unknown>;
 }) {
   const mutation = useAdminMutation();
-  const rosterSize = category.rosterSize ?? 0;
+  const min = category.rosterSize ?? 1;
+  const max = category.rosterMaxSize ?? null;
+  // Men's, women's and mixed partai can only be filled with players whose gender is known.
+  const needsGender = category.tieRubbers?.some((rubber) => rubber.gender) ?? false;
   const [displayName, setDisplayName] = useState("");
   const [clubName, setClubName] = useState("");
   const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(
-    Array.from({ length: rosterSize }, () => null),
+    () => Array.from({ length: min }, () => null),
   );
 
   async function register(event: React.FormEvent) {
@@ -463,13 +466,14 @@ function TeamRosterWorkspace({
       clubName: clubName || undefined,
       playerIds,
     });
-    if (!parsed.success) {
+    if (!parsed.success || playerIds.length < min) {
       await mutation.run(
         () =>
           Promise.reject(
             new Error(
-              parsed.error.issues[0]?.message ??
-                "Isi nama skuad dan semua pemain",
+              playerIds.length < min
+                ? `Skuad butuh minimal ${min} pemain`
+                : (parsed.error?.issues[0]?.message ?? "Isi nama skuad dan pemainnya"),
             ),
           ),
         "",
@@ -483,7 +487,7 @@ function TeamRosterWorkspace({
     if (created) {
       setDisplayName("");
       setClubName("");
-      setPlayers(Array.from({ length: rosterSize }, () => null));
+      setPlayers(Array.from({ length: min }, () => null));
       await onChanged();
     }
   }
@@ -494,7 +498,7 @@ function TeamRosterWorkspace({
         <CardHeader>
           <CardTitle>Daftarkan skuad</CardTitle>
           <CardDescription>
-            Kategori ini beregu — tiap tim butuh tepat {rosterSize} pemain dari
+            Kategori ini beregu — tiap tim berisi {squadRule(min, max)} pemain dari
             direktori pemain. Mendaftarkan skuad langsung membuat tim.
           </CardDescription>
         </CardHeader>
@@ -514,28 +518,15 @@ function TeamRosterWorkspace({
                 />
               </Field>
             </div>
-            <div className="grid gap-4 lg:grid-cols-2">
-              {players.map((player, index) => (
-                <PlayerPicker
-                  key={index}
-                  api={api}
-                  communityId={communityId}
-                  communityName={communityName}
-                  label={`Pemain ${index + 1}`}
-                  value={player}
-                  onChange={(next) =>
-                    setPlayers(
-                      players.map((entry, position) =>
-                        position === index ? next : entry,
-                      ),
-                    )
-                  }
-                  excludeIds={players
-                    .filter((_, position) => position !== index)
-                    .flatMap((entry) => (entry ? [entry.id] : []))}
-                />
-              ))}
-            </div>
+            <RosterSlots
+              api={api}
+              communityId={communityId}
+              communityName={communityName}
+              players={players}
+              onChange={setPlayers}
+              min={min}
+              max={max}
+            />
             <Button disabled={mutation.pending} type="submit">
               {mutation.pending ? "Mendaftarkan…" : "Daftarkan skuad"}
             </Button>
@@ -549,8 +540,8 @@ function TeamRosterWorkspace({
         <CardHeader>
           <CardTitle>Skuad terdaftar</CardTitle>
           <CardDescription>
-            {teams.length} skuad · undian dan bagan masih ditolak sampai fitur
-            beregu lengkap tersedia.
+            {teams.length} skuad. Susunan pemain per partai diisi di halaman
+            pertandingan setelah undian.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -566,7 +557,9 @@ function TeamRosterWorkspace({
                   key={team.id}
                   api={api}
                   team={team}
-                  rosterSize={rosterSize}
+                  min={min}
+                  max={max}
+                  needsGender={needsGender}
                   communityId={communityId}
                   communityName={communityName}
                   pending={mutation.pending}
@@ -582,10 +575,85 @@ function TeamRosterWorkspace({
   );
 }
 
+const squadRule = (min: number, max: number | null) =>
+  max === min ? `tepat ${min}` : max === null ? `minimal ${min}` : `${min} sampai ${max}`;
+
+/** The player pickers of one squad: at least `min` places, and more up to `max`. */
+function RosterSlots({
+  api,
+  communityId,
+  communityName,
+  players,
+  onChange,
+  min,
+  max,
+}: {
+  api: ApiClient;
+  communityId: string;
+  communityName: string;
+  players: Array<PlayerDirectorySummary | null>;
+  onChange: (players: Array<PlayerDirectorySummary | null>) => void;
+  min: number;
+  max: number | null;
+}) {
+  return (
+    <div className="space-y-3">
+      <div className="grid gap-4 lg:grid-cols-2">
+        {players.map((player, index) => (
+          <div key={index} className="space-y-1">
+            <PlayerPicker
+              api={api}
+              communityId={communityId}
+              communityName={communityName}
+              label={`Pemain ${index + 1}`}
+              value={player}
+              onChange={(next) =>
+                onChange(
+                  players.map((entry, position) =>
+                    position === index ? next : entry,
+                  ),
+                )
+              }
+              excludeIds={players
+                .filter((_, position) => position !== index)
+                .flatMap((entry) => (entry ? [entry.id] : []))}
+            />
+            {players.length > min && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  onChange(players.filter((_, position) => position !== index))
+                }
+              >
+                Hapus pemain {index + 1}
+              </Button>
+            )}
+          </div>
+        ))}
+      </div>
+      {(max === null || players.length < max) && (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => onChange([...players, null])}
+        >
+          <Plus aria-hidden="true" className="size-4" />
+          Tambah pemain
+        </Button>
+      )}
+    </div>
+  );
+}
+
 function SquadRow({
   api,
   team,
-  rosterSize,
+  min,
+  max,
+  needsGender,
   communityId,
   communityName,
   pending,
@@ -594,7 +662,9 @@ function SquadRow({
 }: {
   api: ApiClient;
   team: AdminTeam;
-  rosterSize: number;
+  min: number;
+  max: number | null;
+  needsGender: boolean;
   communityId: string;
   communityName: string;
   pending: boolean;
@@ -605,7 +675,7 @@ function SquadRow({
   const [players, setPlayers] = useState<Array<PlayerDirectorySummary | null>>(
     () => {
       const roster = team.roster ?? [];
-      return Array.from({ length: rosterSize }, (_, index) => {
+      return Array.from({ length: Math.max(min, roster.length) }, (_, index) => {
         const entry = roster.find((member) => member.position === index + 1);
         return entry
           ? {
@@ -640,6 +710,18 @@ function SquadRow({
     }
   }
 
+  async function saveGender(playerId: string, gender: "MALE" | "FEMALE") {
+    const saved = await run(
+      () => adminApi.players.saveProfile(api, communityId, playerId, { gender }),
+      "Jenis kelamin disimpan.",
+    );
+    if (saved) await onChanged();
+  }
+  const roster = team.roster ?? [];
+  const men = roster.filter((member) => member.gender === "MALE").length;
+  const women = roster.filter((member) => member.gender === "FEMALE").length;
+  const unknown = roster.filter((member) => !member.gender);
+
   async function remove(reason: string, disqualify: boolean) {
     const result = await run(
       () => adminApi.teams.withdraw(api, team.id, reason, disqualify),
@@ -665,10 +747,22 @@ function SquadRow({
             {(team.roster ?? [])
               .map(
                 (member) =>
-                  `${member.position}. ${member.player.displayName || member.player.fullName}`,
+                  `${member.position}. ${member.player.displayName || member.player.fullName}${
+                    needsGender && member.gender === "MALE"
+                      ? " (putra)"
+                      : needsGender && member.gender === "FEMALE"
+                        ? " (putri)"
+                        : ""
+                  }`,
               )
               .join(" · ")}
           </p>
+          {needsGender && (
+            <p className="mt-1 text-xs font-medium text-slate-600">
+              {men} putra · {women} putri
+              {unknown.length > 0 ? ` · ${unknown.length} belum diisi jenis kelaminnya` : ""}
+            </p>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button
@@ -699,30 +793,42 @@ function SquadRow({
           )}
         </div>
       </div>
+      {needsGender && unknown.length > 0 && (
+        <div className="mt-3 grid gap-2 rounded-lg bg-amber-50 p-3 sm:grid-cols-2">
+          {unknown.map((member) => (
+            <Field
+              key={member.player.id}
+              label={`Jenis kelamin ${member.player.displayName || member.player.fullName}`}
+            >
+              <select
+                className={selectClassName}
+                disabled={pending}
+                value=""
+                onChange={(event) => {
+                  const gender = event.target.value;
+                  if (gender === "MALE" || gender === "FEMALE")
+                    void saveGender(member.player.id, gender);
+                }}
+              >
+                <option value="">Pilih…</option>
+                <option value="MALE">Laki-laki</option>
+                <option value="FEMALE">Perempuan</option>
+              </select>
+            </Field>
+          ))}
+        </div>
+      )}
       {editing && (
         <div className="mt-4 space-y-4">
-          <div className="grid gap-4 lg:grid-cols-2">
-            {players.map((player, index) => (
-              <PlayerPicker
-                key={index}
-                api={api}
-                communityId={communityId}
-                communityName={communityName}
-                label={`Pemain ${index + 1}`}
-                value={player}
-                onChange={(next) =>
-                  setPlayers(
-                    players.map((entry, position) =>
-                      position === index ? next : entry,
-                    ),
-                  )
-                }
-                excludeIds={players
-                  .filter((_, position) => position !== index)
-                  .flatMap((entry) => (entry ? [entry.id] : []))}
-              />
-            ))}
-          </div>
+          <RosterSlots
+            api={api}
+            communityId={communityId}
+            communityName={communityName}
+            players={players}
+            onChange={setPlayers}
+            min={min}
+            max={max}
+          />
           <Button disabled={pending} onClick={() => void replace()}>
             Simpan skuad
           </Button>

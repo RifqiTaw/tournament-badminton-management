@@ -277,6 +277,8 @@ export const tournamentCategories = pgTable(
      * hardcoded. Always set when `competitionMode` is TEAM; always null otherwise.
      */
     rosterSize: integer('roster_size'),
+    // Most players in a TEAM squad (`roster_size` is the fewest); null means no limit.
+    rosterMaxSize: integer('roster_max_size'),
     /** Always set on a TEAM category (backfilled to NORMAL by 0014); null otherwise. */
     teamMatchFormat: teamMatchFormatEnum('team_match_format'),
     /**
@@ -307,6 +309,7 @@ export const tournamentCategories = pgTable(
     check('chk_categories_max_teams', sql`${table.maxTeams} is null or ${table.maxTeams} >= ${table.minTeams}`),
     check('chk_categories_roster_size', sql`${table.rosterSize} is null or ${table.rosterSize} >= 1`),
     check('chk_categories_roster_size_required', sql`${table.competitionMode} <> 'TEAM' or ${table.rosterSize} is not null`),
+    check('chk_categories_roster_max_size', sql`${table.rosterMaxSize} is null or (${table.rosterSize} is not null and ${table.rosterMaxSize} >= ${table.rosterSize})`),
     index('idx_categories_tournament').on(table.tournamentId),
   ],
 );
@@ -857,6 +860,7 @@ export const matches = pgTable(
     parentMatchId: uuid('parent_match_id').references((): AnyPgColumn => matches.id, { onDelete: 'cascade' }),
     rubberNumber: smallint('rubber_number'),
     rubberDiscipline: disciplineEnum('rubber_discipline'),
+    rubberGender: text('rubber_gender'),
     homeLineup: jsonb('home_lineup'),
     awayLineup: jsonb('away_lineup'),
     // Rubbers won, kept apart from `homeSetsWon` (games) so nothing reads one as the other.
@@ -925,6 +929,7 @@ export const matches = pgTable(
     check('chk_matches_completed_winner', sql`${table.status} <> 'COMPLETED' or ${table.resultType} = 'NO_RESULT' or ${table.winnerTeamId} is not null`),
     check('chk_matches_walkover_team', sql`${table.resultType} <> 'WALKOVER' or ${table.walkoverAgainstTeamId} is not null`),
     check('chk_matches_retired_team', sql`${table.resultType} not in ('RETIREMENT', 'DISQUALIFICATION') or ${table.retiredTeamId} is not null`),
+    check('chk_matches_rubber_gender', sql`${table.rubberGender} is null or (${table.kind} = 'RUBBER' and ${table.rubberGender} in ('MALE', 'FEMALE', 'MIXED'))`),
     check('chk_matches_structure', sql`(${table.kind} = 'RUBBER' and ${table.parentMatchId} is not null and ${table.rubberNumber} is not null and ${table.rubberDiscipline} is not null and ${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.kind} <> 'RUBBER' and ${table.parentMatchId} is null and ${table.rubberNumber} is null and ${table.rubberDiscipline} is null and ((${table.groupId} is not null and ${table.bracketId} is null and ${table.bracketSlotId} is null) or (${table.groupId} is null and ${table.bracketId} is not null and ${table.bracketSlotId} is not null) or (${table.groupId} is null and ${table.bracketId} is null and ${table.bracketSlotId} is null and ${table.externalRef} is not null)))`),
     uniqueIndex('uniq_matches_external_ref').on(table.categoryId, table.externalRef).where(sql`${table.externalRef} is not null`),
     check('chk_matches_lineups', sql`(${table.homeLineup} is null or jsonb_typeof(${table.homeLineup}) = 'array') and (${table.awayLineup} is null or jsonb_typeof(${table.awayLineup}) = 'array') and (${table.kind} = 'RUBBER' or (${table.homeLineup} is null and ${table.awayLineup} is null))`),

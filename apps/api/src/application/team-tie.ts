@@ -1,8 +1,11 @@
 import {
+  communityPlayerProfiles,
   lockMatchById,
   matches,
+  players,
   teamRosterMembers,
   tournamentCategories,
+  tournaments,
   type Database,
   type Transaction,
 } from '@tournament/database';
@@ -12,6 +15,7 @@ import {
   overlappingPlayers,
   validateTieRubbers,
   validateRelayConfiguration,
+  type LineupPlayer,
   type TieRubberDefinition,
 } from '@tournament/domain';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
@@ -74,6 +78,7 @@ export function expandFixtures(rows: readonly MatchInsert[], rubbers: readonly T
       parentMatchId: row.id,
       rubberNumber: index + 1,
       rubberDiscipline: rubber.discipline,
+      rubberGender: rubber.gender ?? null,
       roundNumber: row.roundNumber,
       roundLabel: `${row.roundLabel} · Partai ${index + 1}`,
       matchNumber: row.matchNumber,
@@ -151,6 +156,17 @@ export async function settleTie(transaction: Transaction, tieId: string, now: st
 export async function rosterOf(db: Queryable, teamId: string): Promise<string[]> {
   const rows = await db.select({ playerId: teamRosterMembers.playerId }).from(teamRosterMembers).where(eq(teamRosterMembers.teamId, teamId));
   return rows.map((row) => row.playerId);
+}
+
+/** Each player's name and gender, as the community running this tournament records it. */
+export async function lineupPlayersOf(db: Queryable, tournamentId: string, playerIds: readonly string[]): Promise<Map<string, LineupPlayer>> {
+  if (playerIds.length === 0) return new Map();
+  const rows = await db.select({ id: players.id, name: players.fullName, gender: communityPlayerProfiles.gender })
+    .from(players)
+    .innerJoin(tournaments, eq(tournaments.id, tournamentId))
+    .leftJoin(communityPlayerProfiles, and(eq(communityPlayerProfiles.playerId, players.id), eq(communityPlayerProfiles.communityId, tournaments.communityId)))
+    .where(inArray(players.id, [...playerIds]));
+  return new Map(rows.map((row) => [row.id, { name: row.name, gender: row.gender }]));
 }
 
 export function lineupOf(value: unknown): string[] | null {

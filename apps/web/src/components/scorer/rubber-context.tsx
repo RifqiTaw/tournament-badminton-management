@@ -8,7 +8,7 @@ import { rubberStatus, rubberTitle } from "@/lib/team-tie";
 
 type RubberLike = Pick<
   ScorerMatch | ScorerMatchSummary,
-  "status" | "rubberNumber" | "rubberDiscipline" | "context"
+  "status" | "rubberNumber" | "rubberDiscipline" | "rubberGender" | "context"
 >;
 
 /** The tie a rubber belongs to, or null for an ordinary match. */
