@@ -5,7 +5,7 @@ import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
 import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, Siren, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import { CallVoiceSettings } from "@/components/admin/call-voice-settings";
 import { DeskWalkover } from "@/components/admin/desk-walkover";
@@ -28,7 +28,7 @@ import { useCallVoice } from "@/hooks/use-call-voice";
 import { adminApi } from "@/lib/api/admin";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { refereeCallReasonLabel } from "@/lib/labels";
-import { playRefereeAlert } from "@/lib/referee-alert";
+import { startRefereeAlarm } from "@/lib/referee-alert";
 import { cn } from "@/lib/utils";
 import { playDay, turnLabel } from "@/lib/schedule-slot";
 import { relayBoard } from "@/lib/monitor-board";
@@ -111,16 +111,12 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     return () => clearInterval(clock);
   }, []);
 
-  // A court newly calling the referee: a chime, once per call (a repeat call chimes again).
-  const heard = useRef<Map<string, string> | null>(null);
+  // The alarm rings for as long as any court waits for the referee, until the call is
+  // marked handled here or taken back on that court's phone.
+  const calling = desk.data?.courts.some((court) => court.refereeCall) ?? false;
   useEffect(() => {
-    if (!desk.data) return;
-    const calls = new Map(desk.data.courts.flatMap((court) => (court.refereeCall ? [[court.id, court.refereeCall.calledAt] as const] : [])));
-    const fresh = [...calls].some(([courtId, calledAt]) => heard.current?.get(courtId) !== calledAt);
-    // On opening the desk a call already waiting chimes too: someone is waiting for the referee.
-    if (fresh) playRefereeAlert();
-    heard.current = calls;
-  }, [desk.data]);
+    if (calling) return startRefereeAlarm();
+  }, [calling]);
 
   async function resolveRefereeCall(court: DeskCourt) {
     const result = await mutation.run(

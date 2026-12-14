@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 
 import { AccountMenu } from "@/components/auth/account-menu";
+import { FullScreenButton } from "@/components/scorer/full-screen-button";
 
 const bottomLinks = [
   { href: "/scorer", label: "Tugas saya", icon: ClipboardList },
@@ -12,8 +13,8 @@ const bottomLinks = [
 
 export function ScorerShell({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-stone-100 pb-24">
-      <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/80 backdrop-blur-md">
+    <div data-app-frame className="min-h-screen bg-stone-100 pb-24">
+      <header data-app-chrome className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/80 backdrop-blur-md">
         <div className="mx-auto flex h-16 max-w-5xl items-center justify-between gap-3 px-4">
           <div className="flex min-w-0 items-center gap-3">
             <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-800 text-white shadow-md shadow-brand-900/20">
@@ -37,12 +38,16 @@ export function ScorerShell({ children }: { children: ReactNode }) {
               <Users className="size-4" />
               Komunitas
             </Link>
+            <span data-shell-full-screen className="contents">
+              <FullScreenButton />
+            </span>
             <AccountMenu />
           </div>
         </div>
       </header>
       <main className="mx-auto max-w-5xl p-4 sm:p-6">{children}</main>
       <nav
+        data-app-chrome
         aria-label="Navigasi pencatat skor"
         className="fixed inset-x-3 bottom-3 z-20 mx-auto grid max-w-sm grid-cols-3 gap-1 rounded-2xl border border-white/10 bg-slate-950/95 p-1.5 shadow-2xl shadow-slate-950/30 backdrop-blur"
       >

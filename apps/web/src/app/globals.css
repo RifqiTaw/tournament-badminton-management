@@ -259,3 +259,11 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
 .tvb-footer .called { font-weight: 700; color: #fcd34d; }
 .tvb-footer .muted { color: #94a3b8; }
 .tvb-footer .team { font-weight: 700; }
+
+/*
+ * The court phone's full screen (lib/full-screen.ts). A match's screen has its own back and
+ * full-screen buttons, so there the app's header and bottom bar make way.
+ */
+body:has([data-scoring]) [data-shell-full-screen] { display: none; }
+html[data-fullscreen] body:has([data-scoring]) [data-app-chrome] { display: none; }
+html[data-fullscreen] body:has([data-scoring]) [data-app-frame] { padding-bottom: 0; }

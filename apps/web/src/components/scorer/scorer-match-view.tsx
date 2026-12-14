@@ -21,6 +21,7 @@ import { OpeningScript } from "@/components/scorer/intro-script";
 import { LiveSet } from "@/components/scorer/live-set";
 import { MatchClock, formatDuration } from "@/components/match-clock";
 import { RallyStrip } from "@/components/scorer/rally-strip";
+import { FullScreenButton } from "@/components/scorer/full-screen-button";
 import { RefereeCallButton } from "@/components/scorer/referee-call-button";
 import { RestCountdown } from "@/components/scorer/rest-countdown";
 import { ShuttleCounter } from "@/components/scorer/shuttle-counter";
@@ -244,7 +245,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   );
   if (match.relay)
     return (
-      <div className="mx-auto min-w-0 max-w-3xl space-y-3">
+      <div data-scoring className="mx-auto min-w-0 max-w-3xl space-y-3">
         {/* The same compact bar as an ordinary match being scored. */}
         <header className="flex items-center justify-between gap-2">
           <Link
@@ -265,9 +266,9 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </div>
           <div className="flex shrink-0 items-center gap-1">
             {match.context.court && match.status !== "COMPLETED" && match.status !== "CANCELLED" && !lockedElsewhere ? (
-              <RefereeCallButton matchId={match.id} initial={match.context.court.refereeCall} canCall className="size-11" />
+              <RefereeCallButton matchId={match.id} initial={match.context.court.refereeCall} canCall className="size-10 sm:size-11" />
             ) : null}
-            <span title={`Live ${REALTIME_LABEL[realtime.status]}`} className={`grid size-9 place-items-center rounded-full ${realtime.status === "connected" ? "text-emerald-600" : "bg-amber-100 text-amber-800"}`}>
+            <span title={`Live ${REALTIME_LABEL[realtime.status]}`} className={`size-9 place-items-center rounded-full ${realtime.status === "connected" ? "hidden text-emerald-600 sm:grid" : "grid bg-amber-100 text-amber-800"}`}>
               {realtime.status === "connected" ? <Wifi aria-hidden="true" className="size-4" /> : <WifiOff aria-hidden="true" className="size-4" />}
               <span className="sr-only">Live {REALTIME_LABEL[realtime.status]}</span>
             </span>
@@ -276,10 +277,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
               aria-label="Muat ulang"
               disabled={pending}
               onClick={() => void refetch()}
-              className="grid size-11 place-items-center rounded-full text-slate-500 active:scale-95 disabled:opacity-40"
+              className="grid size-10 place-items-center rounded-full text-slate-500 active:scale-95 disabled:opacity-40 sm:size-11"
             >
               <RefreshCw aria-hidden="true" className={`size-5 ${pending ? "motion-safe:animate-spin" : ""}`} />
             </button>
+            <FullScreenButton />
           </div>
         </header>
         {offlineNotice}
@@ -373,10 +375,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
     !isTerminal && !lockedElsewhere && sync.pendingCount === 0 && match.homeTeamId !== null && match.awayTeamId !== null;
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div data-scoring className="min-w-0 space-y-5">
       {focus ? (
-        // Three equal columns keep the swap-sides button in the exact middle of the header.
-        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+        // Equal side columns keep the swap-sides button in the middle of the header; on a
+        // narrow phone with warnings showing, the right side takes what it needs instead.
+        <header className="grid grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <Link
               href="/scorer"
@@ -402,12 +405,12 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
           </button>
           <div className="flex shrink-0 items-center justify-self-end gap-1">
             {realtime.status === "connected" ? (
-              <span title="Live tersambung" className="grid size-9 place-items-center rounded-full text-emerald-600">
+              <span title="Live tersambung" className="hidden size-9 place-items-center rounded-full text-emerald-600 sm:grid">
                 <Wifi aria-hidden="true" className="size-4" />
                 <span className="sr-only">Live tersambung</span>
               </span>
             ) : (
-              <span title={`Live ${REALTIME_LABEL[realtime.status]}`} className="grid size-9 place-items-center rounded-full bg-amber-100 text-amber-800">
+              <span title={`Live ${REALTIME_LABEL[realtime.status]}`} className="grid size-8 place-items-center rounded-full bg-amber-100 text-amber-800 sm:size-9">
                 <WifiOff aria-hidden="true" className="size-4" />
                 <span className="sr-only">Live terputus</span>
               </span>
@@ -418,10 +421,11 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
               aria-label="Muat ulang"
               disabled={pending}
               onClick={() => void refetch()}
-              className="grid size-11 place-items-center rounded-full text-slate-500 active:scale-95 disabled:opacity-40"
+              className="grid size-10 place-items-center rounded-full text-slate-500 active:scale-95 disabled:opacity-40 sm:size-11"
             >
               <RefreshCw aria-hidden="true" className={`size-5 ${pending ? "motion-safe:animate-spin" : ""}`} />
             </button>
+            <FullScreenButton />
           </div>
         </header>
       ) : (
@@ -450,6 +454,7 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
             <RefreshCw aria-hidden="true" className={`size-4 ${pending ? "motion-safe:animate-spin" : ""}`} />
             Muat ulang
           </Button>
+          <FullScreenButton className="border border-slate-200 bg-white" />
         </div>
       </div>
       )}
@@ -888,14 +893,14 @@ function SetTracker({ match }: { match: ScorerMatch }) {
 function SyncDot({ state, pendingCount, onRetry }: { state: SyncState; pendingCount: number; onRetry: () => void }) {
   if (state === "synced")
     return (
-      <span role="status" className="grid size-9 place-items-center">
+      <span role="status" className="grid h-9 w-6 place-items-center sm:w-9">
         <span aria-hidden="true" className="size-3 rounded-full bg-emerald-500" />
         <span className="sr-only">Tersinkron</span>
       </span>
     );
   if (state === "syncing")
     return (
-      <span role="status" className="grid size-9 place-items-center text-slate-500">
+      <span role="status" className="grid h-9 w-6 place-items-center text-slate-500 sm:w-9">
         <Loader2 aria-hidden="true" className="size-4 motion-safe:animate-spin" />
         <span className="sr-only">Menyinkronkan…</span>
       </span>

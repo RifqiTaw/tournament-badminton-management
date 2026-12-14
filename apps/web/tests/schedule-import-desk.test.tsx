@@ -7,11 +7,11 @@ import { resultRows } from '@/components/admin/results-export';
 import { ImportWorkspace } from '@/components/admin/schedule-import-view';
 import { adminApi } from '@/lib/api/admin';
 import { ApiClientError } from '@/lib/api/client';
-import { playRefereeAlert } from '@/lib/referee-alert';
+import { startRefereeAlarm } from '@/lib/referee-alert';
 
 import { SINGLE_MATCH, renderAsAdmin, tournament } from './admin-support';
 
-vi.mock('@/lib/referee-alert', () => ({ playRefereeAlert: vi.fn() }));
+vi.mock('@/lib/referee-alert', () => ({ startRefereeAlarm: vi.fn() }));
 
 const plan = (overrides: Partial<ScheduleImportPlan> = {}): ScheduleImportPlan => ({
   file: { sheets: ['Matches'], rows: 2, firstAt: '2026-11-12T22:15:00.000Z', lastAt: '2026-11-12T23:00:00.000Z' },
@@ -316,8 +316,9 @@ describe('match desk', () => {
     await waitFor(() => expect(walkover).toHaveBeenCalledWith(expect.anything(), 'called', 'team-shuttle', 3));
   });
 
-  it('flashes a court whose referee called, chimes once per call, and clears it when handled', async () => {
-    vi.mocked(playRefereeAlert).mockClear();
+  it('flashes a court whose referee called, rings until it is handled, then clears it', async () => {
+    const silence = vi.fn();
+    vi.mocked(startRefereeAlarm).mockReset().mockReturnValue(silence);
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
     const court = (refereeCall: CallDesk['courts'][number]['refereeCall']) => ({ id: 'court-1', name: 'Lapangan 1', status: 'IN_USE' as const, refereeCall, playing: null, waiting: null, queued: [] });
     const calling = court({ reason: 'SHUTTLES', calledAt: new Date().toISOString() });
@@ -334,13 +335,15 @@ describe('match desk', () => {
     expect(alert).toHaveTextContent('Referee dipanggil');
     expect(alert).toHaveTextContent('Kok habis · 0 menit lalu');
     expect(container.querySelector('[data-referee-call="true"]')!.className).toMatch(/animate-referee-call/);
-    expect(playRefereeAlert).toHaveBeenCalledTimes(1);
+    expect(startRefereeAlarm).toHaveBeenCalledTimes(1);
+    expect(silence).not.toHaveBeenCalled();
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Sudah ditangani' }));
     await waitFor(() => expect(resolve).toHaveBeenCalledWith(expect.anything(), 'court-1'));
     await waitFor(() => expect(screen.queryByText('Referee dipanggil')).not.toBeInTheDocument());
     expect(container.querySelector('[data-referee-call]')).toBeNull();
-    expect(playRefereeAlert).toHaveBeenCalledTimes(1);
+    expect(startRefereeAlarm).toHaveBeenCalledTimes(1);
+    expect(silence).toHaveBeenCalled();
   });
 });
 
