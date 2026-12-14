@@ -22,7 +22,7 @@ describe('relay UI', () => {
   it('gates points on roster lineups and submits the selected doubles', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     render(<RelayPanel match={ready} home="Alpha" away="Bravo" onCommand={send} />);
-    expect(screen.queryByRole('button', { name: '+1 Alpha' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
     for (const [label, value] of [['Alpha pemain 1', 'h1'], ['Alpha pemain 2', 'h2'], ['Bravo pemain 1', 'a1'], ['Bravo pemain 2', 'a2']]) fireEvent.change(screen.getByLabelText(label!), { target: { value } });
     fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'] }, undefined));
@@ -51,34 +51,38 @@ describe('relay UI', () => {
     render(<RelayPanel match={next} home="Alpha" away="Bravo" onCommand={vi.fn()} />);
     expect(screen.getByTestId('relay-home-score')).toHaveTextContent('2');
     expect(screen.getByText(/Segmen 2 · Target 4/)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '+1 Alpha' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
     expect(scoreOf(next)).toEqual({ home: 2, away: 0 }); expect(showsScore(next)).toBe(true);
   });
   it('prevents duplicate points while a request is pending', async () => {
     let resolve!: () => void;
     const send = vi.fn(() => new Promise<void>((done) => { resolve = done; }));
     render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
-    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' })); fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' })); fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     expect(send).toHaveBeenCalledTimes(1); resolve();
-    await waitFor(() => expect(screen.getByRole('button', { name: '+1 Alpha' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Poin untuk Alpha' })).toBeEnabled());
   });
-  it('takes back a point with one tap, and asks before the point that ends the match', async () => {
+  it('takes back a point with one tap', async () => {
     const send = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
-    expect(screen.getByRole('button', { name: 'Batalkan poin Bravo' })).toBeDisabled();
-    fireEvent.click(screen.getByRole('button', { name: 'Batalkan poin Alpha' }));
+    render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByRole('button', { name: 'Kurangi satu poin Bravo' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Kurangi satu poin Alpha' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 0, awayScore: 0 }, 'Batalkan poin'));
-
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-    rerender(<RelayPanel match={{ ...live, relay: { ...live.relay!, homeScore: 3 } }} home="Alpha" away="Bravo" onCommand={send} />);
-    send.mockClear();
-    await waitFor(() => expect(screen.getByRole('button', { name: '+1 Alpha' })).toBeEnabled());
-    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
-    expect(confirm).toHaveBeenCalledWith('Poin ini mengakhiri pertandingan: Alpha menang. Lanjutkan?');
+  });
+  it('holds the point that ends the match until it is confirmed, with no browser alert', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const confirm = vi.spyOn(window, 'confirm');
+    render(<RelayPanel match={{ ...live, relay: { ...live.relay!, homeScore: 3 } }} home="Alpha" away="Bravo" onCommand={send} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    expect(screen.getByTestId('relay-home-score')).toHaveTextContent('4');
     expect(send).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole('button', { name: '+1 Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Urungkan poin terakhir' }));
+    expect(screen.getByTestId('relay-home-score')).toHaveTextContent('3');
+    expect(send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Konfirmasi hasil pertandingan' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'POINT', side: 'HOME' }, undefined));
+    expect(confirm).not.toHaveBeenCalled();
   });
   it('shows the public the running total, who is on court and what each segment added', () => {
     render(<RelayScoreboard match={{ ...live, relay: { ...live.relay!, homeScore: 1 } }} home="Alpha" away="Bravo" />);
@@ -109,7 +113,7 @@ describe('relay UI', () => {
   it('scorer uses the relay endpoint and sends the owning revision', async () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(live); const send = vi.spyOn(scorerApi, 'relay').mockResolvedValue(live);
     renderAsScorer(<ScorerMatchView matchId={live.id} />);
-    fireEvent.click(await screen.findByRole('button', { name: '+1 Alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), live.id, { expectedRevision: 1, command: { type: 'POINT', side: 'HOME' } }));
     expect(screen.queryByRole('button', { name: 'Mulai pertandingan' })).not.toBeInTheDocument();
   });
@@ -117,7 +121,7 @@ describe('relay UI', () => {
     const get = vi.spyOn(scorerApi, 'get').mockResolvedValue(live);
     vi.spyOn(scorerApi, 'relay').mockRejectedValue(new ApiClientError(409, { code: 'STALE_REVISION', message: 'Conflict', details: {} }, 'request'));
     renderAsScorer(<ScorerMatchView matchId={live.id} />);
-    fireEvent.click(await screen.findByRole('button', { name: '+1 Alpha' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
     await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
     expect(await screen.findByText(/Skor terbaru sudah dimuat/)).toBeInTheDocument();
   });

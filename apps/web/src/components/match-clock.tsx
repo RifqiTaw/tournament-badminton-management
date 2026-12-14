@@ -45,6 +45,8 @@ export function MatchClock({
   return (
     <span
       role="timer"
+      // A running clock is a second further on in the browser than in the server's HTML.
+      suppressHydrationWarning
       aria-label={`Durasi pertandingan ${formatDuration(elapsed)}`}
       className={cn("inline-flex items-center gap-1 font-semibold tabular-nums", className)}
     >

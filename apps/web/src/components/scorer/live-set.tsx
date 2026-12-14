@@ -60,7 +60,7 @@ interface Box {
 /** Court surface and lines, drawn as cells over a line-coloured background (the gaps are the lines). */
 const SURFACE = "bg-brand-800 group-data-[scored=true]:bg-brand-600";
 
-function ScoreCard({
+export function ScoreCard({
   info,
   boxes,
   onLeft,
@@ -69,6 +69,9 @@ function ScoreCard({
   dimmed,
   disabled,
   onTap,
+  plain = false,
+  className,
+  scoreTestId,
 }: {
   info: SideInfo;
   /** Upper box first. Null when where the players stand is not known yet. */
@@ -81,6 +84,13 @@ function ScoreCard({
   dimmed: boolean;
   disabled: boolean;
   onTap: () => void;
+  /**
+   * No service is tracked (a relay): one player to a court, without "kanan/kiri", and the
+   * team's name in its place in the upper court.
+   */
+  plain?: boolean;
+  className?: string;
+  scoreTestId?: string;
 }) {
   // "+1" floats up from a card each time its score goes up, but not when it first appears.
   const previous = useRef(info.score);
@@ -116,7 +126,13 @@ function ScoreCard({
    * label over name, so both stay clear of the score.
    */
   const stack = (court: Court, edge: "top" | "bottom", box: Box | null, text: string | null) => {
-    const label = (
+    const label = plain ? (
+      edge === "top" ? (
+        <span className="line-clamp-2 max-w-full rounded bg-black/25 px-1 text-[clamp(0.55rem,2.4vw,0.8rem)] font-extrabold uppercase leading-4 [overflow-wrap:anywhere] sm:px-2">
+          {info.label}
+        </span>
+      ) : null
+    ) : (
       <span
         className={cn(
           "rounded px-1 text-[clamp(0.5rem,2.2vw,0.65rem)] font-extrabold uppercase leading-4 tracking-wide",
@@ -161,6 +177,7 @@ function ScoreCard({
         "transition-[background-color,border-color,transform,opacity] duration-200 active:scale-[0.98] motion-reduce:transition-none",
         "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-brand-500 disabled:cursor-not-allowed",
         CARD_HEIGHT,
+        className,
         scored ? "border-brand-300 bg-white/80 shadow-xl shadow-brand-900/30" : "border-white/60 bg-white/70",
         dimmed && "opacity-60",
       )}
@@ -172,11 +189,11 @@ function ScoreCard({
       {/* The front zone, up to the net: no centre line there. */}
       <span aria-hidden="true" className={cn("row-span-2 row-start-2", frontColumn, SURFACE)} />
       {/* The two service courts, who stands where. */}
-      <span data-court={upperCourt} data-role={upper?.role ?? undefined} className={cn("row-start-2", serviceColumn, cell(upper))}>
-        {stack(upperCourt, "top", upper, boxes ? null : info.players.join(" / "))}
+      <span data-court={plain ? undefined : upperCourt} data-role={upper?.role ?? undefined} className={cn("row-start-2", serviceColumn, cell(upper))}>
+        {stack(upperCourt, "top", upper, plain ? info.players[0] ?? null : boxes ? null : info.players.join(" / "))}
       </span>
-      <span data-court={lowerCourt} data-role={lower?.role ?? undefined} className={cn("row-start-3", serviceColumn, cell(lower))}>
-        {stack(lowerCourt, "bottom", lower, null)}
+      <span data-court={plain ? undefined : lowerCourt} data-role={lower?.role ?? undefined} className={cn("row-start-3", serviceColumn, cell(lower))}>
+        {stack(lowerCourt, "bottom", lower, plain ? info.players[1] ?? null : null)}
       </span>
 
       {/* A soft wash, darker at the back line and lighter towards the net, so the flat colour has some depth. */}
@@ -186,6 +203,7 @@ function ScoreCard({
       <span className={cn("pointer-events-none absolute top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1", onLeft ? "left-[51%]" : "left-[49%]")}>
         <span
           key={`score-${info.score}`}
+          data-testid={scoreTestId}
           className={cn(
             "min-w-[2.2ch] rounded-2xl border-2 px-2 text-center text-5xl font-black leading-tight tabular-nums shadow-lg motion-safe:animate-score-bump sm:text-7xl",
             scored ? "border-white bg-brand-900 text-white" : "border-white bg-brand-950 text-white",
@@ -203,6 +221,16 @@ function ScoreCard({
         </span>
       ) : null}
     </button>
+  );
+}
+
+/** The net between the two halves, as high as the cards. */
+export function Net({ className }: { className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn("relative w-2.5 border-y-2 border-slate-300 bg-white [background-image:repeating-linear-gradient(0deg,#94a3b8_0_1px,transparent_1px_5px)]", CARD_HEIGHT, className)}>
+      <span className="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
+      <span className="absolute -bottom-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
+    </span>
   );
 }
 
@@ -411,10 +439,7 @@ export function LiveSet({
         </span>
         {order.flatMap((side, index) => [
           index === 1 ? (
-            <span key="net" aria-hidden="true" className={cn("relative w-2.5 border-y-2 border-slate-300 bg-white [background-image:repeating-linear-gradient(0deg,#94a3b8_0_1px,transparent_1px_5px)]", CARD_HEIGHT)}>
-              <span className="absolute -top-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
-              <span className="absolute -bottom-1 left-1/2 size-2 -translate-x-1/2 rounded-full bg-slate-500" />
-            </span>
+            <Net key="net" />
           ) : null,
           picking ? (
             <PickCard

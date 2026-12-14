@@ -244,18 +244,46 @@ export function ScorerMatchView({ matchId }: { matchId: string }) {
   );
   if (match.relay)
     return (
-      <div className="space-y-4">
-        <Link href="/scorer">Antrean lapangan</Link>
-        <p>Live {REALTIME_LABEL[realtime.status]}</p>
-        <Button
-          variant="outline"
-          disabled={pending}
-          onClick={() => void refetch()}
-        >
-          Muat ulang
-        </Button>
+      <div className="mx-auto min-w-0 max-w-3xl space-y-3">
+        {/* The same compact bar as an ordinary match being scored. */}
+        <header className="flex items-center justify-between gap-2">
+          <Link
+            href="/scorer"
+            aria-label="Antrean lapangan"
+            className="grid size-12 shrink-0 place-items-center rounded-full border border-slate-200 bg-white text-slate-700 shadow-sm active:scale-95"
+          >
+            <ArrowLeft aria-hidden="true" className="size-5" />
+          </Link>
+          <div className="min-w-0 flex-1 text-center">
+            <p className="truncate text-sm font-bold text-slate-900">
+              {match.context.category.name} · {match.roundLabel}
+            </p>
+            <p className="flex items-center justify-center gap-2 text-xs text-slate-500">
+              <span className="truncate">{match.context.court?.name ?? "Lapangan belum ditentukan"}</span>
+              {match.status === "IN_PROGRESS" ? <MatchClock startedAt={match.startedAt} className="text-xs" /> : null}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1">
+            {match.context.court && match.status !== "COMPLETED" && match.status !== "CANCELLED" && !lockedElsewhere ? (
+              <RefereeCallButton matchId={match.id} initial={match.context.court.refereeCall} canCall className="size-11" />
+            ) : null}
+            <span title={`Live ${REALTIME_LABEL[realtime.status]}`} className={`grid size-9 place-items-center rounded-full ${realtime.status === "connected" ? "text-emerald-600" : "bg-amber-100 text-amber-800"}`}>
+              {realtime.status === "connected" ? <Wifi aria-hidden="true" className="size-4" /> : <WifiOff aria-hidden="true" className="size-4" />}
+              <span className="sr-only">Live {REALTIME_LABEL[realtime.status]}</span>
+            </span>
+            <button
+              type="button"
+              aria-label="Muat ulang"
+              disabled={pending}
+              onClick={() => void refetch()}
+              className="grid size-11 place-items-center rounded-full text-slate-500 active:scale-95 disabled:opacity-40"
+            >
+              <RefreshCw aria-hidden="true" className={`size-5 ${pending ? "motion-safe:animate-spin" : ""}`} />
+            </button>
+          </div>
+        </header>
         {offlineNotice}
-        <Feedback error={failure} success={notice} />
+        <Feedback error={failure} success={null} />
         {lockedElsewhere ? takeOver : null}
         {lockedElsewhere ? null : <RelayPanel
           match={match}

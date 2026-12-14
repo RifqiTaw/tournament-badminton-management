@@ -663,11 +663,21 @@ export function PublicMatchFilters({
                                         vs
                                       </p>
                                       {setLine}
-                                      {entry.score && (
+                                      {/* A relay has no games: its running score is the big figure. */}
+                                      {scores?.[2] === "poin" ? (
+                                        <>
+                                          <p aria-label={`Skor ${scores[0]} : ${scores[1]} poin`} className={"whitespace-nowrap text-xl font-extrabold tabular-nums sm:text-3xl " + (entry.status === "IN_PROGRESS" ? "text-brand-800" : "text-slate-700")}>
+                                            {scores[0]}
+                                            <span aria-hidden="true">-</span>
+                                            {scores[1]}
+                                          </p>
+                                          <p className="text-xs font-semibold text-slate-500">poin</p>
+                                        </>
+                                      ) : entry.score ? (
                                         <p className="text-xs font-semibold tabular-nums text-slate-500">
                                           {scores?.[2] ? "Skor" : "Gim"} {score}
                                         </p>
-                                      )}
+                                      ) : null}
                                       {statusBadge}
                                       {entry.status === "IN_PROGRESS" ? <MatchClock startedAt={entry.startedAt} className="text-xs text-brand-800" /> : null}
                                     </div>

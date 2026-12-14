@@ -92,11 +92,11 @@ export function RelayScoreboard({
               {current && number !== null ? `Target ${checkpoints[number - 1]}` : state}
             </span>
           </div>
-          <div className="divide-y divide-slate-100 px-4 sm:px-7" role="status" aria-label="Skor estafet" aria-atomic="true">
+          <div className="divide-y divide-slate-100 px-4 sm:px-7 md:grid md:grid-cols-2 md:divide-x md:divide-y-0" role="status" aria-label="Skor estafet" aria-atomic="true">
             {sides.map((entry) => {
               const winner = match.winnerTeamId !== null && match.winnerTeamId === entry.teamId;
               return (
-                <div key={entry.side} className="grid min-h-28 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-4 sm:min-h-36 sm:py-5">
+                <div key={entry.side} className="grid min-h-28 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-4 sm:min-h-36 sm:py-5 md:flex md:flex-col md:justify-between md:gap-4 md:px-5 md:py-8 md:text-center">
                   <div className="min-w-0">
                     <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-slate-500 sm:text-xs">
                       {entry.side === "HOME" ? "Kandang" : "Tamu"}
@@ -111,7 +111,7 @@ export function RelayScoreboard({
                       <p className="mt-1 break-words text-xs font-semibold text-brand-800">{entry.team}</p>
                     ) : null}
                   </div>
-                  <p className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl ${!hidden && (winner || entry.score > entry.other) ? "text-brand-700" : "text-slate-900"}`}>
+                  <p className={`text-6xl font-black leading-none tracking-tight tabular-nums sm:text-8xl md:text-9xl ${!hidden && (winner || entry.score > entry.other) ? "text-brand-700" : "text-slate-900"}`}>
                     <span className="sr-only">{entry.team}: </span>
                     {points(entry.score)}
                   </p>
