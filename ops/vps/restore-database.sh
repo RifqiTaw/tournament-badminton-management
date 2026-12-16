@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Mengganti database aplikasi di VPS dengan file dump dari hosting lama
-# (hasil: pg_dump --no-owner --no-privileges ...).
-# Database VPS yang sekarang dicadangkan dulu ke ~tournament/backups.
+# Mengganti database aplikasi di VPS dengan file dump (.sql atau .sql.gz dari backup), hasil
+# pg_dump --no-owner --no-privileges. Database VPS yang sekarang dicadangkan dulu ke ~tournament/backups.
+# Juga dipakai di VPS baru yang aplikasinya belum dipasang (pemulihan darurat).
 #
 # Jalankan dengan sudo:   sudo bash restore-database.sh /home/tournament/upload/tournament.sql
 set -euo pipefail
@@ -13,6 +13,12 @@ DB_NAME=tournament
 DB_USER=tournament_app
 
 [[ -s "$DUMP" ]] || { echo "File $DUMP tidak ada atau kosong."; exit 1; }
+if [[ "$DUMP" == *.gz ]]; then
+  PLAIN="$(mktemp)"
+  trap 'rm -f "$PLAIN"' EXIT
+  gunzip -c "$DUMP" > "$PLAIN" || { echo "File $DUMP rusak (gzip tidak bisa dibuka)."; exit 1; }
+  DUMP="$PLAIN"
+fi
 tail -c 500 "$DUMP" | grep -q "database dump complete" \
   || { echo "File $DUMP tidak lengkap (tidak ada penutup 'database dump complete')."; exit 1; }
 grep -q "__drizzle_migrations" "$DUMP" \
@@ -20,6 +26,9 @@ grep -q "__drizzle_migrations" "$DUMP" \
 
 export PGPASSWORD="$(cat /root/tournament-db-password.txt)"
 as_app() { sudo -u "$APP_USER" -H "$@"; }
+
+HAS_APP=0
+as_app pm2 describe tournament-api >/dev/null 2>&1 && HAS_APP=1
 
 echo "==> 1/5 Menghentikan API"
 as_app pm2 stop tournament-api >/dev/null || true
@@ -43,6 +52,11 @@ psql -h 127.0.0.1 -U "$DB_USER" -d "$DB_NAME" -At \
   -c "select '    pemain       : ' || count(*) from players" \
   -c "select '    pertandingan : ' || count(*) from matches" \
   -c "select '    perubahan terakhir di audit log: ' || coalesce(max(occurred_at)::text, '-') from audit_log"
+
+if [[ $HAS_APP -eq 0 ]]; then
+  echo "Database terisi. Aplikasinya belum dipasang: lanjutkan dengan npm run deploy:vps. SELESAI."
+  exit 0
+fi
 
 echo "==> 5/5 Menyalakan API"
 as_app pm2 start tournament-api >/dev/null

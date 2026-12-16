@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Panduan Darurat Panitia</title>
+<style>
+  @page { size: A4; margin: 12mm; }
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 186mm; padding: 4mm; font: 10.5pt/1.38 system-ui, "Segoe UI", Arial, sans-serif; color: #111; }
+  @media print { body { padding: 0; max-width: none; } }
+  h1 { margin: 0 0 1mm; font-size: 17pt; }
+  h2 { margin: 4mm 0 1.5mm; padding-bottom: 0.8mm; border-bottom: 1.5pt solid #111; font-size: 11.5pt; }
+  p { margin: 0 0 1.5mm; }
+  ol, ul { margin: 0; padding-left: 5.5mm; }
+  li { margin-bottom: 0.8mm; }
+  .rule { margin: 2.5mm 0 0; padding: 2.5mm 3mm; border: 2pt solid #111; font-weight: 700; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 0.8pt solid #333; padding: 1.2mm 2mm; text-align: left; vertical-align: top; }
+  th { background: #eee; }
+  .contacts td { height: 7.5mm; }
+  .sheet { break-before: page; }
+  .score { margin-bottom: 3mm; break-inside: avoid; }
+  .score .meta { display: flex; flex-wrap: wrap; gap: 0 6mm; font-size: 9.5pt; margin-bottom: 1mm; }
+  .score td { height: 10mm; }
+  .score .name { width: 52%; }
+  .score .foot { display: flex; justify-content: space-between; font-size: 9.5pt; margin-top: 1.2mm; }
+</style>
+</head>
+<body>
+
+<h1>Kalau aplikasi turnamen tidak bisa dibuka</h1>
+<p>Panduan darurat panitia. Cetak sebelum hari turnamen dan simpan di meja panitia.</p>
+
+<div class="rule">Turnamen tetap jalan. Selama gangguan, KERTAS adalah catatan resmi.</div>
+
+<h2>1. Pastikan dulu (2 menit)</h2>
+<ol>
+  <li>Buka <b>tournament.badminhub.my.id</b> dari HP memakai <b>data seluler</b>, bukan WiFi venue.</li>
+  <li>Terbuka di data seluler: yang bermasalah <b>WiFi venue</b>. Perangkat lain pindah ke data seluler atau hotspot.</li>
+  <li>Tidak terbuka juga: yang bermasalah <b>server</b>. Telepon penanggung jawab aplikasi, lalu lanjut ke langkah 2.</li>
+</ol>
+<table class="contacts" style="margin-top:2mm">
+  <tr><th style="width:42%">Peran</th><th>Nama dan nomor HP (isi sebelum acara)</th></tr>
+  <tr><td>Penanggung jawab aplikasi</td><td></td></tr>
+  <tr><td>Ketua panitia / yang memutuskan pindah ke kertas</td><td></td></tr>
+</table>
+
+<h2>2. Wasit</h2>
+<ul>
+  <li><b>Jangan tutup, jangan logout, jangan hapus data browser</b>, dan jangan ganti HP.</li>
+  <li>Pertandingan biasa yang <b>sudah dimulai</b> boleh terus dicatat di HP (poin terkirim sendiri nanti). Catat juga skor tiap gim di kertas.</li>
+  <li>Pertandingan yang <b>belum dimulai</b> dan <b>semua estafet</b>: langsung pakai lembar skor kertas.</li>
+</ul>
+
+<h2>3. Meja panggil</h2>
+<ul>
+  <li>Pakai jadwal cetak. Panggil pemain lewat pengeras suara dan tulis nomor lapangan di jadwal.</li>
+  <li>Kumpulkan lembar skor yang selesai, urutkan menurut jam selesai.</li>
+</ul>
+
+<h2>4. Penonton</h2>
+<ul>
+  <li>Umumkan bahwa skor live sedang tidak tersedia.</li>
+  <li>Tempel bagan cetak dan isi pemenangnya dengan spidol.</li>
+</ul>
+
+<h2>5. Setelah aplikasi pulih</h2>
+<ol>
+  <li>Tunggu aba-aba penanggung jawab aplikasi. <b>Satu orang</b> saja yang memasukkan hasil, berurutan dari yang selesai paling awal.</li>
+  <li>Cek dulu apakah pertandingannya sudah tercatat. Jangan mengisi dua kali.</li>
+  <li>Pertandingan biasa: di HP atau laptop buka <b>/scorer</b>, pilih lapangan, <b>Mulai pertandingan</b>, ketuk poin sampai pemenangnya benar. Lalu di admin buka pertandingan itu → <b>Koreksi hasil</b> → isi skor sesuai kertas, alasan "dari kertas".</li>
+  <li>Beregu (partai): koreksi tiap partai <b>sebelum</b> pertandingan beregunya selesai. Sesudah selesai tidak bisa diubah, jadi ketuk partai penentu sampai skornya persis.</li>
+  <li>Estafet: <b>Mulai segmen</b>, lalu <b>Koreksi segmen terakhir</b> untuk mengisi skor dari kertas. Cek skor sebelum mengisi angka akhir: estafet yang sudah selesai tidak bisa diubah.</li>
+  <li>Tidak hadir atau mundur: gunakan <b>Catat hasil khusus</b> di layar wasit.</li>
+</ol>
+
+<h2>Disiapkan sehari sebelum acara</h2>
+<ul>
+  <li>Cetak dari admin: <b>jadwal per hari</b> (menu Pertandingan), <b>bagan</b>, dan <b>klasemen</b>.</li>
+  <li>Cetak halaman 2 (lembar skor) sebanyak jumlah pertandingan dibagi empat, ditambah cadangan.</li>
+  <li>Penanggung jawab aplikasi mengambil backup data (sehari sebelum, dan lagi pagi hari H).</li>
+</ul>
+
+<section class="sheet" id="lembar"></section>
+<script>
+  const sheet = document.getElementById('lembar');
+  sheet.innerHTML = Array.from({ length: 4 }, () => `
+    <div class="score">
+      <div class="meta">
+        <span>No. pertandingan: ______</span><span>Kategori / babak: ________________</span>
+        <span>Lapangan: ____</span><span>Mulai: ______</span><span>Selesai: ______</span>
+      </div>
+      <table>
+        <tr><th class="name">Pemain / tim</th><th>Gim 1</th><th>Gim 2</th><th>Gim 3</th></tr>
+        <tr><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td></td><td></td><td></td></tr>
+      </table>
+      <div class="foot"><span>Pemenang: ______________________</span><span>WO / mundur: __________</span><span>Paraf wasit: ________</span></div>
+    </div>`).join('') + '<p style="font-size:9.5pt">Estafet: tulis skor gabungan di akhir tiap segmen pada kolom Gim 1, 2, 3; lanjutkan di lembar berikutnya bila segmennya lebih dari tiga.</p>';
+</script>
+</body>
+</html>
