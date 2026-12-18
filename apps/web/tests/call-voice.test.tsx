@@ -67,6 +67,7 @@ describe('voice settings panel', () => {
   it('lets the desk pick a voice, speed and volume, tries them out and remembers them', () => {
     stubVoices([english, plain, natural]);
     render(<Panel />);
+    fireEvent.click(screen.getByRole("button", { name: /^Suara/ }));
 
     fireEvent.change(screen.getByLabelText('Suara'), { target: { value: 'plain' } });
     fireEvent.change(screen.getByLabelText(/^Kecepatan/), { target: { value: '0.8' } });
@@ -89,6 +90,7 @@ describe('voice settings panel', () => {
   it('warns when the device has no Indonesian voice, and goes back to the defaults on request', () => {
     stubVoices([english]);
     render(<Panel />);
+    fireEvent.click(screen.getByRole("button", { name: /^Suara/ }));
     expect(screen.getByRole('status')).toHaveTextContent('Tidak ditemukan suara bahasa Indonesia');
     expect(screen.getByLabelText('Suara')).toBeDisabled();
 

@@ -53,4 +53,28 @@ describe('public live emergency switch (admin)', () => {
     expect(await screen.findByText(/^Dihentikan:/)).toBeInTheDocument();
     expect(screen.getByText(/Pemilik server sedang menghentikan/)).toBeInTheDocument();
   });
+
+  it('as a chip on the desk tool row: shows the state, and opens the controls only on request', async () => {
+    vi.spyOn(adminApi.publicLive, 'get').mockResolvedValue(state({ mode: 'SLOW', effectiveMode: 'SLOW' }));
+    const update = vi.spyOn(adminApi.publicLive, 'update').mockResolvedValue(state());
+    render(
+      <AuthProvider initialSession={null}>
+        <PublicLiveSwitch variant="chip" tournamentId="tournament-1" />
+      </AuthProvider>,
+    );
+    const chip = await screen.findByRole('button', { name: /Skor live penonton\s*Hemat/ });
+    expect(chip).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Hentikan' })).not.toBeInTheDocument();
+
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Normal' }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith(expect.anything(), 'tournament-1', { mode: 'NORMAL', minutes: null }));
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    fireEvent.click(chip);
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });

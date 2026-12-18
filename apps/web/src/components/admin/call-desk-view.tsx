@@ -2,7 +2,7 @@
 
 import { AdminViewerCount } from "@/components/viewer-count";
 import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
-import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, Siren, X } from "lucide-react";
+import { AlertTriangle, Copy, FileSpreadsheet, Info, Megaphone, Receipt, Search, Siren, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -343,36 +343,38 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
         </div>
       </div>
 
-      <PublicLiveSwitch tournamentId={tournamentId} />
-      <CallVoiceSettings voice={voice} />
+      <div className="relative flex flex-wrap items-center gap-x-3 gap-y-2">
+        <PublicLiveSwitch variant="chip" tournamentId={tournamentId} />
+        <CallVoiceSettings voice={voice} />
+        {courts.length > 0 ? (
+          <>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={auto}
+              title={
+                auto
+                  ? `Aktif: tiap ada lapangan kosong, pertandingan berikutnya (${day === ALL_DAYS ? "semua hari" : "hari yang dipilih"}) langsung dipanggil selama halaman ini terbuka. Matikan kapan saja.`
+                  : 'Nyalakan agar lapangan yang kosong langsung diisi pertandingan berikutnya. Salah pilih? Pakai "Batal panggil" di lapangannya.'
+              }
+              onClick={() => setAuto(!auto)}
+              className="flex h-9 items-center gap-2 rounded-full px-2 text-sm font-medium text-slate-900 hover:bg-slate-100"
+            >
+              <span
+                aria-hidden="true"
+                className={cn("relative h-5 w-9 rounded-full transition-colors", auto ? "bg-brand-600" : "bg-slate-300")}
+              >
+                <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-all", auto ? "left-[1.125rem]" : "left-0.5")} />
+              </span>
+              Isi otomatis
+              <Info aria-hidden="true" className="size-4 text-slate-400" />
+            </button>
+            <AutoFill active={auto} signature={fillKey} busy={mutation.pending} run={() => void fillFreeCourts()} />
+          </>
+        ) : null}
+      </div>
 
       <Feedback error={mutation.error ?? filled?.error ?? null} success={filled?.text ?? null} />
-
-      {courts.length > 0 ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={auto}
-            onClick={() => setAuto(!auto)}
-            className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-slate-900 hover:bg-slate-100"
-          >
-            <span
-              aria-hidden="true"
-              className={cn("relative h-5 w-9 rounded-full transition-colors", auto ? "bg-brand-600" : "bg-slate-300")}
-            >
-              <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-all", auto ? "left-[1.125rem]" : "left-0.5")} />
-            </span>
-            Isi otomatis
-          </button>
-          <p className="min-w-0 basis-64 flex-1 text-xs text-slate-500">
-            {auto
-              ? `Aktif: tiap ada lapangan kosong, pertandingan berikutnya (${day === ALL_DAYS ? "semua hari" : "hari yang dipilih"}) langsung dipanggil selama halaman ini terbuka. Matikan kapan saja.`
-              : 'Nyalakan agar lapangan yang kosong langsung diisi pertandingan berikutnya. Salah pilih? Pakai "Batal panggil" di lapangannya.'}
-          </p>
-          <AutoFill active={auto} signature={fillKey} busy={mutation.pending} run={() => void fillFreeCourts()} />
-        </div>
-      ) : null}
 
       <section
         aria-label="Lapangan"
