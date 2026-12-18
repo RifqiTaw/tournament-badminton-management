@@ -1,7 +1,7 @@
 "use client";
 
 import { AdminViewerCount } from "@/components/viewer-count";
-import { updateTournamentRequestSchema } from "@tournament/contracts";
+import { updateTournamentRequestSchema, type AdminTournamentDetail } from "@tournament/contracts";
 import {
   CalendarRange,
   Check,
@@ -13,13 +13,13 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 
 import { useAuth } from "@/components/auth/auth-provider";
 import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { Field } from "@/components/admin/form-field";
-import { TournamentLogosCard } from "@/components/admin/tournament-logos-card";
+import { TournamentLogosSection } from "@/components/admin/tournament-logos-section";
 import { PublicLiveSwitch } from "@/components/admin/public-live-switch";
 import { TimeZoneSelect } from "@/components/admin/time-zone-select";
 import { TmsSyncDialog } from "@/components/admin/tms-sync-dialog";
@@ -71,6 +71,41 @@ const TOURNAMENT_PHASES = [
   },
 ] as const;
 
+type DetailsForm = {
+  name: string;
+  description: string;
+  startDate: string;
+  endDate: string;
+  venue: string;
+  organizerName: string;
+  timezone: string;
+  matchDurationMinutes: string;
+};
+
+const EMPTY_FORM: DetailsForm = {
+  name: "",
+  description: "",
+  startDate: "",
+  endDate: "",
+  venue: "",
+  organizerName: "",
+  timezone: "",
+  matchDurationMinutes: "30",
+};
+
+/** The form as the server holds the tournament. */
+const formOf = (tournament: AdminTournamentDetail): DetailsForm => ({
+  name: tournament.name,
+  description: tournament.description ?? "",
+  startDate: tournament.startDate ?? "",
+  endDate: tournament.endDate ?? "",
+  venue: tournament.venue ?? "",
+  organizerName: tournament.organizerName ?? "",
+  timezone: tournament.timezone,
+  matchDurationMinutes: String(tournament.matchDurationMinutes),
+});
+
+
 export function TournamentDetailView({
   tournamentId,
 }: {
@@ -86,31 +121,24 @@ export function TournamentDetailView({
     void resource.reload();
   });
   const mutation = useAdminMutation();
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    startDate: "",
-    endDate: "",
-    venue: "",
-    organizerName: "",
-    timezone: "",
-    matchDurationMinutes: "30",
-  });
-  useEffect(() => {
-    if (resource.data)
-      setForm({
-        name: resource.data.name,
-        description: resource.data.description ?? "",
-        startDate: resource.data.startDate ?? "",
-        endDate: resource.data.endDate ?? "",
-        venue: resource.data.venue ?? "",
-        organizerName: resource.data.organizerName ?? "",
-        timezone: resource.data.timezone,
-        matchDurationMinutes: String(resource.data.matchDurationMinutes),
-      });
-  }, [resource.data]);
+  // The form is the tournament as the server holds it, with only what was typed laid over it. A
+  // reload (a score or a logo changed somewhere) brings new values into fields nobody touched
+  // and leaves what is being typed alone; typing a value back to the saved one is no change.
+  const baseline = useMemo(() => (resource.data ? formOf(resource.data) : EMPTY_FORM), [resource.data]);
+  const [edits, setEdits] = useState<Partial<DetailsForm>>({});
+  const form: DetailsForm = { ...baseline, ...edits };
+  const changed = Object.keys(edits).length > 0;
+  const edit = (key: keyof DetailsForm, value: string) =>
+    setEdits((current) => {
+      const next = { ...current, [key]: value };
+      if (baseline[key] === value) delete next[key];
+      return next;
+    });
 
-  if (resource.loading) return <LoadingState label="Memuat turnamen…" />;
+  // Only the first load replaces the page: later reloads run behind what is on screen, so the
+  // page keeps its place instead of jumping to the top.
+  if (resource.loading && resource.data?.id !== tournamentId)
+    return <LoadingState label="Memuat turnamen…" />;
   if (resource.error || !resource.data)
     return (
       <div className="space-y-3">
@@ -149,7 +177,11 @@ export function TournamentDetailView({
       () => adminApi.tournaments.update(api, tournamentId, parsed.data),
       "Detail turnamen disimpan.",
     );
-    if (updated) resource.setData(updated);
+    if (updated) {
+      resource.setData(updated);
+      // What was saved is what the form shows, even where the server kept its own value.
+      setEdits({});
+    }
   }
 
   async function transition(
@@ -245,7 +277,7 @@ export function TournamentDetailView({
                   disabled={tournament.status === "COMPLETED"}
                   value={form.name}
                   onChange={(event) =>
-                    setForm({ ...form, name: event.target.value })
+                    edit("name", event.target.value)
                   }
                 />
               </Field>
@@ -254,7 +286,7 @@ export function TournamentDetailView({
                   disabled={tournament.status === "COMPLETED"}
                   value={form.description}
                   onChange={(event) =>
-                    setForm({ ...form, description: event.target.value })
+                    edit("description", event.target.value)
                   }
                 />
               </Field>
@@ -265,7 +297,7 @@ export function TournamentDetailView({
                     type="date"
                     value={form.startDate}
                     onChange={(event) =>
-                      setForm({ ...form, startDate: event.target.value })
+                      edit("startDate", event.target.value)
                     }
                   />
                 </Field>
@@ -275,7 +307,7 @@ export function TournamentDetailView({
                     type="date"
                     value={form.endDate}
                     onChange={(event) =>
-                      setForm({ ...form, endDate: event.target.value })
+                      edit("endDate", event.target.value)
                     }
                   />
                 </Field>
@@ -284,7 +316,7 @@ export function TournamentDetailView({
                     disabled={tournament.status === "COMPLETED"}
                     value={form.venue}
                     onChange={(event) =>
-                      setForm({ ...form, venue: event.target.value })
+                      edit("venue", event.target.value)
                     }
                   />
                 </Field>
@@ -293,7 +325,7 @@ export function TournamentDetailView({
                     disabled={tournament.status === "COMPLETED"}
                     value={form.organizerName}
                     onChange={(event) =>
-                      setForm({ ...form, organizerName: event.target.value })
+                      edit("organizerName", event.target.value)
                     }
                   />
                 </Field>
@@ -303,7 +335,7 @@ export function TournamentDetailView({
                   <TimeZoneSelect
                     disabled={tournament.status === "COMPLETED"}
                     value={form.timezone}
-                    onChange={(timezone) => setForm({ ...form, timezone })}
+                    onChange={(timezone) => edit("timezone", timezone)}
                   />
                 </Field>
                 <Field
@@ -317,17 +349,15 @@ export function TournamentDetailView({
                     type="number"
                     value={form.matchDurationMinutes}
                     onChange={(event) =>
-                      setForm({
-                        ...form,
-                        matchDurationMinutes: event.target.value,
-                      })
+                      edit("matchDurationMinutes", event.target.value)
                     }
                   />
                 </Field>
               </div>
+              <TournamentLogosSection tournamentId={tournamentId} />
               <Feedback error={mutation.error} success={mutation.success} />
               <Button
-                disabled={mutation.pending || tournament.status === "COMPLETED"}
+                disabled={mutation.pending || tournament.status === "COMPLETED" || !changed}
                 type="submit"
               >
                 {mutation.pending ? "Menyimpan…" : "Simpan detail"}
@@ -532,7 +562,6 @@ export function TournamentDetailView({
               </p>
             </CardContent>
           </Card>
-          <TournamentLogosCard tournamentId={tournamentId} />
           <PublicLiveSwitch tournamentId={tournamentId} />
         </div>
       </div>

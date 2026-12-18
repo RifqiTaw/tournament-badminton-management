@@ -2,13 +2,13 @@ import { MAX_TOURNAMENT_LOGOS } from '@tournament/contracts';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { TournamentLogosCard } from '@/components/admin/tournament-logos-card';
+import { TournamentLogosSection } from '@/components/admin/tournament-logos-section';
 import { AuthProvider } from '@/components/auth/auth-provider';
 import { adminApi } from '@/lib/api/admin';
 import * as images from '@/lib/logo-image';
 
 const logo = (id: string) => ({ id, name: `${id}.png`, dataUrl: 'data:image/png;base64,AAAA' });
-const renderCard = () => render(<AuthProvider initialSession={null}><TournamentLogosCard tournamentId="t1" /></AuthProvider>);
+const renderCard = () => render(<AuthProvider initialSession={null}><TournamentLogosSection tournamentId="t1" /></AuthProvider>);
 
 describe('waiting screen logos (admin)', () => {
   afterEach(() => vi.restoreAllMocks());
