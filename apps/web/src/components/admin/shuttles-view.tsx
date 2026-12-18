@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Table,
   TableBody,
@@ -77,6 +78,94 @@ function Filtering() {
       <Loader2 aria-hidden="true" className="size-3.5 motion-safe:animate-spin" />
       Memfilter…
     </span>
+  );
+}
+
+/** A finished match the desk still has to confirm. */
+const needsValidation = (match: ShuttleMatchRow) =>
+  match.status === "COMPLETED" && !match.walkover && !match.verified;
+
+/** An amount that is only an estimate while the team still has matches to validate. */
+const estimated = (value: number, final: boolean) => (final ? rupiah(value) : `±${rupiah(value)}`);
+
+type Step = "validasi" | "tagihan";
+
+/** One step of the recap, drawn as a big numbered card so it reads as the thing to click. */
+function StepTab({
+  value,
+  number,
+  done,
+  title,
+  note,
+  warn = false,
+}: {
+  value: Step;
+  number: number;
+  done: boolean;
+  title: string;
+  note: string;
+  warn?: boolean;
+}) {
+  return (
+    <TabsTrigger
+      value={value}
+      className="group h-auto cursor-pointer items-center justify-start gap-3 whitespace-normal rounded-2xl border-2 border-slate-200 bg-white px-4 py-3 text-left text-slate-900 shadow-sm hover:border-slate-300 hover:bg-slate-50 data-[state=active]:border-brand-600 data-[state=active]:bg-brand-50 data-[state=active]:shadow-md"
+    >
+      <span
+        aria-hidden="true"
+        className="grid size-9 shrink-0 place-items-center rounded-full bg-slate-200 text-base font-black text-slate-600 group-data-[state=active]:bg-brand-600 group-data-[state=active]:text-white"
+      >
+        {done ? <CheckCircle2 className="size-5" /> : number}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-base font-bold">{title}</span>
+        <span
+          className={cn(
+            "block text-xs font-medium",
+            warn ? "text-amber-700" : "text-slate-500",
+          )}
+        >
+          {note}
+        </span>
+      </span>
+    </TabsTrigger>
+  );
+}
+
+/** A row of filter buttons, one of them always on, each with how many it would show. */
+function FilterChips<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: T;
+  onChange: (value: T) => void;
+  options: { value: T; label: string; count?: number }[];
+}) {
+  return (
+    <div role="group" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map((option) => (
+        <button
+          key={option.value}
+          type="button"
+          aria-pressed={value === option.value}
+          onClick={() => onChange(option.value)}
+          className={cn(
+            "h-8 cursor-pointer rounded-full border px-3 text-sm font-medium",
+            value === option.value
+              ? "border-brand-600 bg-brand-600 text-white"
+              : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+          )}
+        >
+          {option.label}
+          {option.count === undefined ? null : (
+            <span className="ml-1.5 tabular-nums opacity-80">{option.count}</span>
+          )}
+        </button>
+      ))}
+    </div>
   );
 }
 
@@ -137,6 +226,8 @@ export function Shuttles({ tournamentId }: { tournamentId: string }) {
   );
   const [category, setCategory] = useState("");
   const [search, setSearch] = useState("");
+  // Null follows the work: validation while matches wait for it, billing after.
+  const [step, setStep] = useState<Step | null>(null);
   // The controls answer at once; the tables follow in the background, with a notice.
   const shownCategory = useDeferredValue(category);
   const shownSearch = useDeferredValue(search);
@@ -152,6 +243,9 @@ export function Shuttles({ tournamentId }: { tournamentId: string }) {
   const data = report.data;
   const names = new Map(data.categories.map((entry) => [entry.id, entry.name]));
   const reload = () => void report.reload();
+  const toValidate = data.matches.filter(needsValidation).length;
+  const activeStep: Step = step ?? (toValidate > 0 ? "validasi" : "tagihan");
+  const readyToBill = data.teams.filter((team) => team.unverified === 0 && team.balance > 0).length;
 
   return (
     <div className="space-y-5">
@@ -222,26 +316,53 @@ export function Shuttles({ tournamentId }: { tournamentId: string }) {
               Unduh Excel
             </Button>
           </div>
-          <div
-            aria-busy={filtering}
-            className={cn("space-y-5 motion-safe:transition-opacity", filtering && "opacity-50 motion-safe:delay-100")}
-          >
-            <TeamsTable
-              tournamentId={tournamentId}
-              report={data}
-              category={shownCategory}
-              words={words}
-              categories={names}
-              onChanged={reload}
-            />
-            <MatchesTable
-              report={data}
-              category={shownCategory}
-              words={words}
-              categories={names}
-              onChanged={reload}
-            />
-          </div>
+          <Tabs value={activeStep} onValueChange={(value) => setStep(value as Step)}>
+            <TabsList className="grid h-auto w-full grid-cols-1 gap-3 bg-transparent p-0 sm:grid-cols-2">
+              <StepTab
+                value="validasi"
+                number={1}
+                done={toValidate === 0}
+                title="Validasi kok"
+                note={toValidate > 0 ? `${toValidate} partai belum divalidasi` : "Semua partai sudah divalidasi"}
+                warn={toValidate > 0}
+              />
+              <StepTab
+                value="tagihan"
+                number={2}
+                done={false}
+                title="Tagihan & pembayaran"
+                note={readyToBill > 0 ? `${readyToBill} tim siap ditagih` : "Tagihan final setelah partai divalidasi"}
+              />
+            </TabsList>
+            <div
+              aria-busy={filtering}
+              className={cn("motion-safe:transition-opacity", filtering && "opacity-50 motion-safe:delay-100")}
+            >
+              <TabsContent value="validasi">
+                <MatchesTable
+                  report={data}
+                  category={shownCategory}
+                  words={words}
+                  categories={names}
+                  onChanged={reload}
+                />
+              </TabsContent>
+              <TabsContent value="tagihan">
+                <TeamsTable
+                  tournamentId={tournamentId}
+                  report={data}
+                  category={shownCategory}
+                  words={words}
+                  categories={names}
+                  onChanged={reload}
+                  onReview={(name) => {
+                    setSearch(name);
+                    setStep("validasi");
+                  }}
+                />
+              </TabsContent>
+            </div>
+          </Tabs>
         </>
       )}
     </div>
@@ -302,14 +423,11 @@ function Summary({ report }: { report: ShuttleReport }) {
     (sum, team) => sum + Math.max(0, team.balance),
     0,
   );
-  const unverified = report.matches.filter(
-    (match) =>
-      match.status === "COMPLETED" && !match.walkover && !match.verified,
-  ).length;
+  const unverified = report.matches.filter(needsValidation).length;
   const items = [
-    { label: "Total tagihan", value: rupiah(charge) },
+    { label: unverified > 0 ? "Total tagihan (perkiraan)" : "Total tagihan", value: estimated(charge, unverified === 0) },
     { label: "Sudah dibayar", value: rupiah(paid) },
-    { label: "Belum dibayar", value: rupiah(outstanding) },
+    { label: "Belum dibayar", value: estimated(outstanding, unverified === 0) },
     { label: "Partai belum divalidasi", value: String(unverified) },
   ];
   return (
@@ -569,6 +687,15 @@ function CategoryRule({
   );
 }
 
+type TeamFilter = "semua" | "siap" | "menunggu" | "lunas";
+const TEAM_FILTERS: Record<TeamFilter, (team: ShuttleTeamRow) => boolean> = {
+  semua: () => true,
+  // Every match validated and something still owed.
+  siap: (team) => team.unverified === 0 && team.balance > 0,
+  menunggu: (team) => team.unverified > 0,
+  lunas: (team) => team.unverified === 0 && team.balance <= 0,
+};
+
 function TeamsTable({
   tournamentId,
   report,
@@ -576,6 +703,7 @@ function TeamsTable({
   words,
   categories,
   onChanged,
+  onReview,
 }: {
   tournamentId: string;
   report: ShuttleReport;
@@ -584,27 +712,44 @@ function TeamsTable({
   words: string[];
   categories: Map<string, string>;
   onChanged: () => void;
+  /** Goes to the validation step for this team's matches. */
+  onReview: (teamName: string) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
-  const rows = report.teams.filter(
+  const [filter, setFilter] = useState<TeamFilter>("semua");
+  const inScope = report.teams.filter(
     (team) =>
       (category === "" || team.categoryId === category) &&
       matchesSearch(words, team.name),
   );
+  const count = (value: TeamFilter) => inScope.filter(TEAM_FILTERS[value]).length;
+  const rows = inScope.filter(TEAM_FILTERS[filter]);
   return (
     <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle>Tagihan per tim / pasangan</CardTitle>
         <CardDescription>
-          Dari pertandingan yang sudah selesai. Buka baris untuk rincian dan
-          mencatat pembayaran.
+          Dari pertandingan yang sudah selesai. Tagihan tim yang partainya belum
+          divalidasi baru perkiraan (tanda ±) dan belum bisa dilunasi. Buka
+          baris untuk rincian dan mencatat pembayaran.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        <FilterChips
+          label="Filter tagihan"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: "semua", label: "Semua", count: count("semua") },
+            { value: "siap", label: "Siap ditagih", count: count("siap") },
+            { value: "menunggu", label: "Menunggu validasi", count: count("menunggu") },
+            { value: "lunas", label: "Lunas", count: count("lunas") },
+          ]}
+        />
         {rows.length === 0 ? (
           <EmptyState
-            title={words.length > 0 ? "Tidak ditemukan" : "Belum ada tagihan"}
-            description={words.length > 0 ? "Tidak ada tim atau pasangan dengan nama itu." : "Tagihan muncul setelah ada pertandingan selesai."}
+            title={words.length > 0 ? "Tidak ditemukan" : filter !== "semua" ? "Tidak ada tim di filter ini" : "Belum ada tagihan"}
+            description={words.length > 0 ? "Tidak ada tim atau pasangan dengan nama itu." : filter !== "semua" ? "Pilih filter lain untuk melihat tim lainnya." : "Tagihan muncul setelah ada pertandingan selesai."}
           />
         ) : (
           <div className="overflow-x-auto">
@@ -660,20 +805,35 @@ function TeamsTable({
                       <TableCell className="text-right tabular-nums">
                         {shuttleCount(team.excessShare)}
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">
-                        {rupiah(team.charge)}
+                      <TableCell
+                        className={cn("whitespace-nowrap text-right tabular-nums", team.unverified > 0 && "text-slate-500")}
+                        title={team.unverified > 0 ? "Perkiraan: masih ada partai yang belum divalidasi" : undefined}
+                      >
+                        {estimated(team.charge, team.unverified === 0)}
                       </TableCell>
                       <TableCell className="text-right tabular-nums">
                         {rupiah(team.paid)}
                       </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
-                        {rupiah(team.balance)}
+                      <TableCell
+                        className={cn("whitespace-nowrap text-right font-semibold tabular-nums", team.unverified > 0 && "font-normal text-slate-500")}
+                        title={team.unverified > 0 ? "Perkiraan: masih ada partai yang belum divalidasi" : undefined}
+                      >
+                        {estimated(team.balance, team.unverified === 0)}
                       </TableCell>
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge variant="outline" className={status.tone}>
                             {status.label}
                           </Badge>
+                          {team.unverified > 0 ? (
+                            <Badge variant="outline" className="border-amber-300 bg-amber-100 text-amber-900">
+                              Sementara
+                            </Badge>
+                          ) : team.matches > 0 ? (
+                            <Badge variant="outline" className="border-brand-200 bg-brand-50 text-brand-800">
+                              Final
+                            </Badge>
+                          ) : null}
                           {team.balance > 0 ? (
                             <SettleButton
                               tournamentId={tournamentId}
@@ -684,7 +844,15 @@ function TeamsTable({
                         </div>
                         {team.unverified > 0 ? (
                           <p className="mt-1 text-xs text-amber-700">
-                            {team.unverified} partai belum divalidasi
+                            <span>{team.unverified} partai belum divalidasi</span>
+                            {" · "}
+                            <button
+                              type="button"
+                              className="cursor-pointer font-semibold underline"
+                              onClick={() => onReview(team.name)}
+                            >
+                              Validasi dulu
+                            </button>
                           </p>
                         ) : null}
                       </TableCell>
@@ -727,6 +895,17 @@ function SettleButton({
 }) {
   const { api } = useAuth();
   const mutation = useAdminMutation();
+  if (team.unverified > 0)
+    return (
+      <Button
+        size="sm"
+        variant="outline"
+        disabled
+        title={`Validasi ${team.unverified} partai dulu, supaya tagihannya final.`}
+      >
+        Lunas
+      </Button>
+    );
   return (
     <ConfirmAction
       label="Lunas"
@@ -871,7 +1050,7 @@ function TeamDetail({
             ))}
           </ul>
         )}
-        {team.balance > 0 ? (
+        {team.balance > 0 && team.unverified === 0 ? (
           <Button
             size="sm"
             disabled={mutation.pending}
@@ -880,6 +1059,11 @@ function TeamDetail({
             <CheckCircle2 aria-hidden="true" className="size-4" />
             Tandai lunas ({rupiah(team.balance)})
           </Button>
+        ) : team.balance > 0 ? (
+          <p className="text-xs text-amber-700">
+            Tagihan masih perkiraan: validasi {team.unverified} partai dulu sebelum menandai lunas. Pembayaran
+            sebagian tetap bisa dicatat di bawah.
+          </p>
         ) : null}
         <div className="flex flex-wrap items-end gap-2">
           <label className="grid w-36 gap-1 text-xs font-medium text-slate-600">
@@ -916,6 +1100,13 @@ function TeamDetail({
   );
 }
 
+type MatchFilter = "belum" | "sudah" | "semua";
+const MATCH_FILTERS: Record<MatchFilter, (match: ShuttleMatchRow) => boolean> = {
+  belum: needsValidation,
+  sudah: (match) => match.verified,
+  semua: () => true,
+};
+
 function MatchesTable({
   report,
   category,
@@ -930,50 +1121,54 @@ function MatchesTable({
   categories: Map<string, string>;
   onChanged: () => void;
 }) {
-  const [onlyUnverified, setOnlyUnverified] = useState(false);
-  const shownUnverified = useDeferredValue(onlyUnverified);
-  const rows = useMemo(
+  const [filter, setFilter] = useState<MatchFilter>("belum");
+  const shownFilter = useDeferredValue(filter);
+  const inScope = useMemo(
     () =>
       report.matches.filter(
         (match) =>
           (category === "" || match.categoryId === category) &&
-          matchesSearch(words, match.home?.name, match.away?.name, `#${match.matchNumber}`) &&
-          (!shownUnverified ||
-            (match.status === "COMPLETED" &&
-              !match.walkover &&
-              !match.verified)),
+          matchesSearch(words, match.home?.name, match.away?.name, `#${match.matchNumber}`),
       ),
-    [report.matches, category, words, shownUnverified],
+    [report.matches, category, words],
   );
+  const rows = useMemo(() => inScope.filter(MATCH_FILTERS[shownFilter]), [inScope, shownFilter]);
+  const count = (value: MatchFilter) => inScope.filter(MATCH_FILTERS[value]).length;
   return (
     <Card className="rounded-2xl">
       <CardHeader>
         <CardTitle>Kok per partai</CardTitle>
         <CardDescription>
-          Angka dari HP wasit. Meja memeriksa lalu memvalidasi; setelah
-          divalidasi, wasit tidak bisa mengubahnya lagi.
+          Langkah pertama: angka dari HP wasit diperiksa meja lalu divalidasi.
+          Setelah divalidasi, wasit tidak bisa mengubahnya lagi dan tagihan
+          timnya jadi final.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3">
-        <label className="flex items-center gap-2 text-sm text-slate-700">
-          <input
-            type="checkbox"
-            className="size-4"
-            checked={onlyUnverified}
-            onChange={(event) => setOnlyUnverified(event.target.checked)}
+        <div className="flex flex-wrap items-center gap-3">
+          <FilterChips
+            label="Filter validasi"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: "belum", label: "Belum divalidasi", count: count("belum") },
+              { value: "sudah", label: "Sudah divalidasi", count: count("sudah") },
+              { value: "semua", label: "Semua", count: count("semua") },
+            ]}
           />
-          Hanya yang belum divalidasi
-          {shownUnverified !== onlyUnverified ? <Filtering /> : null}
-        </label>
+          {shownFilter !== filter ? <Filtering /> : null}
+        </div>
         {rows.length === 0 ? (
           <EmptyState
             title="Tidak ada partai"
             description={
               words.length > 0
                 ? "Tidak ada partai dengan nama atau nomor itu."
-                : shownUnverified
+                : shownFilter === "belum"
                   ? "Semua partai yang selesai sudah divalidasi."
-                  : "Belum ada partai yang dimainkan."
+                  : shownFilter === "sudah"
+                    ? "Belum ada partai yang divalidasi."
+                    : "Belum ada partai yang dimainkan."
             }
           />
         ) : (

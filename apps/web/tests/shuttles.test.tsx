@@ -27,6 +27,15 @@ const report = (overrides: Partial<ShuttleReport> = {}): ShuttleReport => ({
   ...overrides,
 });
 
+/** The same recap once the desk has validated every match. */
+const validated = (): ShuttleReport => ({
+  ...report(),
+  matches: [row({ verified: true })],
+  teams: report().teams.map((team) => ({ ...team, unverified: 0 })),
+});
+/** Radix tabs open on mouse down. */
+const openStep = async (name: RegExp) => fireEvent.mouseDown(await screen.findByRole('tab', { name }));
+
 describe('shuttle billing', () => {
   it('splits the paid shuttles in half by default, or bills the loser', () => {
     const rules = { freePerMatch: 2, pricePerShuttle: 15_000, billing: 'SPLIT' as const };
@@ -57,15 +66,65 @@ describe('shuttle billing', () => {
 describe('shuttle recap', () => {
   afterEach(() => vi.restoreAllMocks());
 
-  it('shows each team\'s bill and settles it in one click', async () => {
+  it('opens on validation while matches wait for it, and shows the bill as an estimate that cannot be settled yet', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
-    const load = vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
+    vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
+    renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
+
+    expect(await screen.findByRole('tab', { name: /Validasi kok/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('spinbutton', { name: 'Jumlah kok partai #7' })).toBeInTheDocument();
+    expect(screen.getByText('Total tagihan (perkiraan)')).toBeInTheDocument();
+
+    await openStep(/Tagihan/);
+    const team = (await screen.findByRole('button', { name: 'Andi / Budi' })).closest('tr')!;
+    expect(within(team).getByText('Belum lunas')).toBeInTheDocument();
+    expect(within(team).getByText('Sementara')).toBeInTheDocument();
+    expect(within(team).getAllByText(/^±Rp/)).toHaveLength(2);
+    expect(within(team).getByText('1 partai belum divalidasi')).toBeInTheDocument();
+    expect(within(team).getByRole('button', { name: 'Lunas' })).toBeDisabled();
+    // The team that was paid in full, with its match still unvalidated, is just as provisional.
+    expect(within(screen.getByRole('button', { name: 'Cahya / Dodi' }).closest('tr')!).getByText('Sementara')).toBeInTheDocument();
+
+    // Filters by what is ready to collect.
+    fireEvent.click(screen.getByRole('button', { name: /^Siap ditagih/ }));
+    expect(await screen.findByText('Tidak ada tim di filter ini')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Menunggu validasi/ }));
+    expect(screen.getByRole('button', { name: 'Andi / Budi' })).toBeInTheDocument();
+
+    // "Validasi dulu" goes to the matches of that team.
+    fireEvent.click(within(screen.getByRole('button', { name: 'Andi / Budi' }).closest('tr')!).getByRole('button', { name: 'Validasi dulu' }));
+    expect(await screen.findByRole('spinbutton', { name: 'Jumlah kok partai #7' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Cari nama')).toHaveValue('Andi / Budi');
+  });
+
+  it('filters the matches by validated or not', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue({
+      ...report(),
+      matches: [row(), row({ matchId: 'match-2', matchNumber: 8, verified: true })],
+    });
+    renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
+
+    expect(await screen.findByRole('spinbutton', { name: 'Jumlah kok partai #7' })).toBeInTheDocument();
+    expect(screen.queryByRole('spinbutton', { name: 'Jumlah kok partai #8' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Sudah divalidasi/ }));
+    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Jumlah kok partai #8' })).toBeInTheDocument());
+    expect(screen.queryByRole('spinbutton', { name: 'Jumlah kok partai #7' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Semua/ }));
+    await waitFor(() => expect(screen.getByRole('spinbutton', { name: 'Jumlah kok partai #7' })).toBeInTheDocument());
+  });
+
+  it('opens on billing once everything is validated, and settles a team in one click', async () => {
+    vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
+    const load = vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(validated());
     const pay = vi.spyOn(adminApi.shuttles, 'pay').mockResolvedValue({ id: 'payment-2', teamId: 'team-a', amount: 7500, note: null, createdAt: '2026-11-20T05:00:00.000Z' });
     renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
 
+    expect(await screen.findByRole('tab', { name: /Tagihan & pembayaran/ })).toHaveAttribute('aria-selected', 'true');
     const team = (await screen.findByRole('button', { name: 'Andi / Budi' })).closest('tr')!;
     expect(within(team).getByText('Belum lunas')).toBeInTheDocument();
-    expect(within(team).getByText('1 partai belum divalidasi')).toBeInTheDocument();
+    expect(within(team).getByText('Final')).toBeInTheDocument();
+    expect(within(team).queryByText(/±/)).not.toBeInTheDocument();
     expect(within(screen.getByRole('button', { name: 'Cahya / Dodi' }).closest('tr')!).getByText('Lunas')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Andi / Budi' }));
@@ -76,7 +135,7 @@ describe('shuttle recap', () => {
 
   it('settles a team right from its row, after one confirmation, and offers it only while something is owed', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
-    const load = vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
+    const load = vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(validated());
     const pay = vi.spyOn(adminApi.shuttles, 'pay').mockResolvedValue({ id: 'payment-3', teamId: 'team-a', amount: 7500, note: 'Lunas', createdAt: '2026-11-20T05:00:00.000Z' });
     renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
 
@@ -93,10 +152,11 @@ describe('shuttle recap', () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
   });
 
-  it('finds a team by name (any case, any accent) in both tables, and says when nothing matches', async () => {
+  it('finds a team by name (any case, any accent) in both steps, and says when nothing matches', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue(tournament);
     vi.spyOn(adminApi.shuttles, 'report').mockResolvedValue(report());
     renderAsAdmin(<Shuttles tournamentId={tournament.id} />);
+    await openStep(/Tagihan/);
     await screen.findByRole('button', { name: 'Andi / Budi' });
     const teamRows = () => screen.queryAllByRole('button', { name: /^(Andi \/ Budi|Cahya \/ Dodi)$/ }).map((button) => button.textContent);
 
@@ -105,7 +165,9 @@ describe('shuttle recap', () => {
 
     fireEvent.change(screen.getByLabelText('Cari nama'), { target: { value: 'tidak ada' } });
     expect(await screen.findByText('Tidak ada tim atau pasangan dengan nama itu.')).toBeInTheDocument();
-    expect(screen.getByText('Tidak ada partai dengan nama atau nomor itu.')).toBeInTheDocument();
+    await openStep(/Validasi kok/);
+    expect(await screen.findByText('Tidak ada partai dengan nama atau nomor itu.')).toBeInTheDocument();
+    await openStep(/Tagihan/);
 
     fireEvent.click(screen.getByRole('button', { name: 'Hapus pencarian' }));
     await waitFor(() => expect(teamRows()).toHaveLength(2));
