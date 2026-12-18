@@ -49,6 +49,31 @@ describe('admin category workflows', () => {
     })));
   });
 
+  it('asks for the competition mode before the kind, and only asks for the kind when it is individual', async () => {
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([]));
+    renderAsAdmin(<CategoriesView tournamentId={tournament.id} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Kategori baru' }));
+    const dialog = await screen.findByRole('dialog');
+    const mode = within(dialog).getByLabelText('Mode kompetisi');
+    const kind = within(dialog).getByLabelText('Jenis');
+    expect(mode.compareDocumentPosition(kind) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(dialog).getByText('Satu tim adalah satu pemain.')).toBeInTheDocument();
+    fireEvent.change(kind, { target: { value: 'DOUBLES' } });
+    expect(within(dialog).getByText('Satu tim adalah satu pasangan (2 pemain).')).toBeInTheDocument();
+    fireEvent.change(mode, { target: { value: 'TEAM' } });
+    expect(within(dialog).queryByLabelText('Jenis')).not.toBeInTheDocument();
+  });
+
+  it('labels a team category "Beregu" instead of singles or doubles', async () => {
+    vi.spyOn(adminApi.categories, 'list').mockResolvedValue(collection([
+      { ...category, id: 'team-cat', name: 'Beregu Putra', competitionMode: 'TEAM', discipline: 'SINGLES', rosterSize: 4 },
+    ]));
+    renderAsAdmin(<CategoriesView tournamentId={tournament.id} />);
+    expect(await screen.findByText('Beregu Putra')).toBeInTheDocument();
+    expect(screen.getAllByText(/Beregu/).length).toBeGreaterThan(1);
+    expect(screen.queryByText(/^Tunggal/)).not.toBeInTheDocument();
+  });
+
   it('edits and saves a contract-valid category configuration', async () => {
     vi.spyOn(adminApi.categories, 'configuration').mockResolvedValue(configuration);
     const save = vi.spyOn(adminApi.categories, 'saveConfiguration').mockResolvedValue({ ...configuration, version: 2, scoring: { ...configuration.scoring, pointsToWin: 15 } });

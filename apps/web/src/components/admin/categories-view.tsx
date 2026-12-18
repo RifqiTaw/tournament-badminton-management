@@ -47,7 +47,7 @@ import { adminApi } from "@/lib/api/admin";
 import {
   categoryFormatText,
   categoryStatusLabel,
-  disciplineLabel,
+  categoryKindLabel,
 } from "@/lib/labels";
 
 export function CategoriesView({ tournamentId }: { tournamentId: string }) {
@@ -194,18 +194,6 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                       }
                     />
                   </Field>
-                  <Field label="Jenis">
-                    <select
-                      className={selectClassName}
-                      value={form.discipline}
-                      onChange={(event) =>
-                        setForm({ ...form, discipline: event.target.value })
-                      }
-                    >
-                      <option value="SINGLES">Tunggal</option>
-                      <option value="DOUBLES">Ganda</option>
-                    </select>
-                  </Field>
                   <Field
                     label="Mode kompetisi"
                     hint={
@@ -228,6 +216,27 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
                       <option value="TEAM">Beregu</option>
                     </select>
                   </Field>
+                  {form.competitionMode === "INDIVIDUAL" && (
+                    <Field
+                      label="Jenis"
+                      hint={
+                        form.discipline === "DOUBLES"
+                          ? "Satu tim adalah satu pasangan (2 pemain)."
+                          : "Satu tim adalah satu pemain."
+                      }
+                    >
+                      <select
+                        className={selectClassName}
+                        value={form.discipline}
+                        onChange={(event) =>
+                          setForm({ ...form, discipline: event.target.value })
+                        }
+                      >
+                        <option value="SINGLES">Tunggal</option>
+                        <option value="DOUBLES">Ganda</option>
+                      </select>
+                    </Field>
+                  )}
                   {form.competitionMode === "TEAM" && (
                     <>
                       <Field
@@ -397,7 +406,7 @@ function CategoryCard({ category }: { category: AdminCategoryDetail }) {
           <p className="mb-1 text-xs font-bold uppercase tracking-widest text-brand-700">{category.code}</p>
           <CardTitle className="break-words text-xl leading-snug">{category.name}</CardTitle>
           <CardDescription className="mt-2 leading-relaxed">
-            {disciplineLabel[category.discipline]} · {categoryFormatText(category)}
+            {categoryKindLabel(category)} · {categoryFormatText(category)}
           </CardDescription>
         </div>
       </CardHeader>

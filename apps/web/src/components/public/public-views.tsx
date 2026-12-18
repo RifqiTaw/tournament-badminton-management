@@ -49,7 +49,7 @@ import { dateRange, parseDate } from "@/lib/dates";
 import {
   categoryStatusLabel,
   competitionFormatLabel,
-  disciplineLabel,
+  categoryKindLabel,
   matchStatusLabel,
   qualificationStatusLabel,
   stageStatusLabel,
@@ -592,7 +592,7 @@ export function CategoryCards({
                 {category.name}
               </CardTitle>
               <CardDescription className="mt-2">
-                {disciplineLabel[category.discipline]} · {formatText(category)}
+                {categoryKindLabel(category)} · {formatText(category)}
               </CardDescription>
             </div>
           </CardHeader>
@@ -671,7 +671,7 @@ export function CategoryHeader({
               {category.name}
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-slate-500 sm:text-base">
-              {disciplineLabel[category.discipline]} · {formatText(category)}
+              {categoryKindLabel(category)} · {formatText(category)}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">

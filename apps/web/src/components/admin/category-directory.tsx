@@ -18,7 +18,7 @@ import {
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { adminApi } from "@/lib/api/admin";
-import { disciplineLabel, tournamentStatusLabel } from "@/lib/labels";
+import { categoryKindLabel, tournamentStatusLabel } from "@/lib/labels";
 
 export function CategoryDirectory({
   focus,
@@ -102,7 +102,7 @@ export function CategoryDirectory({
                             <LayoutGrid aria-hidden="true" className="size-4" />
                           </span>
                         <Badge variant="outline" className="bg-slate-50 text-xs">
-                          {disciplineLabel[category.discipline]}
+                          {categoryKindLabel(category)}
                         </Badge>
                         </div>
                         <h3 className="break-words font-semibold leading-relaxed text-slate-900">{category.name}</h3>

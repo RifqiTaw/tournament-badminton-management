@@ -70,6 +70,14 @@ export const competitionModeLabel: Record<CompetitionMode, string> = {
   TEAM: 'Beregu',
 };
 
+/**
+ * What a category takes: a squad for beregu (its partai or relay segments set Tunggal or Ganda, so
+ * the category has no kind of its own), otherwise a player (Tunggal) or a pair (Ganda).
+ */
+export function categoryKindLabel(category: { discipline: Discipline; competitionMode: CompetitionMode }): string {
+  return category.competitionMode === 'TEAM' ? competitionModeLabel.TEAM : disciplineLabel[category.discipline];
+}
+
 export const stageStatusLabel: Record<StageStatus, string> = {
   PENDING: 'Belum dimulai',
   ACTIVE: 'Berjalan',

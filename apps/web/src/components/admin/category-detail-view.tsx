@@ -49,7 +49,7 @@ import {
   categoryFormatText,
   categoryStatusLabel,
   competitionModeLabel,
-  disciplineLabel,
+  categoryKindLabel,
 } from "@/lib/labels";
 
 const TABS = [
@@ -176,7 +176,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
       <PageHeading
         eyebrow="Ruang kerja kategori"
         title={category.name}
-        description={`${category.code} · ${disciplineLabel[category.discipline]} · ${competitionModeLabel[category.competitionMode]} · ${categoryFormatText(category)}`}
+        description={`${category.code} · ${categoryKindLabel(category)}${category.competitionMode === "TEAM" ? "" : ` · ${competitionModeLabel[category.competitionMode]}`} · ${categoryFormatText(category)}`}
         action={
           <div className="flex flex-wrap gap-2">
             {!category.formatChosen && (
