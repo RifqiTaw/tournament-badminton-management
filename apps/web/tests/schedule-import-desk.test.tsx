@@ -295,6 +295,125 @@ describe('match desk', () => {
     vi.unstubAllGlobals();
   });
 
+  describe('filling the empty courts by itself', () => {
+    afterEach(() => window.localStorage.clear());
+    const court = (id: string, overrides: Partial<CallDesk['courts'][number]> = {}): CallDesk['courts'][number] =>
+      ({ id, name: `Lapangan ${id.at(-1)}`, status: 'AVAILABLE', refereeCall: null, playing: null, waiting: null, queued: [], ...overrides });
+    const taken = (id: string, match: CallDesk['queue'][number]) => court(id, { status: 'IN_USE', waiting: match as CallDesk['courts'][number]['waiting'] });
+    const pair = (home: string, away: string) => ({ ...deskMatch('x').context, homeTeam: { id: `t-${home}`, displayName: home }, awayTeam: { id: `t-${away}`, displayName: away } });
+    const callEach = () => vi.spyOn(adminApi.callDesk, 'call').mockImplementation(async (_api, matchId) => deskMatch(matchId) as unknown as MatchSummary);
+    const calls = (call: ReturnType<typeof callEach>) => call.mock.calls.map(([, match, courtId]) => [match, courtId]);
+    const pending = (ms = 150) => new Promise((done) => setTimeout(done, ms));
+
+    it('has no button to fill by hand, and stays off until switched on', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({ courts: [court('court-1')], queue: [deskMatch('m1')] });
+      const call = callEach();
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      expect(await screen.findByRole('switch', { name: 'Isi otomatis' })).toHaveAttribute('aria-checked', 'false');
+      expect(screen.queryByRole('button', { name: /Isi lapangan kosong/ })).not.toBeInTheDocument();
+      // A court is free and a match waits, but nothing is called by itself.
+      await pending(100);
+      expect(call).not.toHaveBeenCalled();
+    });
+
+    it('calls the next matches that can be called to the free courts only', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      const playing = deskMatch('live') as CallDesk['courts'][number]['playing'];
+      vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+        courts: [court('court-1'), court('court-2'), court('court-3', { status: 'UNAVAILABLE' }), court('court-4', { status: 'IN_USE', playing })],
+        queue: [
+          deskMatch('m1', { matchNumber: 1, context: pair('Ayu / Mirna', 'Barry / Becky') }),
+          deskMatch('m2', { matchNumber: 2, context: pair('Citra / Dewi', 'Eka / Fani'), busy: 'Citra / Dewi sudah dipanggil ke Lapangan 9' }),
+          deskMatch('m3', { matchNumber: 3, context: { ...pair('Gita / Hana', 'x'), awayTeam: null } }),
+          deskMatch('m4', { matchNumber: 4, context: pair('Indra / Joko', 'Kiki / Lani') }),
+        ],
+      });
+      const call = callEach();
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      fireEvent.click(await screen.findByRole('switch', { name: 'Isi otomatis' }));
+      expect(await screen.findByText('Otomatis: 2 pertandingan dipanggil: #1 ke Lapangan 1, #4 ke Lapangan 2.')).toBeInTheDocument();
+      expect(calls(call)).toEqual([['m1', 'court-1'], ['m4', 'court-2']]);
+    });
+
+    it('passes over a match whose player has just gone to another court', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+        courts: [court('court-1')],
+        queue: [deskMatch('m1', { matchNumber: 1, context: pair('Ayu / Mirna', 'Barry / Becky') }), deskMatch('m2', { matchNumber: 2, context: pair('Citra / Dewi', 'Eka / Fani') })],
+      });
+      const call = vi.spyOn(adminApi.callDesk, 'call').mockImplementation(async (_api, matchId) => {
+        if (matchId === 'm1') throw new ApiClientError(409, { code: 'TEAM_ALREADY_PLAYING', message: 'Ada pemain partai ini yang sudah dipanggil ke Lapangan 2.' }, 'request-1');
+        return deskMatch(matchId) as unknown as MatchSummary;
+      });
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      fireEvent.click(await screen.findByRole('switch', { name: 'Isi otomatis' }));
+      expect(await screen.findByText('Otomatis: 1 pertandingan dipanggil: #2 ke Lapangan 1.')).toBeInTheDocument();
+      expect(call).toHaveBeenCalledTimes(2);
+    });
+
+    it('calls what is already lined up for a court first', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      const lined = deskMatch('lined', { matchNumber: 5, courtId: 'court-1', context: pair('Ayu / Mirna', 'Barry / Becky'), busy: null });
+      vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+        courts: [court('court-1', { queued: [lined] }), court('court-2')],
+        queue: [deskMatch('loose', { matchNumber: 6, context: pair('Citra / Dewi', 'Eka / Fani') })],
+      });
+      const call = callEach();
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      fireEvent.click(await screen.findByRole('switch', { name: 'Isi otomatis' }));
+      expect(await screen.findByText('Otomatis: 2 pertandingan dipanggil: #5 ke Lapangan 1, #6 ke Lapangan 2.')).toBeInTheDocument();
+      expect(calls(call)).toEqual([['lined', 'court-1'], ['loose', 'court-2']]);
+    });
+
+    it('fills a court that frees up while the switch is on, then waits, and is still on after a reload', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      const [m1, m2, m3] = ['m1', 'm2', 'm3'].map((id, index) => deskMatch(id, { matchNumber: index + 1, context: pair(`A${index} / B${index}`, `C${index} / D${index}`) }));
+      const get = vi.spyOn(adminApi.callDesk, 'get')
+        .mockResolvedValueOnce({ courts: [court('court-1')], queue: [m1!, m2!, m3!] })
+        // Court 1 holds m1; court 2 has just freed up.
+        .mockResolvedValueOnce({ courts: [taken('court-1', m1!), court('court-2')], queue: [m2!, m3!] })
+        .mockResolvedValue({ courts: [taken('court-1', m1!), taken('court-2', m2!)], queue: [m3!] });
+      const call = callEach();
+      const view = renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      fireEvent.click(await screen.findByRole('switch', { name: 'Isi otomatis' }));
+      await waitFor(() => expect(calls(call)).toEqual([['m1', 'court-1'], ['m2', 'court-2']]));
+      expect(await screen.findByText('Otomatis: 1 pertandingan dipanggil: #2 ke Lapangan 2.')).toBeInTheDocument();
+      // Both courts taken: it waits for the next court to free up, however often the desk is read.
+      await pending();
+      expect(call).toHaveBeenCalledTimes(2);
+      expect(get.mock.calls.length).toBeGreaterThanOrEqual(3);
+
+      view.unmount();
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+      await waitFor(() => expect(screen.getByRole('switch', { name: 'Isi otomatis' })).toHaveAttribute('aria-checked', 'true'));
+      fireEvent.click(screen.getByRole('switch', { name: 'Isi otomatis' }));
+      expect(screen.getByRole('switch', { name: 'Isi otomatis' })).toHaveAttribute('aria-checked', 'false');
+      expect(window.localStorage.getItem(`call-desk-auto-fill:${tournament.id}`)).toBeNull();
+    });
+
+    it('does not ask the server again and again for matches it keeps refusing', async () => {
+      vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
+      window.localStorage.setItem(`call-desk-auto-fill:${tournament.id}`, 'on');
+      vi.spyOn(adminApi.callDesk, 'get').mockResolvedValue({
+        courts: [court('court-1')],
+        queue: [deskMatch('m1', { matchNumber: 1, context: pair('Ayu / Mirna', 'Barry / Becky') }), deskMatch('m2', { matchNumber: 2, context: pair('Citra / Dewi', 'Eka / Fani') })],
+      });
+      const call = vi.spyOn(adminApi.callDesk, 'call').mockRejectedValue(new ApiClientError(409, { code: 'TEAM_ALREADY_PLAYING', message: 'Ada pemain partai ini yang sudah dipanggil ke Lapangan 2.' }, 'request-1'));
+      renderAsAdmin(<Desk tournamentId={tournament.id} />);
+
+      await waitFor(() => expect(call).toHaveBeenCalledTimes(2));
+      await pending(300);
+      expect(call).toHaveBeenCalledTimes(2);
+    });
+  });
+
+
   it('records a walkover for a called pair that never came, after naming who is absent', async () => {
     vi.spyOn(adminApi.tournaments, 'get').mockResolvedValue({ ...tournament, timezone: 'Asia/Makassar' });
     const waiting = deskMatch('called', { revision: 3, courtId: 'court-1', calledAt: '2026-11-12T22:00:00.000Z' }) as CallDesk['courts'][number]['waiting'];

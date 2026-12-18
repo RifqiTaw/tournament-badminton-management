@@ -81,3 +81,28 @@ function applyPlacement(desk: CallDesk, placement: Placement): CallDesk {
   });
   return { courts, queue: desk.queue.filter((item) => item.id !== matchId) };
 }
+
+type Callable = { busy: string | null; context: { homeTeam: unknown; awayTeam: unknown } };
+
+/** A court nobody plays on, waits on, or has closed. */
+export const isFreeCourt = (court: DeskCourt): boolean =>
+  court.status !== 'UNAVAILABLE' && court.playing === null && court.waiting === null;
+
+/** Both sides known and nobody of them on another court: the desk could call it right now. */
+export const isCallable = (match: Callable): boolean =>
+  match.busy === null && match.context.homeTeam !== null && match.context.awayTeam !== null;
+
+/**
+ * What "Isi otomatis" (filling the empty courts) does, in the order the desk lists things:
+ * - a free court with matches lined up for it calls its first one (the desk's own choice is kept),
+ *   or is left alone while that one cannot be called yet;
+ * - the other free courts take the next callable matches of `queue`, one each.
+ */
+export function fillPlan<Match extends Callable>(courts: readonly DeskCourt[], queue: readonly Match[]) {
+  const free = courts.filter(isFreeCourt);
+  const lined = free.filter((court) => court.queued.length > 0);
+  const drafts = lined.filter((court) => isCallable(court.queued[0]!));
+  const open = free.filter((court) => court.queued.length === 0);
+  const pool = queue.filter(isCallable);
+  return { drafts, open, pool, count: drafts.length + Math.min(open.length, pool.length) };
+}

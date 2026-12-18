@@ -5,7 +5,7 @@ import { resolveTimeZone, type CallDesk } from "@tournament/contracts";
 import { AlertTriangle, Copy, FileSpreadsheet, Megaphone, Receipt, Search, Siren, X } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CallVoiceSettings } from "@/components/admin/call-voice-settings";
 import { DeskWalkover } from "@/components/admin/desk-walkover";
@@ -23,9 +23,12 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminMutation, useAdminResource } from "@/hooks/use-admin-resource";
+import { useAutoFill } from "@/hooks/use-auto-fill";
 import { useCallDesk } from "@/hooks/use-call-desk";
 import { useCallVoice } from "@/hooks/use-call-voice";
 import { adminApi } from "@/lib/api/admin";
+import { ApiClientError } from "@/lib/api/client";
+import { fillPlan } from "@/lib/call-desk";
 import { dayKeyOf, longDay, timeOf, zoneLabel } from "@/lib/export/competition-export";
 import { refereeCallReasonLabel } from "@/lib/labels";
 import { startRefereeAlarm } from "@/lib/referee-alert";
@@ -40,6 +43,8 @@ type DeskMatch = CallDesk["queue"][number] | NonNullable<DeskCourt["waiting"]> |
 const SHOWN = 40;
 /** Lined-up matches listed on a court card before "+N lagi". */
 const QUEUED_SHOWN = 3;
+/** Matches "Isi otomatis" tries for one court before leaving it: the rest are blocked the same way. */
+const FILL_TRIES = 8;
 /** Day choices besides a day key (YYYY-MM-DD). */
 const ALL_DAYS = "all";
 const UNSCHEDULED = "none";
@@ -105,6 +110,9 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
   const [showAll, setShowAll] = useState(false);
   const [search, setSearch] = useState("");
   const [now, setNow] = useState(() => Date.now());
+  // What the last automatic round did, until the next one.
+  const [auto, setAuto] = useAutoFill(tournamentId);
+  const [filled, setFilled] = useState<{ text: string | null; error: string | null } | null>(null);
 
   useEffect(() => {
     const clock = setInterval(() => setNow(Date.now()), 30_000);
@@ -171,6 +179,18 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       : allWaiting.filter((match) => dayOf(match) !== UNSCHEDULED && dayOf(match) < day);
   const countOn = (key: string) => allWaiting.filter((match) => dayOf(match) === key).length;
   const suggestion = queue.find((match) => match.busy === null)?.id ?? null;
+  // "Isi otomatis" follows the chosen day (not the name search) in the order listed below.
+  const plan = fillPlan(courts, onDay);
+  // The state of the desk "Isi otomatis" acts on; empty when there is nothing to do.
+  const fillKey =
+    plan.count === 0
+      ? ""
+      : [
+          ...plan.drafts.map((court) => `${court.id}:${court.queued[0]!.id}`),
+          ...plan.open.map((court) => court.id),
+          "|",
+          ...plan.pool.slice(0, 30).map((match) => match.id),
+        ].join(",");
   const pickDay = (next: string) => {
     setChosenDay(next);
     setShowAll(false);
@@ -218,6 +238,71 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
     await desk.refresh();
   }
 
+  /**
+   * Calls the next matches to the empty courts, only while the desk's "Isi otomatis" switch is
+   * on (the desk is manual otherwise). The server still guards every call (a player cannot be on
+   * two courts), so a match it refuses is passed over for the next one.
+   */
+  async function fillFreeCourts() {
+    setFilled(null);
+    const outcome = await mutation.run(async () => {
+      const placed: string[] = [];
+      const used = new Set<string>();
+      let stopped: string | null = null;
+      const label = (match: DeskMatch) => (match.matchNumber ? `#${match.matchNumber}` : teamsOf(match));
+      const place = async (match: DeskMatch, court: DeskCourt) => {
+        const result = await adminApi.callDesk.call(api, match.id, court.id);
+        desk.place("call", court.id, result);
+        used.add(match.id);
+        placed.push(`${label(match)} ke ${court.name}`);
+      };
+      for (const court of plan.drafts) {
+        try {
+          await place(court.queued[0]!, court);
+        } catch (cause) {
+          const code = cause instanceof ApiClientError ? cause.code : null;
+          // A player went to another court since the desk was read: leave that court's line alone.
+          if (code === "TEAM_ALREADY_PLAYING" || code === "INVALID_MATCH_TRANSITION" || code === "COURT_OCCUPIED") continue;
+          stopped = errorMessage(cause);
+          break;
+        }
+      }
+      courts: for (const court of stopped ? [] : plan.open) {
+        let tries = 0;
+        for (const match of plan.pool) {
+          if (used.has(match.id)) continue;
+          if (tries >= FILL_TRIES) break;
+          tries += 1;
+          try {
+            await place(match, court);
+            break;
+          } catch (cause) {
+            const code = cause instanceof ApiClientError ? cause.code : null;
+            // Taken by another desk meanwhile, or a player now elsewhere: try the next match.
+            if (code === "TEAM_ALREADY_PLAYING" || code === "INVALID_MATCH_TRANSITION") continue;
+            // This court was just given a call by another desk: on to the next court.
+            if (code === "COURT_OCCUPIED") continue courts;
+            stopped = errorMessage(cause);
+            break courts;
+          }
+        }
+      }
+      return { placed, stopped };
+    }, "");
+    void desk.refresh();
+    if (!outcome) return;
+    const { placed, stopped } = outcome;
+    // A round that found nothing to call says nothing: it runs again when something changes.
+    if (placed.length === 0 && !stopped) return;
+    setFilled({
+      error: stopped,
+      text:
+        placed.length > 0
+          ? `Otomatis: ${placed.length} pertandingan dipanggil: ${placed.join(", ")}.`
+          : null,
+    });
+  }
+
   async function walkover(match: DeskMatch, absentTeamId: string) {
     const result = await mutation.run(
       () => adminApi.callDesk.walkover(api, match.id, absentTeamId, match.revision),
@@ -261,7 +346,33 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       <PublicLiveSwitch tournamentId={tournamentId} />
       <CallVoiceSettings voice={voice} />
 
-      <Feedback error={mutation.error} />
+      <Feedback error={mutation.error ?? filled?.error ?? null} success={filled?.text ?? null} />
+
+      {courts.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={auto}
+            onClick={() => setAuto(!auto)}
+            className="flex items-center gap-2 rounded-lg px-2 py-1 text-sm font-medium text-slate-900 hover:bg-slate-100"
+          >
+            <span
+              aria-hidden="true"
+              className={cn("relative h-5 w-9 rounded-full transition-colors", auto ? "bg-brand-600" : "bg-slate-300")}
+            >
+              <span className={cn("absolute top-0.5 size-4 rounded-full bg-white shadow transition-all", auto ? "left-[1.125rem]" : "left-0.5")} />
+            </span>
+            Isi otomatis
+          </button>
+          <p className="min-w-0 basis-64 flex-1 text-xs text-slate-500">
+            {auto
+              ? `Aktif: tiap ada lapangan kosong, pertandingan berikutnya (${day === ALL_DAYS ? "semua hari" : "hari yang dipilih"}) langsung dipanggil selama halaman ini terbuka. Matikan kapan saja.`
+              : 'Nyalakan agar lapangan yang kosong langsung diisi pertandingan berikutnya. Salah pilih? Pakai "Batal panggil" di lapangannya.'}
+          </p>
+          <AutoFill active={auto} signature={fillKey} busy={mutation.pending} run={() => void fillFreeCourts()} />
+        </div>
+      ) : null}
 
       <section
         aria-label="Lapangan"
@@ -702,4 +813,22 @@ export function Desk({ tournamentId }: { tournamentId: string }) {
       )}
     </div>
   );
+}
+
+/**
+ * Runs `run` when the switch is on and the desk has something to fill, once for each state of
+ * the desk: a round that could not place anything waits until courts or matches change.
+ */
+function AutoFill({ active, signature, busy, run }: { active: boolean; signature: string; busy: boolean; run: () => void }) {
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (!active) {
+      last.current = null;
+      return;
+    }
+    if (busy || signature === "" || last.current === signature) return;
+    last.current = signature;
+    run();
+  });
+  return null;
 }
