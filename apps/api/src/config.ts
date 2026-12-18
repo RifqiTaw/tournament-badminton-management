@@ -54,6 +54,10 @@ const environmentSchema = z
     OPEN_REGISTRATION: emptyAsUnset(z.enum(['true', 'false']).default('false').transform((value) => value === 'true')),
     /** Comma-separated emails of the accounts that may create communities. Unset lets any account. */
     PLATFORM_OWNER_EMAILS: z.string().default('').transform((value) => value.split(',').map((email) => email.trim().toLowerCase()).filter((email) => email !== '')),
+    /** Comma-separated emails of the accounts that may open the server status page. Unset lets nobody. */
+    STATUS_VIEWER_EMAILS: z.string().default('').transform((value) => value.split(',').map((email) => email.trim().toLowerCase()).filter((email) => email !== '')),
+    /** Folder the nightly database backups are written to, read by the status page. Unset: ~/backups. */
+    BACKUP_DIR: emptyAsUnset(z.string().min(1).optional()),
     COOKIE_SECURE: z
       .enum(['true', 'false'])
       .default('false')

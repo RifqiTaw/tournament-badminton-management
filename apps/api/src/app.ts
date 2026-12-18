@@ -34,6 +34,8 @@ import { invitationRoutes } from './routes/v1/invitations.js';
 import { publicRoutes } from './routes/v1/public.js';
 import { rallyLogRoutes } from './routes/v1/rally-logs.js';
 import { scorerRoutes } from './routes/v1/scorer.js';
+import { statusRoutes } from './routes/v1/status.js';
+import { createStatusService } from './application/status-service.js';
 import { createShuttleService } from './application/shuttle-service.js';
 import { createTournamentLogoService } from './application/tournament-logo-service.js';
 
@@ -76,6 +78,7 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   const tms = createTmsSyncService(context, tournaments, registrations, tmsClient);
 
   const publicLive = createPublicLiveService(context);
+  const viewers = options.viewers ?? createViewerCounter();
 
   app.get('/health', async (_request, response) => {
     await context.db.execute(sql`select 1`);
@@ -95,7 +98,8 @@ export function createApp(context: ApplicationContext, options: AppOptions = {})
   // a blanket role gate: there is no global ADMIN or SCORER role any more (MC-6/MC-7),
   // only a caller's membership role in the specific community that owns whatever
   // resource the route names.
-  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive, options.viewers ?? createViewerCounter()));
+  app.use('/api/v1/admin', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), adminRoutes(context, tournaments, registrations, stages, standings, matches, users, directory, tms, publicLive, viewers));
+  app.use('/api/v1/status', authenticate(auth), rateLimit({ limit: 60, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), statusRoutes(createStatusService(context, viewers)));
   app.use('/api/v1/scorer', authenticate(auth), rateLimit({ limit: 300, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), scorerRoutes(matches, createShuttleService(context), createTournamentLogoService(context)));
   // Its own limit: what the scoresheet records must never use up the scorers' requests.
   app.use('/api/v1/rally-logs', authenticate(auth), rateLimit({ limit: 120, key: (request) => request.principal?.id ?? request.ip ?? 'unknown' }), rallyLogRoutes(matches));

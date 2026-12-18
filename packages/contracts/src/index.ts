@@ -40,3 +40,4 @@ export * from './resources/public-live.js';
 export * from './resources/shuttle.js';
 export * from './resources/tournament-logo.js';
 export * from './resources/scoresheet.js';
+export * from './resources/server-status.js';

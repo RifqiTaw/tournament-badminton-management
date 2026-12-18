@@ -50,6 +50,7 @@ const connection = createDatabase(testDatabaseUrl());
 const config: ApiConfig = {
   OPEN_REGISTRATION: true,
   PLATFORM_OWNER_EMAILS: [],
+  STATUS_VIEWER_EMAILS: [],
   NODE_ENV: 'test',
   HOST: '127.0.0.1',
   PORT: 3001,

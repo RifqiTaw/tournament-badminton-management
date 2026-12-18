@@ -14,6 +14,8 @@ export interface ViewerCounter {
   drop(socketId: string): string[];
   /** Viewers of a tournament right now. */
   count(tournamentId: string): number;
+  /** Viewers over every tournament; one connection following two tournaments counts for each. */
+  total(): number;
 }
 
 export function createViewerCounter(): ViewerCounter {
@@ -64,6 +66,11 @@ export function createViewerCounter(): ViewerCounter {
     },
     count(tournamentId) {
       return viewers.get(tournamentId)?.size ?? 0;
+    },
+    total() {
+      let sum = 0;
+      for (const set of viewers.values()) sum += set.size;
+      return sum;
     },
   };
 }
