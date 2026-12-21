@@ -60,6 +60,39 @@ describe('relay', () => {
     expect(validateRelayState(state, rosters).ok).toBe(true);
     expect(score(state, 4, 1)).toMatchObject({ status: 'COMPLETED', winner: 'HOME' });
   });
+  it('plays a three-a-side final segment after three doubles segments, with the whole squad on court', () => {
+    const squad = { home: ['h1', 'h2', 'h3'], away: ['a1', 'a2', 'a3'] };
+    const segments = [{ discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }] as const;
+    const pair = (homeLineup: string[], awayLineup: string[]): RelayCommand => ({ type: 'START_SEGMENT', homeLineup, awayLineup });
+    const play = (state: RelayState, command: RelayCommand) => unwrap(transitionRelay(state, command, squad));
+    const finish = (state: RelayState, homeScore: number, awayScore: number) =>
+      play(state, { type: 'CORRECT_SCORE', segmentNumber: state.segments.length, homeScore, awayScore });
+
+    let state = unwrap(createRelay({ checkpoints: [15, 30, 45, 60], segments }));
+    state = finish(play(state, pair(['h1', 'h2'], ['a1', 'a2'])), 15, 11);
+    state = finish(play(state, pair(['h2', 'h3'], ['a2', 'a3'])), 30, 26);
+    state = finish(play(state, pair(['h1', 'h3'], ['a1', 'a3'])), 45, 45 - 1);
+
+    // The last segment needs exactly three each: a pair, a single or four will not do.
+    for (const [homeLineup, awayLineup] of [[['h1', 'h2'], ['a1', 'a2', 'a3']], [['h1', 'h2', 'h3'], ['a1', 'a2']], [['h1'], ['a1']], [['h1', 'h2', 'h2'], ['a1', 'a2', 'a3']], [['h1', 'h2', 'a1'], ['a1', 'a2', 'a3']]]) {
+      expect(transitionRelay(state, pair(homeLineup!, awayLineup!), squad).ok).toBe(false);
+    }
+    state = play(state, pair(['h1', 'h2', 'h3'], ['a1', 'a2', 'a3']));
+    expect(validateRelayState(state, squad).ok).toBe(true);
+    expect(state.segments[3]).toMatchObject({ homeLineup: ['h1', 'h2', 'h3'], awayLineup: ['a1', 'a2', 'a3'], homeScore: 45, awayScore: 44 });
+
+    state = finish(state, 60, 52);
+    expect(state).toMatchObject({ status: 'COMPLETED', resultType: 'NORMAL', winner: 'HOME' });
+  });
+  it('refuses a three-a-side segment when the squad has fewer than three players', () => {
+    const state = unwrap(createRelay({ checkpoints: [15], segments: [{ discipline: 'TRIPLES' }] }));
+    const duo = { home: ['h1', 'h2'], away: ['a1', 'a2'] };
+    expect(transitionRelay(state, { type: 'START_SEGMENT', homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'] }, duo).ok).toBe(false);
+  });
+  it('does not allow mixed for three a side', () => {
+    expect(validateRelayConfiguration({ checkpoints: [15], segments: [{ discipline: 'TRIPLES', gender: 'MIXED' }] }).ok).toBe(false);
+    expect(validateRelayConfiguration({ checkpoints: [15], segments: [{ discipline: 'TRIPLES' }] }).ok).toBe(true);
+  });
   it('requires one segment kind per checkpoint, and mixed only for doubles', () => {
     expect(validateRelayConfiguration({ checkpoints: [2, 4], segments: [{ discipline: 'SINGLES' }] }).ok).toBe(false);
     expect(validateRelayConfiguration({ checkpoints: [2], segments: [{ discipline: 'SINGLES', gender: 'MIXED' }] }).ok).toBe(false);

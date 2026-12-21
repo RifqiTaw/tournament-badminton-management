@@ -52,8 +52,11 @@ export const categoryStatusSchema = z.enum([
 ]);
 export type CategoryStatus = z.infer<typeof categoryStatusSchema>;
 
-export const disciplineSchema = z.enum(['SINGLES', 'DOUBLES']);
+export const disciplineSchema = z.enum(['SINGLES', 'DOUBLES', 'TRIPLES']);
 export type Discipline = z.infer<typeof disciplineSchema>;
+/** What a category, an import row or a tie rubber can be: three a side exists only as a relay segment. */
+export const categoryDisciplineSchema = disciplineSchema.exclude(['TRIPLES']);
+export type CategoryDiscipline = z.infer<typeof categoryDisciplineSchema>;
 
 export const rubberGenderSchema = z.enum(['MALE', 'FEMALE', 'MIXED']);
 export type RubberGender = z.infer<typeof rubberGenderSchema>;

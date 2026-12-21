@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { countSchema, entityIdSchema, isoDateSchema, isoDateTimeSchema } from '../common/primitives.js';
-import { disciplineSchema } from '../enums.js';
+import { categoryDisciplineSchema } from '../enums.js';
 
 /**
  * TMS integration: tournaments whose registration and payment happen in the separate
@@ -16,7 +16,7 @@ export const tmsEventCategorySchema = z.object({
   externalId: externalIdSchema,
   name: z.string(),
   /** Null when TMS reports a match format this app does not know. */
-  discipline: disciplineSchema.nullable(),
+  discipline: categoryDisciplineSchema.nullable(),
   /** Registrations confirmed in TMS (paid or still waiting for payment). */
   registrations: countSchema,
   paid: countSchema,

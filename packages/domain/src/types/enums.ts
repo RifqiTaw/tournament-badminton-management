@@ -28,6 +28,8 @@ export type CategoryStatus = (typeof CategoryStatus)[keyof typeof CategoryStatus
 export const Discipline = {
   SINGLES: 'SINGLES',
   DOUBLES: 'DOUBLES',
+  /** Three a side. Only a relay segment can be played this way; categories and tie rubbers cannot. */
+  TRIPLES: 'TRIPLES',
 } as const;
 export type Discipline = (typeof Discipline)[keyof typeof Discipline];
 

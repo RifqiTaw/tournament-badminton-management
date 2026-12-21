@@ -9,12 +9,12 @@ import {
 import {
   categoryStatusSchema,
   competitionModeSchema,
-  disciplineSchema,
+  categoryDisciplineSchema,
   teamMatchFormatSchema,
   tournamentFormatSchema,
 } from '../enums.js';
 import { tournamentConfigurationSchema } from './configuration.js';
-import { tieRubberDefinitionSchema } from './rubber.js';
+import { relaySegmentKindSchema, tieRubberDefinitionSchema } from './rubber.js';
 
 /**
  * Tournament category resources (api-design.md §5.2).
@@ -28,7 +28,7 @@ export const categorySummarySchema = z.object({
   tournamentId: entityIdSchema,
   name: nonEmptyTextSchema,
   code: z.string().min(1).max(12),
-  discipline: disciplineSchema,
+  discipline: categoryDisciplineSchema,
   competitionMode: competitionModeSchema,
   format: tournamentFormatSchema,
   status: categoryStatusSchema,
@@ -75,7 +75,7 @@ export const categoryDetailSchema = categorySummarySchema.extend({
   tieRubbers: z.array(tieRubberDefinitionSchema).nullable(),
   relayCheckpoints: relayConfigurationSchema.shape.checkpoints.nullable().optional(),
   /** Who plays each relay segment, one per checkpoint; null means every segment is open doubles. */
-  relaySegments: z.array(tieRubberDefinitionSchema).nullable().optional(),
+  relaySegments: z.array(relaySegmentKindSchema).nullable().optional(),
   /**
    * APP: this app draws and lays out the matches. IMPORT: they come from an imported
    * order of play (Tournament Planner, the PBSI system), whose draw stays the source.
@@ -107,7 +107,7 @@ export const createCategoryRequestSchema = z
       .min(1)
       .max(12)
       .regex(/^[A-Z0-9_]+$/, 'Kode kategori hanya boleh huruf besar, angka, atau garis bawah'),
-    discipline: disciplineSchema,
+    discipline: categoryDisciplineSchema,
     /** Omitted means INDIVIDUAL. TEAM registers squads (Phase 12.3) and plays NORMAL ties (Phase 12.5); RELAY is not operational yet. */
     competitionMode: competitionModeSchema.default('INDIVIDUAL'),
     /** Required for TEAM (the fewest players a squad may have); must be omitted otherwise. */
@@ -120,7 +120,7 @@ export const createCategoryRequestSchema = z
     tieRubbers: tieRubbersSchema.optional(),
     relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
     /** RELAY only, one per checkpoint; omitted means every segment is open doubles. */
-    relaySegments: z.array(tieRubberDefinitionSchema).optional(),
+    relaySegments: z.array(relaySegmentKindSchema).optional(),
     /** Omitted means the organiser picks the format later, in the configuration. */
     format: tournamentFormatSchema.optional(),
     minTeams: positiveIntSchema.min(2).default(2),
@@ -132,6 +132,7 @@ export const createCategoryRequestSchema = z
   .refine((body) => body.relayCheckpoints === undefined || (body.competitionMode === 'TEAM' && body.teamMatchFormat === 'RELAY'), { message: 'Checkpoint hanya untuk estafet', path: ['relayCheckpoints'] })
   .refine((body) => body.relaySegments === undefined || (body.teamMatchFormat === 'RELAY' && body.relaySegments.length === body.relayCheckpoints?.length), { message: 'Jumlah segmen estafet harus sama dengan jumlah checkpoint', path: ['relaySegments'] })
   .refine((body) => body.teamMatchFormat !== 'RELAY' || (body.rosterSize !== undefined && body.rosterSize >= 2), { message: 'Estafet membutuhkan minimal dua pemain per skuad', path: ['rosterSize'] })
+  .refine((body) => !body.relaySegments?.some((segment) => segment.discipline === 'TRIPLES') || (body.rosterSize !== undefined && body.rosterSize >= 3), { message: 'Segmen tiga lawan tiga membutuhkan minimal tiga pemain per skuad', path: ['rosterSize'] })
   .refine((body) => body.maxTeams === undefined || body.maxTeams >= body.minTeams, {
     message: 'Maksimal tim tidak boleh kurang dari minimal tim',
     path: ['maxTeams'],
@@ -171,7 +172,7 @@ export const updateCategoryRequestSchema = z
     tieRubbers: tieRubbersSchema.optional(),
     relayCheckpoints: relayConfigurationSchema.shape.checkpoints.optional(),
     /** RELAY only; null returns every segment to open doubles. */
-    relaySegments: z.array(tieRubberDefinitionSchema).nullable().optional(),
+    relaySegments: z.array(relaySegmentKindSchema).nullable().optional(),
   })
   .refine((body) => Object.keys(body).length > 0, {
     message: 'Isi minimal satu data',

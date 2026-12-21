@@ -39,6 +39,16 @@ export function validateTieRubbers(
       ),
     );
   }
+  const triples = rubbers.findIndex((rubber) => rubber.discipline === Discipline.TRIPLES);
+  if (triples >= 0) {
+    return err(
+      domainError(
+        DomainErrorCode.INVALID_CONFIGURATION,
+        `Partai ${triples + 1}: tiga lawan tiga hanya untuk estafet`,
+        { rubberNumber: triples + 1 },
+      ),
+    );
+  }
   const singlesMixed = rubbers.findIndex(
     (rubber) => rubber.gender === RubberGender.MIXED && rubber.discipline !== Discipline.DOUBLES,
   );
@@ -95,8 +105,18 @@ export function computeTieOutcome(
 }
 
 export function lineupSize(discipline: Discipline): number {
-  return discipline === Discipline.SINGLES ? 1 : 2;
+  switch (discipline) {
+    case Discipline.SINGLES: return 1;
+    case Discipline.DOUBLES: return 2;
+    case Discipline.TRIPLES: return 3;
+  }
 }
+
+const DISCIPLINE_LABEL: Readonly<Record<Discipline, string>> = {
+  [Discipline.SINGLES]: 'tunggal',
+  [Discipline.DOUBLES]: 'ganda',
+  [Discipline.TRIPLES]: 'tiga lawan tiga',
+};
 
 /** A rubber lineup must be exactly the discipline's size, distinct, and from the squad. */
 export function validateLineup(input: {
@@ -111,7 +131,7 @@ export function validateLineup(input: {
     return err(
       domainError(
         DomainErrorCode.INVALID_LINEUP,
-        `Partai ${input.discipline === Discipline.SINGLES ? 'tunggal' : 'ganda'} butuh tepat ${required} pemain, bukan ${input.playerIds.length}`,
+        `Partai ${DISCIPLINE_LABEL[input.discipline]} butuh tepat ${required} pemain, bukan ${input.playerIds.length}`,
         { required, received: input.playerIds.length },
       ),
     );

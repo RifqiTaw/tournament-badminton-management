@@ -122,6 +122,12 @@ describe('rubber lineups', () => {
     expect(validateTieRubbers([{ discipline: Discipline.SINGLES, gender: 'MIXED' }]).ok).toBe(false);
   });
 
+  it('keeps three a side out of a tie: only a relay segment can be played that way', () => {
+    const refused = validateTieRubbers([{ discipline: Discipline.TRIPLES }]);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error.message).toContain('estafet');
+  });
+
   it('finds players who would be on court in two active rubbers at once', () => {
     expect(overlappingPlayers(['p1', 'p2'], [['p3'], ['p2', 'p4']])).toEqual(['p2']);
     expect(overlappingPlayers(['p1'], [])).toEqual([]);

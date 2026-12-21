@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { countSchema, entityIdSchema } from '../common/primitives.js';
-import { disciplineSchema } from '../enums.js';
+import { categoryDisciplineSchema } from '../enums.js';
 
 /**
  * Importing the participants of a draw (an Excel file with one sheet per event, as PBSI
@@ -24,7 +24,7 @@ export type ParticipantImportRequest = z.infer<typeof participantImportRequestSc
 export const participantImportCategoryPlanSchema = z.object({
   code: z.string(),
   sheets: z.array(z.string()),
-  discipline: disciplineSchema,
+  discipline: categoryDisciplineSchema,
   categoryId: entityIdSchema.nullable(),
   categoryName: z.string(),
   action: z.enum(['CREATE', 'UPDATE', 'LOCKED', 'BLOCKED']),

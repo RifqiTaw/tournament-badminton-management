@@ -5,7 +5,7 @@ import { Discipline, RubberGender, Side } from '../types/enums.js';
 
 export interface RelayConfiguration {
   readonly checkpoints: readonly number[];
-  /** Who plays each segment, one per checkpoint; omitted means every segment is open doubles. */
+  /** Who plays each segment, one per checkpoint (singles, doubles or three a side); omitted means every segment is open doubles. */
   readonly segments?: readonly TieRubberDefinition[] | undefined;
 }
 export interface RelayRosters {

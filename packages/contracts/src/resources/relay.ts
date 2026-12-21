@@ -4,7 +4,7 @@ import type { Expect, Equals } from '../common/type-assert.js';
 import { entityIdSchema, revisionSchema } from '../common/primitives.js';
 import { sideSchema } from '../enums.js';
 import { genderSchema } from './player.js';
-import { tieRubberDefinitionSchema } from './rubber.js';
+import { relaySegmentKindSchema } from './rubber.js';
 
 const score = z.number().int().min(0).max(2147483647);
 export const relayConfigurationSchema = z.object({
@@ -13,11 +13,11 @@ export const relayConfigurationSchema = z.object({
     'Relay checkpoints must strictly increase',
   ),
   /** Who plays each segment; absent when every segment is open doubles. */
-  segments: z.array(tieRubberDefinitionSchema).optional(),
+  segments: z.array(relaySegmentKindSchema).optional(),
 });
 export type RelayConfiguration = z.infer<typeof relayConfigurationSchema>;
-/** One player for a singles segment, two for doubles; which is checked by the domain. */
-const lineup = z.array(entityIdSchema).min(1).max(2).refine((ids) => new Set(ids).size === ids.length, 'Players must be distinct');
+/** One player for a singles segment, two for doubles, three for three a side; which is checked by the domain. */
+const lineup = z.array(entityIdSchema).min(1).max(3).refine((ids) => new Set(ids).size === ids.length, 'Players must be distinct');
 export const relaySegmentSchema = z.object({
   segmentNumber: z.number().int().positive(),
   homeLineup: lineup,
@@ -59,7 +59,8 @@ export const relayCommandRequestSchema = z.object({
   reason: z.string().trim().min(1).max(1000).optional(),
 }).refine((body) => !['CORRECT_SCORE', 'CANCEL'].includes(body.command.type) || !!body.reason, { message: 'Alasan wajib diisi', path: ['reason'] });
 export type RelayCommandRequest = z.infer<typeof relayCommandRequestSchema>;
-const rosterPlayer = z.object({ id: entityIdSchema, name: z.string(), gender: genderSchema.nullable().optional() });
+/** `gradeLabel` is the player's level (e.g. B, C, D), shown beside the name when lineups are picked. */
+const rosterPlayer = z.object({ id: entityIdSchema, name: z.string(), gender: genderSchema.nullable().optional(), gradeLabel: z.string().nullable().optional() });
 export const relayProjectionSchema = z.object({
   state: relayStateSchema,
   homeScore: score,
