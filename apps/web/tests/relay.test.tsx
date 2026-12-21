@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ScorerMatch } from '@tournament/contracts';
+import { RelaySegmentsEditor } from '@/components/admin/relay-segments-editor';
+import { TieRubbersEditor } from '@/components/admin/tie-rubbers-editor';
 import { RelayPanel } from '@/components/relay-panel';
 import { RelayScoreboard } from '@/components/public/relay-scoreboard';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
@@ -45,6 +47,44 @@ describe('relay UI', () => {
     fireEvent.change(screen.getByLabelText('Bravo pemain 1'), { target: { value: 'a1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
     await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: ['h2'], awayLineup: ['a1'] }, undefined));
+  });
+  it('puts three players a side in the last segment, each with their level to pick by', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const squad = (side: string) => ['B', 'C', 'D'].map((level) => ({ id: `${side}-${level}`, name: `${side} ${level} player`, gradeLabel: level }));
+    const triples: ScorerMatch = { ...ready, relay: { ...ready.relay!,
+      state: { ...ready.relay!.state, configuration: { checkpoints: [2, 4], segments: [{ discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }] }, status: 'IN_PROGRESS',
+        segments: [{ segmentNumber: 1, homeLineup: ['h-B', 'h-C'], awayLineup: ['a-B', 'a-D'], homeScore: 2, awayScore: 1 }] },
+      homeScore: 2, awayScore: 1, activeSegment: 2, checkpoint: 4, canScore: false, canStartSegment: true,
+      rosters: { home: squad('h'), away: squad('a') },
+    } };
+    render(<RelayPanel match={triples} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByText(/Segmen 2 · Tiga lawan tiga · Target 4/)).toBeInTheDocument();
+    // Three selects a side, and the level sits beside every name.
+    for (const team of ['Alpha', 'Bravo']) for (const place of [1, 2, 3]) expect(screen.getByLabelText(`${team} pemain ${place}`)).toBeInTheDocument();
+    expect(screen.queryByLabelText('Alpha pemain 4')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('option', { name: 'h C player · C' })).toHaveLength(3);
+    // Who played the segment before is written with their level.
+    expect(screen.getByText('Alpha: h B player (B) / h C player (C)')).toBeInTheDocument();
+    const homeIds = ['h-B', 'h-C', 'h-D'];
+    const awayIds = ['a-B', 'a-C', 'a-D'];
+    for (const [index, id] of homeIds.entries()) fireEvent.change(screen.getByLabelText(`Alpha pemain ${index + 1}`), { target: { value: id } });
+    for (const [index, id] of awayIds.entries()) fireEvent.change(screen.getByLabelText(`Bravo pemain ${index + 1}`), { target: { value: id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Mulai segmen' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'START_SEGMENT', homeLineup: homeIds, awayLineup: awayIds }, undefined));
+  });
+  it('offers three a side for a relay segment, but never for a partai of a tie', () => {
+    const { unmount } = render(<RelaySegmentsEditor checkpoints={[15, 30, 45, 60]} value={[]} onChange={vi.fn()} />);
+    expect(screen.getAllByRole('option', { name: 'Tiga lawan tiga bebas' })).toHaveLength(4);
+    expect(screen.queryByText(/minimal 3 pemain/)).not.toBeInTheDocument();
+    unmount();
+    const onChange = vi.fn();
+    const second = render(<RelaySegmentsEditor checkpoints={[15, 30]} value={[{ discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }]} onChange={onChange} />);
+    expect(screen.getByText(/minimal 3 pemain/)).toBeInTheDocument();
+    fireEvent.change(screen.getAllByRole('combobox')[0]!, { target: { value: 'TRIPLES:' } });
+    expect(onChange).toHaveBeenCalledWith([{ discipline: 'TRIPLES' }, { discipline: 'TRIPLES' }]);
+    second.unmount();
+    render(<TieRubbersEditor value={[{ discipline: 'DOUBLES' }]} onChange={vi.fn()} />);
+    expect(screen.queryByRole('option', { name: 'Tiga lawan tiga bebas' })).not.toBeInTheDocument();
   });
   it('shows cumulative points and gates the next checkpoint using server capabilities', () => {
     const next = { ...live, relay: { ...live.relay!, homeScore: 2, activeSegment: 2, checkpoint: 4, canScore: false, canStartSegment: true } };

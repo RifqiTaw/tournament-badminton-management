@@ -3,7 +3,7 @@
 import {
   createCategoryRequestSchema,
   type AdminCategoryDetail,
-  type TieRubberDefinition,
+  type RelaySegmentKind,
 } from "@tournament/contracts";
 import { ArrowRight, LayoutGrid, Plus, Settings2, Upload, Users } from "lucide-react";
 import Link from "next/link";
@@ -68,7 +68,7 @@ export function CategoriesView({ tournamentId }: { tournamentId: string }) {
     rosterMaxSize: "",
     teamMatchFormat: "NORMAL",
     relayCheckpoints: "",
-    relaySegments: [] as TieRubberDefinition[],
+    relaySegments: [] as RelaySegmentKind[],
     tieRubbers: [...DEFAULT_TIE_RUBBERS],
     minTeams: "2",
     maxTeams: "",

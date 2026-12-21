@@ -1,4 +1,4 @@
-import type { MatchSummary } from '@tournament/contracts';
+import type { Discipline, MatchSummary } from '@tournament/contracts';
 
 /**
  * TEAM NORMAL display rules (Phase 12.6). A tie's score is rubbers won — never games,
@@ -76,9 +76,14 @@ export function showsScore(
 const GENDER_WORD = { MALE: ' Putra', FEMALE: ' Putri', MIXED: ' Campuran' } as const;
 
 /** "Ganda Putri", "Ganda Campuran", or plain "Ganda" when anyone may play. */
-export function rubberKindLabel(discipline: MatchSummary['rubberDiscipline'], gender?: MatchSummary['rubberGender']): string | null {
-  const base = discipline === 'DOUBLES' ? 'Ganda' : discipline === 'SINGLES' ? 'Tunggal' : null;
+export function rubberKindLabel(discipline: Discipline | null | undefined, gender?: MatchSummary['rubberGender']): string | null {
+  const base = discipline === 'DOUBLES' ? 'Ganda' : discipline === 'SINGLES' ? 'Tunggal' : discipline === 'TRIPLES' ? 'Tiga lawan tiga' : null;
   return base && `${base}${gender ? GENDER_WORD[gender] : ''}`;
+}
+
+/** How many players a side puts on court for a partai or relay segment. */
+export function lineupSizeOf(discipline: Discipline | null | undefined): number {
+  return discipline === 'SINGLES' ? 1 : discipline === 'TRIPLES' ? 3 : 2;
 }
 
 /** "Partai 2 · Ganda Putri" */

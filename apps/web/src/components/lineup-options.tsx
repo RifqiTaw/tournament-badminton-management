@@ -11,6 +11,8 @@ export interface LineupMember {
   readonly id: string;
   readonly name: string;
   readonly gender?: "MALE" | "FEMALE" | "OTHER" | null | undefined;
+  /** The player's level (B, C, D), so the right mix can be picked. */
+  readonly gradeLabel?: string | null | undefined;
 }
 
 /**
@@ -47,6 +49,7 @@ export function LineupOptions({
           disabled={member.id !== selected && (unknown || taken.includes(member.id))}
         >
           {member.name}
+          {member.gradeLabel ? ` · ${member.gradeLabel}` : ""}
           {unknown ? " (jenis kelamin belum diisi)" : ""}
         </option>
       );

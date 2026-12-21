@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { matchStatusLabel, resultTypeLabel } from '@/lib/labels';
-import { rubberKindLabel } from '@/lib/team-tie';
+import { lineupSizeOf, rubberKindLabel } from '@/lib/team-tie';
 import { cn } from '@/lib/utils';
 
 type Send = (command: RelayCommandRequest['command'], reason?: string) => Promise<void>;
@@ -77,6 +77,9 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
   const before = played.at(-2);
   const names = new Map([...relay.rosters.home, ...relay.rosters.away].map((player) => [player.id, player.name]));
   const named = (ids: readonly string[]) => ids.map((id) => names.get(id) ?? id);
+  const levels = new Map([...relay.rosters.home, ...relay.rosters.away].map((player) => [player.id, player.gradeLabel]));
+  /** "Budi (B)", for who played a finished segment; the level is left out where nobody filled it in. */
+  const leveled = (ids: readonly string[]) => ids.map((id) => `${names.get(id) ?? id}${levels.get(id) ? ` (${levels.get(id)})` : ''}`);
   const kindOf = (segment: number): Kind | undefined => relay.state.configuration.segments?.[segment - 1];
   /** " · Ganda Putri", or nothing for a relay that does not set kinds. */
   const kindText = (segment: number) => {
@@ -238,8 +241,8 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
           {played.map((segment) => (
             <li key={segment.segmentNumber} className="rounded-2xl border border-slate-200 bg-white p-3 text-sm">
               <p className="font-semibold text-slate-900">Segmen {segment.segmentNumber}{kindText(segment.segmentNumber)} · Target {checkpoints[segment.segmentNumber - 1]} · {segment.homeScore}–{segment.awayScore}</p>
-              <p className="break-words text-slate-600">{home}: {named(segment.homeLineup).join(' / ')}</p>
-              <p className="break-words text-slate-600">{away}: {named(segment.awayLineup).join(' / ')}</p>
+              <p className="break-words text-slate-600">{home}: {leveled(segment.homeLineup).join(' / ')}</p>
+              <p className="break-words text-slate-600">{away}: {leveled(segment.awayLineup).join(' / ')}</p>
             </li>
           ))}
         </ol>
@@ -295,7 +298,7 @@ function SideOutcome({ label, title, description, home, away, disabled, onConfir
 }
 
 function RelayLineup({ kind, home, away, rosters, disabled, send }: { kind?: Kind | undefined; home: string; away: string; rosters: Relay['rosters']; disabled: boolean; send: Send }) {
-  const size = kind?.discipline === 'SINGLES' ? 1 : 2;
+  const size = lineupSizeOf(kind?.discipline);
   const blank = Array.from({ length: size }, () => '');
   const [homeIds, setHomeIds] = useState(blank);
   const [awayIds, setAwayIds] = useState(blank);

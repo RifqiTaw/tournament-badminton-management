@@ -1,6 +1,6 @@
 "use client";
 
-import type { TieRubberDefinition } from "@tournament/contracts";
+import type { RelaySegmentKind, TieRubberDefinition } from "@tournament/contracts";
 
 import { Field, selectClassName } from "@/components/admin/form-field";
 import { rubberKindLabel } from "@/lib/team-tie";
@@ -31,7 +31,7 @@ const PRESETS: readonly {
 ];
 
 /** Every kind of partai there is; "bebas" ones take any player. */
-const KINDS: readonly TieRubberDefinition[] = [
+export const TIE_KINDS: readonly TieRubberDefinition[] = [
   MS,
   WS,
   MD,
@@ -41,21 +41,26 @@ const KINDS: readonly TieRubberDefinition[] = [
   { discipline: "DOUBLES" },
 ];
 
-const kindValue = (rubber: TieRubberDefinition) =>
+/** What a relay segment can be: every kind of partai, and three a side, which a tie cannot have. */
+export const RELAY_KINDS: readonly RelaySegmentKind[] = [...TIE_KINDS, { discipline: "TRIPLES" }];
+
+const kindValue = (rubber: RelaySegmentKind) =>
   `${rubber.discipline}:${rubber.gender ?? ""}`;
 
-const kindName = (rubber: TieRubberDefinition) =>
+const kindName = (rubber: RelaySegmentKind) =>
   `${rubberKindLabel(rubber.discipline, rubber.gender)}${rubber.gender ? "" : " bebas"}`;
 
-/** Picks what one partai, or one relay segment, is played as. */
-export function KindSelect({
+/** Picks what one partai, or one relay segment, is played as, from the kinds it may be. */
+export function KindSelect<K extends RelaySegmentKind>({
   value,
   onChange,
+  kinds,
   disabled = false,
   ...props
 }: {
-  value: TieRubberDefinition;
-  onChange: (kind: TieRubberDefinition) => void;
+  value: K;
+  onChange: (kind: K) => void;
+  kinds: readonly K[];
   disabled?: boolean;
 }) {
   return (
@@ -65,11 +70,11 @@ export function KindSelect({
       disabled={disabled}
       value={kindValue(value)}
       onChange={(event) => {
-        const kind = KINDS.find((entry) => kindValue(entry) === event.target.value);
+        const kind = kinds.find((entry) => kindValue(entry) === event.target.value);
         if (kind) onChange(kind);
       }}
     >
-      {KINDS.map((kind) => (
+      {kinds.map((kind) => (
         <option key={kindValue(kind)} value={kindValue(kind)}>
           {kindName(kind)}
         </option>
@@ -136,6 +141,7 @@ export function TieRubbersEditor({
         {value.map((rubber, index) => (
           <Field key={index} label={`Partai ${index + 1}`}>
             <KindSelect
+              kinds={TIE_KINDS}
               value={rubber}
               disabled={disabled}
               onChange={(kind) =>

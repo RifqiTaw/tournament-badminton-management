@@ -63,6 +63,7 @@ export const categoryStatusLabel: Record<CategoryStatus, string> = {
 export const disciplineLabel: Record<Discipline, string> = {
   SINGLES: 'Tunggal',
   DOUBLES: 'Ganda',
+  TRIPLES: 'Tiga lawan tiga',
 };
 
 export const competitionModeLabel: Record<CompetitionMode, string> = {
