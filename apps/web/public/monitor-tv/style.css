@@ -113,6 +113,8 @@ a { color: #6ee7b7; }
   white-space: nowrap;
 }
 .sep { -webkit-flex: none; flex: none; white-space: pre; }
+/* Three a side: the squad is the big line, the three players share this one, each cut on its own when too long. */
+.club.trio { display: -webkit-box; display: -webkit-flex; display: flex; font-size: 2.8vw; }
 .club {
   -webkit-flex: none; flex: none;
   max-width: 100%;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { activeGame, bestColumns, gameLabel, markedSide, relayBoard, type BoardScore } from '@/lib/monitor-board';
+import { activeGame, bestColumns, gameLabel, isTrio, markedSide, relayBoard, type BoardScore } from '@/lib/monitor-board';
 
 const teams = { homeTeamId: 'h', awayTeamId: 'a' };
 const score = (overrides: Partial<BoardScore> = {}): BoardScore => ({
@@ -21,6 +21,14 @@ const relay = (canScore: boolean) => ({
 });
 
 describe('monitor board', () => {
+  it('tells three a side from a pair, so the board can give the squad the big line', () => {
+    expect(isTrio(['a', 'b', 'c'])).toBe(true);
+    for (const players of [['a', 'b'], ['a'], [], null, undefined]) expect(isTrio(players)).toBe(false);
+    const three = relayBoard({ status: 'IN_PROGRESS', relay: { ...relay(true).relay,
+      state: { ...relay(true).relay.state, segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2', 'h3'], awayLineup: ['a1', 'a2', 'a3'], homeScore: 20, awayScore: 12 }] },
+      rosters: { home: [{ id: 'h1', name: 'Andi' }, { id: 'h2', name: 'Budi' }, { id: 'h3', name: 'Citra' }], away: [{ id: 'a1', name: 'Dewi' }, { id: 'a2', name: 'Eka' }, { id: 'a3', name: 'Fajar' }] } } } as never)!;
+    expect(three.players).toEqual({ home: ['Andi', 'Budi', 'Citra'], away: ['Dewi', 'Eka', 'Fajar'] });
+  });
   it('draws a relay as its cumulative points, the segment and who is playing it', () => {
     const playing = relayBoard(relay(true))!;
     expect(playing.sets).toEqual([{ setNumber: 1, homeScore: 20, awayScore: 12, status: 'IN_PROGRESS' }]);

@@ -77,6 +77,14 @@ export function relayBoard(match: Pick<ScorerMatch, 'relay' | 'status'>): Pick<B
   };
 }
 
+/**
+ * Three a side cannot be told one by one on the board's big line, so the squad takes that line
+ * and the three players share the small line under it.
+ */
+export function isTrio(players: readonly string[] | null | undefined): boolean {
+  return (players?.length ?? 0) > 2;
+}
+
 /** The header's game label: "GIM 2", "GIM 2 SELESAI" between games, "SELESAI" at the end. */
 export function gameLabel(score: BoardScore): string {
   if (score.status === 'COMPLETED') return 'SELESAI';

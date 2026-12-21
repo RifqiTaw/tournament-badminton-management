@@ -158,6 +158,27 @@ describe('court monitor', () => {
     await waitFor(() => expect(points('Alpha')).toHaveTextContent('9'));
   });
 
+  it('shows the squad big and the three players small when three play a side', async () => {
+    const trio = {
+      ...liveMatch, revision: 5, sets: [],
+      relay: {
+        state: { configuration: { checkpoints: [20, 40] }, status: 'IN_PROGRESS' as const, segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2', 'h3'], awayLineup: ['a1', 'a2', 'a3'], homeScore: 4, awayScore: 3 }], resultType: null, winner: null, forfeitingSide: null },
+        rosters: { home: [{ id: 'h1', name: 'Andi' }, { id: 'h2', name: 'Budi' }, { id: 'h3', name: 'Citra' }], away: [{ id: 'a1', name: 'Dewi' }, { id: 'a2', name: 'Eka' }, { id: 'a3', name: 'Fajar' }] },
+        homeScore: 4, awayScore: 3, activeSegment: 1, checkpoint: 20, canScore: true, canStartSegment: false, canCorrect: true,
+      },
+    };
+    vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
+    vi.spyOn(scorerApi, 'get').mockResolvedValue(trio);
+    const { container } = renderBoard();
+    expect(await screen.findByText('SEGMEN 1 · TARGET 20')).toBeInTheDocument();
+    // The big line is the squad; the players are on the small line, one element each.
+    const homeClub = container.querySelector('[data-club="home"]')!;
+    expect(homeClub).toHaveClass('tvb-trio');
+    expect([...homeClub.querySelectorAll('.tvb-player')].map((node) => node.textContent)).toEqual(['Andi', 'Budi', 'Citra']);
+    expect(container.querySelector('.tvb-side.home .tvb-name')).toHaveTextContent('Alpha');
+    expect([...container.querySelectorAll('[data-club="away"] .tvb-player')].map((node) => node.textContent)).toEqual(['Dewi', 'Eka', 'Fajar']);
+  });
+
   it('keeps a finished match up with its result until the next one starts', async () => {
     const queue = vi.spyOn(scorerApi, 'queue').mockResolvedValue(collection([playing, nextUp]));
     vi.spyOn(scorerApi, 'get').mockResolvedValue(liveMatch);

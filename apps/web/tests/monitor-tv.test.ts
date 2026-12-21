@@ -121,6 +121,24 @@ describe('TV court monitor', () => {
     expect(tv.gameLabel(between)).toBe('SEGMEN 2 · MENUNGGU PEMAIN');
   });
 
+  it('gives the squad the big line and the three players the small one when three play a side', () => {
+    const tv = load(true) as MonitorTv & { asBoard: (match: unknown) => { context: { players: unknown; clubs: unknown; trio: unknown } } };
+    const squad = (side: string) => ['Andi', 'Budi', 'Citra'].map((name, index) => ({ id: `${side}${index}`, name: `${name} ${side}` }));
+    const trio = tv.asBoard(detail('m', 'IN_PROGRESS', [], {
+      context: context({ homeTeam: { id: 'h', displayName: 'PB Alfa' }, awayTeam: { id: 'a', displayName: 'PB Bravo' }, players: undefined, clubs: undefined }),
+      relay: {
+        state: { configuration: { checkpoints: [60] }, segments: [{ segmentNumber: 1, homeLineup: ['h0', 'h1', 'h2'], awayLineup: ['a0', 'a1'] }] },
+        rosters: { home: squad('h'), away: squad('a') }, homeScore: 45, awayScore: 40, activeSegment: 1, canScore: true,
+      },
+    }));
+    // Home has three on court, away a pair: each side is drawn as its own kind of line.
+    expect(trio.context).toMatchObject({
+      players: { home: ['PB Alfa'], away: ['Andi a', 'Budi a'] },
+      clubs: { home: ['Andi h', 'Budi h', 'Citra h'], away: ['PB Bravo'] },
+      trio: { home: true, away: false },
+    });
+  });
+
   it('labels the game in the header', () => {
     const { gameLabel } = load(true) as MonitorTv & { gameLabel: (match: unknown) => string };
     const game = (setNumber: number, status: string) => ({ setNumber, homeScore: 0, awayScore: 0, status, winner: null, serviceState: null });

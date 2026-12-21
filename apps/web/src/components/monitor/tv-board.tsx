@@ -4,7 +4,7 @@ import type { ScorerMatchSummary } from "@tournament/contracts";
 import { Fragment, memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { MatchClock } from "@/components/match-clock";
-import { activeGame, gameLabel, markedSide, type BoardScore, type BoardSide } from "@/lib/monitor-board";
+import { activeGame, gameLabel, isTrio, markedSide, type BoardScore, type BoardSide } from "@/lib/monitor-board";
 import { turnLabel } from "@/lib/schedule-slot";
 
 export type BoardConnection = "live" | "device" | "down";
@@ -122,8 +122,9 @@ export const TvBoard = memo(function TvBoard({
         {shown && score ? (
           <section aria-label="Skor" className="tvb-board">
             {SIDES.map((side) => {
-              const players = segmentPlayers?.[side] ?? playersOf(shown, side);
-              const clubs = segmentPlayers ? [teamName(shown, side)] : shown.context.clubs?.[side];
+              const trio = isTrio(segmentPlayers?.[side]);
+              const players = trio ? [teamName(shown, side)] : (segmentPlayers?.[side] ?? playersOf(shown, side));
+              const clubs = trio ? (segmentPlayers?.[side] ?? []) : segmentPlayers ? [teamName(shown, side)] : shown.context.clubs?.[side];
               // The lit side is the serving side; in doubles the server is also named for screen readers.
               const servingIndex =
                 !finished && active?.status === "IN_PROGRESS" && active.serviceState?.side === side.toUpperCase()
@@ -144,8 +145,15 @@ export const TvBoard = memo(function TvBoard({
                       ))}
                     </div>
                     {clubs?.length ? (
-                      <div className="tvb-club" data-club={side} title={clubs.join(" / ")}>
-                        {clubs.join(" / ")}
+                      <div className={`tvb-club${trio ? " tvb-trio" : ""}`} data-club={side} title={clubs.join(" / ")}>
+                        {trio
+                          ? clubs.map((name, index) => (
+                              <Fragment key={index}>
+                                {index > 0 ? <span className="tvb-sep"> / </span> : null}
+                                <span className="tvb-player">{name}</span>
+                              </Fragment>
+                            ))
+                          : clubs.join(" / ")}
                       </div>
                     ) : null}
                   </div>

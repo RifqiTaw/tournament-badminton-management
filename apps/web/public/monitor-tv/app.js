@@ -167,11 +167,15 @@
     };
     var context = {};
     for (key in match.context) context[key] = match.context[key];
-    context.players = { home: named(segment.homeLineup), away: named(segment.awayLineup) };
-    context.clubs = {
-      home: context.homeTeam ? [context.homeTeam.displayName] : [],
-      away: context.awayTeam ? [context.awayTeam.displayName] : []
-    };
+    var home = named(segment.homeLineup);
+    var away = named(segment.awayLineup);
+    var homeSquad = context.homeTeam ? [context.homeTeam.displayName] : [];
+    var awaySquad = context.awayTeam ? [context.awayTeam.displayName] : [];
+    // Three a side do not fit the big line: the squad takes it and the players share the small one.
+    var trio = { home: home.length > 2, away: away.length > 2 };
+    context.players = { home: trio.home ? homeSquad : home, away: trio.away ? awaySquad : away };
+    context.clubs = { home: trio.home ? home : homeSquad, away: trio.away ? away : awaySquad };
+    context.trio = trio;
     view.context = context;
     return view;
   }
@@ -686,7 +690,18 @@
         }
         names.appendChild(line);
         var clubs = shown.context.clubs && shown.context.clubs[side];
-        if (clubs && clubs.length) names.appendChild(el('div', 'club', clubs.join(' / ')));
+        if (clubs && clubs.length) {
+          if (shown.context.trio && shown.context.trio[side]) {
+            var trioLine = el('div', 'club trio');
+            for (var c = 0; c < clubs.length; c += 1) {
+              if (c > 0) trioLine.appendChild(el('span', 'sep', ' / '));
+              trioLine.appendChild(el('span', 'player', clubs[c]));
+            }
+            names.appendChild(trioLine);
+          } else {
+            names.appendChild(el('div', 'club', clubs.join(' / ')));
+          }
+        }
         row.appendChild(names);
         var games = el('div', 'games');
         for (var g = 0; g < shown.sets.length; g += 1) {

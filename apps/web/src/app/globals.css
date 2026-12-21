@@ -213,6 +213,8 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
 .tvb-name { display: flex; flex: none; max-width: 166.667%; margin: calc(var(--u) * 0.54) 0; font-size: calc(var(--u) * 10.4); line-height: 1.05; font-weight: 700; color: #86efac; text-transform: uppercase; white-space: nowrap; overflow: hidden; transform: scaleX(0.6); transform-origin: 0 50%; }
 .tvb-player { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tvb-sep { flex: none; white-space: pre; }
+/* Three a side: the squad is the big line, the three players share this one, each cut on its own when too long. */
+.tvb-trio { display: flex; font-size: calc(var(--u) * 2.8); }
 .tvb-club { flex: none; max-width: 100%; height: calc(var(--u) * 4); line-height: calc(var(--u) * 4); font-size: calc(var(--u) * 3.6); color: #e5e7eb; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Earlier games: one fixed-width column each, so "15" and "0" never read as "150". */
 .tvb-games { display: flex; flex: none; margin: 0 calc(var(--u) * 1); }
