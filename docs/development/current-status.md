@@ -300,6 +300,27 @@
   those reads straight to the API instead of through the web app's `/api/v1` rewrite (CORS already
   allows the web origin). Web 204 tests (new: polling hook, provider mode).
 
+- Relay segments can be played three a side (migration `0029_relay_three_a_side`). `Discipline` gains
+  `TRIPLES`, valid only as a relay segment kind: the contract splits `disciplineSchema` (all three) from
+  `categoryDisciplineSchema` (singles/doubles, used by categories, imports, TMS sync and tie rubbers), and
+  `validateTieRubbers` refuses it. `lineupSize` gives 3, so `validateLineup` needs exactly three distinct
+  squad players; mixed stays doubles-only. The migration only adds the enum value and widens
+  `chk_relay_segment_lineups` to 1-3 distinct players, none on both sides; existing rows already satisfy it.
+  A relay with a three-a-side segment needs a squad of at least three (create, update and the draw all
+  check it, whichever of squad size and segments is changed first). The relay roster projection carries each
+  player's `gradeLabel` (the player record first, the registration snapshot as fallback), also on public
+  screens, and the lineup pickers show it as "Name · B". Group/knockout flow is unchanged: the event this
+  was built for (4 x 15 points, segments 1-3 doubles and segment 4 three a side; 6 groups of 4, group winners
+  plus the 2 best runners-up into a bracket of 8) is rehearsed end to end by the API test "event rehearsal"
+  (43 matches). To set that up, use "top 1 per group" with "include best thirds" = 2: that setting means
+  "the best teams just below the cut", so with one direct place per group it picks runners-up.
+  **Known gaps found by the rehearsal:** (1) `knockout.thirdPlaceMatch` only draws the third-place slots; no
+  fixture is created for them and the semi-final losers are never moved in (any category, not only relay),
+  so leave it off; tracked as an `it.todo`. (2) The TV board and court monitor write player names on one
+  line ("A / B / C"), so three names per side are cut harder than a doubles pair; not yet adjusted.
+  Validation: domain 606, contracts 306, database 26, web 387 and the 9 relay API tests pass; the full API
+  run had 3 timing failures (a clock jump while the machine slept) that pass when rerun.
+
 ## Current architecture
 
 The npm workspace contains `@tournament/domain`, `@tournament/contracts`, `@tournament/database`,
