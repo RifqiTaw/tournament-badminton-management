@@ -2913,6 +2913,40 @@ describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
     match = await play(f.auth, match, lineup(match));
     expect(match.relay!.state.segments.map((segment) => segment.homeLineup.length)).toEqual([1, 2]);
   });
+  it('plays three a side as the last segment, needs a squad of three, and shows each player\'s level', async () => {
+    const f = await relayFixture();
+    const update = (body: object) => request(app).patch(`/api/v1/admin/categories/${f.categoryId}`).set(f.auth).send(body);
+    const relaySegments = [{ discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }];
+    // The squad has to be able to field three, whichever of the two is changed first.
+    await update({ rosterSize: 2, relaySegments }).expect(422);
+    await update({ relaySegments, rosterSize: 2 }).expect(422);
+    expect((await update({ relaySegments }).expect(200)).body.data.relaySegments).toEqual(relaySegments);
+    await update({ rosterSize: 2 }).expect(422);
+    // Never as a category's own discipline or a tie's rubber.
+    await request(app).post(`/api/v1/admin/tournaments/${f.tournamentId}/categories`).set(f.auth).send({ name: 'Tiga', code: 'TGA', discipline: 'TRIPLES' }).expect(400);
+    const [row] = await fixtures(f);
+    let match = await details(f.auth, row!.id);
+    expect(match.relay!.state.configuration.segments).toEqual(relaySegments);
+    const levels = ['B', 'C', 'D'];
+    for (const roster of [match.relay!.rosters.home, match.relay!.rosters.away]) {
+      for (const [index, player] of roster.entries()) await connection.db.update(players).set({ gradeLabel: levels[index]! }).where(eq(players.id, player.id));
+    }
+    match = await details(f.auth, row!.id);
+    expect(match.relay!.rosters.home.map((player) => player.gradeLabel)).toEqual(['B', 'C', 'D']);
+    // The level is not private: the public scoreboard shows it as well.
+    const shown = await request(app).get(`/api/v1/public/matches/${match.id}`).expect(200);
+    expect(shown.body.data.relay.rosters.away.map((player: { gradeLabel: string }) => player.gradeLabel)).toEqual(['B', 'C', 'D']);
+    match = await play(f.auth, match, lineup(match));
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 2, awayScore: 1 });
+    expect(match.relay).toMatchObject({ activeSegment: 2, canStartSegment: true });
+    const { home, away } = match.relay!.rosters;
+    // A pair will not do for three a side.
+    expect((await command(f.auth, match, lineup(match))).status).toBe(422);
+    match = await play(f.auth, match, { type: 'START_SEGMENT', homeLineup: home.map((player) => player.id), awayLineup: away.map((player) => player.id) });
+    expect(match.relay!.state.segments.map((segment) => segment.homeLineup.length)).toEqual([2, 3]);
+    match = await play(f.auth, match, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 4, awayScore: 3 });
+    expect(match.relay).toMatchObject({ homeScore: 4, awayScore: 3, state: { status: 'COMPLETED', winner: 'HOME' } });
+  });
   it('requires valid checkpoints before activation and freezes configured group fixtures', async () => {
     const f = await relayFixture(false, null);
     await request(app).post(`/api/v1/admin/stages/${f.stageId}/activate`).set(f.auth).send({}).expect(422);
@@ -4480,4 +4514,157 @@ describe('shuttles', () => {
     expect([viewers.status, viewers.body.data]).toEqual([200, { count: 0 }]);
     expect((await request(app).get(admin(`/tournaments/${tournamentId}/viewers`))).status).toBe(401);
   });
+});
+
+/**
+ * Rehearsal of the event this feature was built for: 24 squads of three (levels B, C, D), a relay of
+ * four segments to 15 points each (60 in all) with three doubles segments and a three-a-side last one,
+ * six groups of four, and the six group winners with the two best runners-up into a bracket of eight
+ * (36 + 7 = 43 matches). Results are fixed from the squads' numbers so every answer can be computed here.
+ */
+describe('event rehearsal: relay 4 x 15, 24 squads, 6 groups, bracket of 8', { timeout: 900_000 }, () => {
+  const LEVELS = ['B', 'C', 'D'];
+  const PAIRS = [[0, 1], [1, 2], [0, 2]];
+
+  it('runs from registration to a champion', async () => {
+    const owner = await seedMember('OWNER', 'rehearsal-owner@example.test');
+    const auth = bearer((await login(owner.email, owner.password)).token);
+    const send = async (path: string, body: object) => {
+      const response = await request(app).post(`/api/v1/admin/${path}`).set(auth).send(body);
+      expect(response.status, `${path}: ${JSON.stringify(response.body)}`).toBeLessThan(300);
+      return response.body.data;
+    };
+    const base = DEFAULT_EXAMPLE_CONFIGURATION;
+    const configuration = {
+      ...base,
+      groupStage: { ...base.groupStage, groupCount: 6, teamsPerGroup: 4, groupSizePolicy: 'STRICT' as const },
+      qualification: { ...base.qualification, topNPerGroup: 1, includeBestThirds: true, bestThirdCount: 2, bestThirdComparison: ['WINS', 'POINT_DIFFERENCE', 'POINTS_FOR'] },
+    };
+    const tournament = await send('tournaments', { name: 'Rehearsal Cup', slug: 'rehearsal-cup', communityId: owner.communityId });
+    const category = await send(`tournaments/${tournament.id}/categories`, {
+      name: 'Beregu Estafet', code: 'EST', discipline: 'DOUBLES', competitionMode: 'TEAM', teamMatchFormat: 'RELAY',
+      rosterSize: 3, rosterMaxSize: 3, minTeams: 2, maxTeams: 24,
+      relayCheckpoints: [15, 30, 45, 60],
+      relaySegments: [{ discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }],
+      configuration,
+    });
+    const categoryId = category.id as string;
+    expect(category.relaySegments).toHaveLength(4);
+
+    // 24 squads, one player of each level in every squad. Squad number = strength: the lower number always wins.
+    const strength = new Map<string, number>();
+    for (let squad = 0; squad < 24; squad++) {
+      const playerIds: string[] = [];
+      for (const level of LEVELS) playerIds.push((await send('players', { fullName: `Squad ${squad} ${level}`, communityId: owner.communityId, gradeLabel: level })).id as string);
+      const team = await send(`categories/${categoryId}/teams`, { displayName: `Squad ${String(squad).padStart(2, '0')}`, playerIds });
+      strength.set(team.id as string, squad);
+    }
+    expect(strength.size).toBe(24);
+    await send(`tournaments/${tournament.id}/publish`, {});
+    const planned = await send(`categories/${categoryId}/stages`, {}) as Array<{ id: string; type: string }>;
+    const groupStage = planned.find((stage) => stage.type === 'GROUP')!;
+    const knockoutStage = planned.find((stage) => stage.type === 'KNOCKOUT')!;
+
+    const activated = await send(`stages/${groupStage.id}/activate`, { drawSeed: 2027 });
+    expect(activated.draw.groups).toHaveLength(6);
+    for (const group of activated.draw.groups) expect(group.members).toHaveLength(4);
+
+    const listMatches = async () => (await request(app).get(`/api/v1/admin/matches?categoryId=${categoryId}`).set(auth).expect(200)).body.data as MatchDetail[];
+    const groupMatches = (await listMatches()).filter((match) => match.stageId === groupStage.id);
+    expect(groupMatches).toHaveLength(36);
+    expect(groupMatches.every((match) => match.kind === 'SINGLE' && match.relay?.state.configuration.checkpoints.join() === '15,30,45,60')).toBe(true);
+    expect(groupMatches[0]!.relay!.state.configuration.segments).toEqual([{ discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }]);
+
+    // Plays one relay to its end: the stronger squad reaches 60, the other finishes on `loser` points.
+    const results = new Map<string, { wins: number; pointsFor: number; pointsAgainst: number }>();
+    const tally = (teamId: string, won: boolean, pointsFor: number, pointsAgainst: number) => {
+      const row = results.get(teamId) ?? { wins: 0, pointsFor: 0, pointsAgainst: 0 };
+      results.set(teamId, { wins: row.wins + (won ? 1 : 0), pointsFor: row.pointsFor + pointsFor, pointsAgainst: row.pointsAgainst + pointsAgainst });
+    };
+    let played = 0;
+    async function playRelay(row: MatchDetail) {
+      // One account does all the scoring here, far faster than a real night; a fresh app resets the per-minute limit.
+      if (played++ % 4 === 0) app = createApp(createApplicationContext(config, connection.db, connection));
+      const homeStrength = strength.get(row.homeTeamId!)!;
+      const awayStrength = strength.get(row.awayTeamId!)!;
+      const homeWins = homeStrength < awayStrength;
+      const [winner, loser] = homeWins ? [homeStrength, awayStrength] : [awayStrength, homeStrength];
+      const loserTotal = 20 + ((winner * 13 + loser * 7) % 39);
+      let match = await details(auth, row.id);
+      const { home, away } = match.relay!.rosters;
+      expect(home.map((player) => player.gradeLabel).sort()).toEqual(LEVELS);
+      expect(away.map((player) => player.gradeLabel).sort()).toEqual(LEVELS);
+      for (let segment = 1; segment <= 4; segment++) {
+        const pick = (squad: typeof home) => segment === 4 ? squad.map((player) => player.id) : PAIRS[segment - 1]!.map((index) => squad[index]!.id);
+        match = await play(auth, match, { type: 'START_SEGMENT', homeLineup: pick(home), awayLineup: pick(away) });
+        const checkpoint = segment * 15;
+        const behind = Math.floor((loserTotal * segment) / 4);
+        match = await play(auth, match, { type: 'CORRECT_SCORE', segmentNumber: segment, homeScore: homeWins ? checkpoint : behind, awayScore: homeWins ? behind : checkpoint });
+      }
+      expect(match.relay!.state.segments.map((segment) => segment.homeLineup.length)).toEqual([2, 2, 2, 3]);
+      expect(match.relay!.state.segments.map((segment) => segment.awayLineup.length)).toEqual([2, 2, 2, 3]);
+      expect(match).toMatchObject({ status: 'COMPLETED', winnerTeamId: homeWins ? row.homeTeamId : row.awayTeamId });
+      expect(match.relay).toMatchObject({ homeScore: homeWins ? 60 : loserTotal, awayScore: homeWins ? loserTotal : 60 });
+      return { winnerTeamId: match.winnerTeamId!, loserTeamId: homeWins ? row.awayTeamId! : row.homeTeamId!, loserTotal };
+    }
+
+    const groupOf = new Map<string, string>();
+    for (const row of groupMatches) {
+      groupOf.set(row.homeTeamId!, row.groupId!);
+      groupOf.set(row.awayTeamId!, row.groupId!);
+      const outcome = await playRelay(row);
+      tally(outcome.winnerTeamId, true, 60, outcome.loserTotal);
+      tally(outcome.loserTeamId, false, outcome.loserTotal, 60);
+    }
+    expect((await listMatches()).filter((match) => match.stageId === groupStage.id && match.status === 'COMPLETED')).toHaveLength(36);
+
+    // The answer, worked out from the results above: group winners, then the two best runners-up.
+    const squadsOf = (groupId: string) => [...groupOf].filter(([, group]) => group === groupId).map(([teamId]) => teamId).sort((a, b) => strength.get(a)! - strength.get(b)!);
+    const groups = [...new Set(groupOf.values())];
+    expect(groups).toHaveLength(6);
+    const winners = groups.map((groupId) => squadsOf(groupId)[0]!);
+    const runnersUp = groups.map((groupId) => squadsOf(groupId)[1]!).sort((a, b) => {
+      const [x, y] = [results.get(a)!, results.get(b)!];
+      return (y.wins - x.wins) || ((y.pointsFor - y.pointsAgainst) - (x.pointsFor - x.pointsAgainst)) || (y.pointsFor - x.pointsFor);
+    });
+    const margin = (teamId: string) => results.get(teamId)!.pointsFor - results.get(teamId)!.pointsAgainst;
+    // The cut must not hang on a tie, or this rehearsal would prove nothing about who goes through.
+    expect(margin(runnersUp[1]!)).not.toBe(margin(runnersUp[2]!));
+    const expectedBestRunnersUp = runnersUp.slice(0, 2);
+
+    const qualification = (await request(app).get(`/api/v1/admin/categories/${categoryId}/qualification`).set(auth).expect(200)).body.data;
+    expect(qualification.status).toBe('RESOLVED');
+    expect(qualification.qualifiers).toHaveLength(8);
+    const direct = qualification.qualifiers.filter((qualifier: { viaBestThird: boolean }) => !qualifier.viaBestThird);
+    const wild = qualification.qualifiers.filter((qualifier: { viaBestThird: boolean }) => qualifier.viaBestThird);
+    expect(direct.map((qualifier: { teamId: string }) => qualifier.teamId).sort()).toEqual([...winners].sort());
+    expect(wild.map((qualifier: { teamId: string }) => qualifier.teamId).sort()).toEqual([...expectedBestRunnersUp].sort());
+    expect(wild.every((qualifier: { groupRank: number }) => qualifier.groupRank === 2)).toBe(true);
+
+    await send(`stages/${groupStage.id}/complete`, {});
+    await send(`stages/${knockoutStage.id}/activate`, {});
+    await send(`stages/${knockoutStage.id}/bracket/generate`, {});
+    const bracketMatches = (await listMatches()).filter((match) => match.stageId === knockoutStage.id);
+    // Four quarter-finals, two semi-finals and the final.
+    expect(bracketMatches).toHaveLength(7);
+    expect(bracketMatches.every((match) => match.kind === 'SINGLE' && match.relay?.state.configuration.segments?.at(-1)?.discipline === 'TRIPLES')).toBe(true);
+
+    for (let pass = 0; pass < 6; pass++) {
+      const open = (await listMatches()).filter((match) => match.stageId === knockoutStage.id && match.homeTeamId && match.awayTeamId && !['COMPLETED', 'CANCELLED'].includes(match.status));
+      if (open.length === 0) break;
+      for (const row of open) await playRelay(row);
+    }
+    const finished = (await listMatches()).filter((match) => match.stageId === knockoutStage.id);
+    expect(finished.filter((match) => match.status === 'COMPLETED')).toHaveLength(7);
+    expect((await listMatches()).filter((match) => match.status === 'COMPLETED')).toHaveLength(43);
+
+    // The strongest of the eight takes the title, since the lower number always wins.
+    const strongest = [...winners, ...expectedBestRunnersUp].sort((a, b) => strength.get(a)! - strength.get(b)!);
+    const champion = (await request(app).get(`/api/v1/public/categories/${categoryId}/champion`).expect(200)).body.data;
+    expect(champion.championTeamId).toBe(strongest[0]);
+    expect(champion.runnerUpTeamId).toBe(strongest[1]);
+    expect(await connection.db.select().from(matchSets)).toHaveLength(0);
+  });
+  // Found by this rehearsal: the setting only draws the slots; no fixture is made and the semi-final losers are not moved into them.
+  it.todo('plays a match for third place when the bracket is set up with one');
 });

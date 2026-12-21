@@ -1,4 +1,4 @@
-import type { Discipline, TmsCategoryPlan, TmsEventSummary, TmsSkippedRegistration, TmsSyncPlan } from '@tournament/contracts';
+import type { CategoryDiscipline, TmsCategoryPlan, TmsEventSummary, TmsSkippedRegistration, TmsSyncPlan } from '@tournament/contracts';
 import type { Database, Transaction } from '@tournament/database';
 import {
   clubs,
@@ -43,7 +43,7 @@ interface DesiredRegistration {
 interface DesiredCategory {
   readonly externalId: number;
   readonly name: string;
-  readonly discipline: Discipline;
+  readonly discipline: CategoryDiscipline;
   readonly order: number;
 }
 
@@ -62,7 +62,7 @@ function lower(value: string | null): string {
   return (value ?? '').trim().toLowerCase();
 }
 
-function disciplineOf(matchFormat: string | null): Discipline | null {
+function disciplineOf(matchFormat: string | null): CategoryDiscipline | null {
   const format = lower(matchFormat);
   if (format === 'double' || format === 'doubles' || format === 'ganda') return 'DOUBLES';
   if (format === 'single' || format === 'singles' || format === 'tunggal') return 'SINGLES';

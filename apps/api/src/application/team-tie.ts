@@ -37,6 +37,11 @@ type MatchInsert = typeof matches.$inferInsert;
 
 export const OPEN_MATCH_STATUSES = ['SCHEDULED', 'READY', 'IN_PROGRESS'] as const;
 
+/** The fewest players a relay squad needs: a three-a-side segment puts the whole squad of three on court. */
+export function relayMinimumSquad(segments: readonly { readonly discipline: string }[] | null | undefined): number {
+  return segments?.some((segment) => segment.discipline === 'TRIPLES') ? 3 : 2;
+}
+
 export function isTerminalStatus(status: MatchRow['status']): boolean {
   return status === 'COMPLETED' || status === 'CANCELLED';
 }
@@ -57,7 +62,8 @@ export async function tieRubbersFor(db: Queryable, categoryId: string): Promise<
   if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan', { id: categoryId });
   if (category.competitionMode !== 'TEAM') return null;
   if (category.teamMatchFormat === 'RELAY') {
-    if ((category.rosterSize ?? 0) < 2) fail('INVALID_CONFIGURATION', 'Estafet membutuhkan minimal dua pemain per skuad');
+    const needed = relayMinimumSquad(category.relaySegments as TieRubberDefinition[] | null);
+    if ((category.rosterSize ?? 0) < needed) fail('INVALID_CONFIGURATION', needed === 3 ? 'Segmen tiga lawan tiga membutuhkan minimal tiga pemain per skuad' : 'Estafet membutuhkan minimal dua pemain per skuad');
     unwrapDomain(validateRelayConfiguration({
       checkpoints: category.relayCheckpoints ?? [],
       ...(category.relaySegments === null ? {} : { segments: category.relaySegments as TieRubberDefinition[] }),

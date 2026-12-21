@@ -53,6 +53,7 @@ import { fail, unwrapDomain } from './errors.js';
 import { renumberGroupFixtures } from './group-fixture-order.js';
 import { refreshImportedRules } from './schedule-import/imported-rules.js';
 import { writeAudit } from './persistence.js';
+import { relayMinimumSquad } from './team-tie.js';
 
 /** A new squad size range must suit the category's format and every squad already registered. */
 async function assertSquadsFit(transaction: Transaction, category: typeof tournamentCategories.$inferSelect, input: UpdateCategoryRequest) {
@@ -574,6 +575,11 @@ export function createTournamentService(context: ApplicationContext) {
         const segments = input.relaySegments === undefined ? before.relaySegments as TieRubberDefinition[] | null : input.relaySegments;
         if (checkpoints !== null) unwrapDomain(validateRelayConfiguration({ checkpoints, ...(segments === null ? {} : { segments }) }));
         else if (segments !== null) fail('VALIDATION_FAILED', 'Isi checkpoint estafet dulu');
+      }
+      if (before.teamMatchFormat === 'RELAY' && (input.rosterSize !== undefined || input.relaySegments !== undefined)) {
+        // The squad size and the segments are checked as they will be together, like the checkpoints above.
+        const segments = input.relaySegments === undefined ? before.relaySegments as TieRubberDefinition[] | null : input.relaySegments;
+        if ((input.rosterSize ?? before.rosterSize ?? 0) < relayMinimumSquad(segments)) fail('INVALID_CONFIGURATION', 'Segmen tiga lawan tiga membutuhkan minimal tiga pemain per skuad');
       }
       if (input.tieRubbers !== undefined && before.teamMatchFormat !== 'NORMAL') fail('VALIDATION_FAILED', 'Susunan partai hanya untuk kategori beregu format normal');
       if (input.tieRubbers !== undefined) unwrapDomain(validateTieRubbers(input.tieRubbers));

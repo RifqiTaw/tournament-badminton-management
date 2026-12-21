@@ -1,4 +1,4 @@
-import type { Discipline } from '@tournament/contracts';
+import type { CategoryDiscipline } from '@tournament/contracts';
 
 import type { XlsxCell, XlsxSheet } from '../schedule-import/xlsx-reader.js';
 
@@ -31,7 +31,7 @@ export interface DrawingEvent {
   /** Category code: the sheet name before " - ", in capitals ("TPA"). */
   readonly code: string;
   readonly sheets: readonly string[];
-  readonly discipline: Discipline;
+  readonly discipline: CategoryDiscipline;
   readonly entries: readonly DrawingEntry[];
 }
 
