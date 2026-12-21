@@ -39,7 +39,9 @@ export const categoryStatusEnum = pgEnum('category_status', [
   'KNOCKOUT_STAGE',
   'COMPLETED',
 ]);
-export const disciplineEnum = pgEnum('discipline', ['SINGLES', 'DOUBLES']);
+// TRIPLES (three a side) is only ever stored as a relay segment kind and in its lineups; a category's
+// own discipline and a tie rubber's stay SINGLES or DOUBLES, which the API and domain enforce.
+export const disciplineEnum = pgEnum('discipline', ['SINGLES', 'DOUBLES', 'TRIPLES']);
 /** The organisers' emergency switch for public live scores (see contracts/public-live). */
 export const publicLiveModeEnum = pgEnum('public_live_mode', ['NORMAL', 'SLOW', 'PAUSED']);
 export const competitionModeEnum = pgEnum('competition_mode', ['INDIVIDUAL', 'TEAM']);
@@ -983,9 +985,9 @@ export const relaySegments = pgTable('relay_segments', {
   unique('uniq_relay_segment_number').on(table.matchId, table.segmentNumber),
   check('chk_relay_segment_number', sql`${table.segmentNumber} > 0`),
   check('chk_relay_segment_scores', sql`${table.homeScore} >= 0 and ${table.awayScore} >= 0`),
-  // One player each for a singles segment, two each for doubles. A missing second element
-  // makes the comparison null, which a check lets through.
-  check('chk_relay_segment_lineups', sql`cardinality(${table.homeLineup}) in (1, 2) and cardinality(${table.awayLineup}) = cardinality(${table.homeLineup}) and array_position(${table.homeLineup}, null) is null and array_position(${table.awayLineup}, null) is null and ${table.homeLineup}[1] <> ${table.homeLineup}[2] and ${table.awayLineup}[1] <> ${table.awayLineup}[2] and not (${table.homeLineup} && ${table.awayLineup})`),
+  // One player each for a singles segment, two for doubles, three for three a side. A missing
+  // element makes its comparison null, which a check lets through.
+  check('chk_relay_segment_lineups', sql`cardinality(${table.homeLineup}) in (1, 2, 3) and cardinality(${table.awayLineup}) = cardinality(${table.homeLineup}) and array_position(${table.homeLineup}, null) is null and array_position(${table.awayLineup}, null) is null and ${table.homeLineup}[1] <> ${table.homeLineup}[2] and ${table.homeLineup}[1] <> ${table.homeLineup}[3] and ${table.homeLineup}[2] <> ${table.homeLineup}[3] and ${table.awayLineup}[1] <> ${table.awayLineup}[2] and ${table.awayLineup}[1] <> ${table.awayLineup}[3] and ${table.awayLineup}[2] <> ${table.awayLineup}[3] and not (${table.homeLineup} && ${table.awayLineup})`),
 ]);
 
 export const matchSets = pgTable(

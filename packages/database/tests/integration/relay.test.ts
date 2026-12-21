@@ -93,6 +93,36 @@ describe('relay persistence', () => {
     expect(await connection.db.select().from(relayStates)).toHaveLength(0);
     expect(await connection.db.select().from(relaySegments)).toHaveLength(0);
   });
+  it('stores a three-a-side segment after a doubles one, and keeps its kind in the frozen snapshot', async () => {
+    const f = await fixture();
+    const segments = [{ discipline: 'DOUBLES' }, { discipline: 'TRIPLES' }];
+    await connection.db.update(tournamentCategories).set({ relaySegments: segments }).where(eq(tournamentCategories.id, f.categoryId));
+    await writeRelay(connection.db, f.id, 0, null);
+    await writeRelay(connection.db, f.id, 1, f.start);
+    await writeRelay(connection.db, f.id, 2, { type: 'CORRECT_SCORE', segmentNumber: 1, homeScore: 2, awayScore: 1 });
+    // A pair is not enough for the last segment; the whole squad of three is.
+    await expect(writeRelay(connection.db, f.id, 3, f.start)).rejects.toThrow();
+    await writeRelay(connection.db, f.id, 3, { type: 'START_SEGMENT', homeLineup: f.home, awayLineup: f.away });
+    // Changing the category afterwards does not touch a fixture that already exists.
+    await connection.db.update(tournamentCategories).set({ relaySegments: null }).where(eq(tournamentCategories.id, f.categoryId));
+    const saved = await writeRelay(connection.db, f.id, 4, { type: 'CORRECT_SCORE', segmentNumber: 2, homeScore: 4, awayScore: 3 });
+    expect(saved.state).toMatchObject({ status: 'COMPLETED', winner: 'HOME', configuration: { segments } });
+    expect(saved.state.segments[1]).toMatchObject({ homeLineup: f.home, awayLineup: f.away });
+    expect(await loadRelay(connection.db, f.id)).toEqual(saved);
+  });
+  it('lets a segment lineup hold up to three distinct players, never four, a repeat or a player on both sides', async () => {
+    const f = await fixture();
+    await writeRelay(connection.db, f.id, 0, null);
+    const segment = { id: randomUUID(), matchId: f.id, segmentNumber: 1, homeLineup: f.home, awayLineup: f.away, homeScore: 1, awayScore: 0 };
+    const [h1, h2, h3] = f.home as [string, string, string];
+    await expectDatabaseError(connection.db.insert(relaySegments).values({ ...segment, homeLineup: [h1, h2, h1] }), '23514');
+    await expectDatabaseError(connection.db.insert(relaySegments).values({ ...segment, homeLineup: [h1, h2, h2] }), '23514');
+    await expectDatabaseError(connection.db.insert(relaySegments).values({ ...segment, homeLineup: [h1, h2, h3, randomUUID()], awayLineup: [...f.away, randomUUID()] }), '23514');
+    await expectDatabaseError(connection.db.insert(relaySegments).values({ ...segment, awayLineup: [f.away[0]!, f.away[1]!, h3] }), '23514');
+    await expectDatabaseError(connection.db.insert(relaySegments).values({ ...segment, awayLineup: f.away.slice(0, 2) }), '23514');
+    await connection.db.insert(relaySegments).values(segment);
+    expect(await connection.db.select().from(relaySegments)).toHaveLength(1);
+  });
   it('rejects MatchSets for relay and relay state on a normal fixture', async () => {
     const f = await fixture();
     await expectDatabaseError(connection.db.insert(matchSets).values({ id: randomUUID(), matchId: f.id, setNumber: 1 }), '23514');
