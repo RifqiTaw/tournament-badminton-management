@@ -1,9 +1,11 @@
 // pm2: menjalankan API dan web, dan menghidupkannya lagi kalau mati atau server restart.
-// Dipakai oleh update-app.sh. Lokasi aplikasi: /home/tournament/app/{api,web}.
+// Dipakai oleh Deployer (ops/deployer/deploy.php), yang mengirim file ini ikut di dalam tiap rilis.
+// Lokasi aplikasi: /home/tournament/app/current/{api,web}. `current` adalah symlink ke rilis yang
+// sedang aktif (releases/N), jadi pindah rilis atau rollback tidak mengubah isi file ini.
 //
 // API sengaja HANYA 1 proses: Socket.IO di aplikasi ini menyimpan daftar penonton di memori
 // satu proses. Dua proses akan membuat sebagian layar tidak menerima skor langsung.
-const home = '/home/tournament/app';
+const home = '/home/tournament/app/current';
 
 module.exports = {
   apps: [

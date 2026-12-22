@@ -1,59 +1,53 @@
 #!/usr/bin/env node
-// Deploy ke VPS produksi dengan satu perintah:   npm run deploy:vps
-// Cek kesiapan saja (tanpa build dan tanpa mengubah server):   npm run deploy:vps -- --check
+// Deploy ke VPS produksi sekarang lewat GitHub Actions (workflow "Deploy"), bukan lagi dari komputer ini:
+// yang naik hanya kode yang sudah di-commit dan lolos tes, bukan isi folder kerja.
 //
-// Urutannya: build paket dari .env.vps -> kirim ke VPS -> pasang (ops/vps/update-app.sh) -> cek situs.
-// Alamat dan kunci bisa diganti lewat VPS_HOST dan VPS_KEY. Lihat docs/panduan/deploy-vps.md.
+//   npm run deploy:vps            tampilkan cara deploy dan tautan ke tombolnya
+//   npm run deploy:vps -- --check periksa VPS bisa dimasuki dan rilisnya (hanya membaca)
+//
+// Cara kerja dan pemasangan: docs/panduan/deploy-github-actions.md
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
 const HOST = process.env.VPS_HOST ?? '103.127.132.161';
 const KEY = process.env.VPS_KEY ?? join(homedir(), '.ssh', 'biznet_tournament');
-const SITE = 'https://tournament.badminhub.my.id';
-const TARGET = `tournament@${HOST}`;
-const SSH_OPTS = ['-i', KEY, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20'];
-const checkOnly = process.argv.includes('--check');
+const REPO = 'https://github.com/RifqiTaw/tournament-badminton-management';
 
-function step(title) {
-  console.log(`\n==> ${title}`);
-}
+if (!process.argv.includes('--check')) {
+  console.log(`Deploy ke VPS sekarang lewat GitHub Actions:
 
-function fail(message) {
-  console.error(`\nGAGAL: ${message}`);
-  process.exit(1);
-}
+  1. Pastikan perubahan sudah di-commit dan di-push ke branch main.
+  2. Buka ${REPO}/actions/workflows/deploy.yml
+  3. Klik "Run workflow" (branch main), lalu "Run workflow" lagi.
+     Centang "Latihan" untuk mencoba tanpa menyentuh aplikasi yang sedang jalan.
 
-function run(command, args, { shell = false } = {}) {
-  const result = spawnSync(command, args, { stdio: 'inherit', shell });
-  if (result.error) fail(`${command} tidak bisa dijalankan (${result.error.message}).`);
-  if (result.status !== 0) fail(`${command} berhenti dengan kode ${result.status}.`);
-}
+Kembali ke versi sebelumnya: ${REPO}/actions/workflows/rollback.yml
 
-step('Memeriksa kesiapan');
-if (!existsSync('.env.vps')) fail('File .env.vps tidak ada di folder proyek.');
-if (readFileSync('.env.vps', 'utf8').includes('GANTI_PASSWORD_DB')) {
-  fail('.env.vps masih berisi GANTI_PASSWORD_DB. Isi password database dulu (panduan Langkah 4).');
-}
-if (!existsSync(KEY)) fail(`Kunci SSH tidak ditemukan: ${KEY}`);
-run('ssh', [...SSH_OPTS, TARGET, 'pm2 jlist >/dev/null && test -x ~/ops/update-app.sh -o -f ~/ops/update-app.sh']);
-console.log(`Siap: .env.vps terisi, kunci SSH ada, VPS ${HOST} bisa dimasuki.`);
-if (checkOnly) {
-  console.log('\nMode --check: tidak ada yang dibuat atau dikirim.');
+Cek kesiapan server saja (hanya membaca):  npm run deploy:vps -- --check`);
   process.exit(0);
 }
 
-step('1/4 Membuat paket (npm run deploy:build)');
-run('npm', ['run', 'deploy:build', '--', '--env', '.env.vps', '--out', 'deploy-vps'], { shell: true });
-
-step('2/4 Mengirim paket ke VPS');
-run('scp', [...SSH_OPTS, 'deploy-vps/tournament-api.zip', 'deploy-vps/tournament-web.zip', `${TARGET}:~/upload/`]);
-
-step('3/4 Memasang di VPS');
-run('ssh', [...SSH_OPTS, TARGET, 'bash ~/ops/update-app.sh']);
-
-step('4/4 Memeriksa situs');
-const response = await fetch(`${SITE}/health`).catch((error) => fail(`${SITE} tidak bisa dihubungi (${error.message}).`));
-if (!response.ok) fail(`${SITE}/health menjawab ${response.status}.`);
-console.log(`${SITE} sehat.\n\nDEPLOY SELESAI.`);
+if (!existsSync(KEY)) {
+  console.error(`GAGAL: Kunci SSH tidak ditemukan: ${KEY}`);
+  process.exit(1);
+}
+// Dibaca di server: rilis yang aktif, daftar rilis, dan status pm2.
+const remote = [
+  'cd ~/app',
+  'echo "Rilis aktif : $(readlink current || echo \'(belum ada: deploy pertama dengan Deployer belum dilakukan)\')"',
+  'echo "REVISION     : $(cat current/REVISION 2>/dev/null || echo -)"',
+  'echo "Daftar rilis : $(ls -1 releases 2>/dev/null | tr \'\\n\' \' \')"',
+  'pm2 status',
+].join('; ');
+const result = spawnSync(
+  'ssh',
+  ['-i', KEY, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=20', `tournament@${HOST}`, remote],
+  { stdio: 'inherit' },
+);
+if (result.error || result.status !== 0) {
+  console.error(`\nGAGAL: VPS ${HOST} tidak bisa diperiksa (${result.error?.message ?? `kode ${result.status}`}).`);
+  process.exit(1);
+}
+console.log(`\nSiap: VPS ${HOST} bisa dimasuki.`);

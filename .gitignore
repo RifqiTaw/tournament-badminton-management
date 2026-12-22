@@ -50,3 +50,6 @@ Thumbs.db
 
 # Local reference files (sample sheets with player names); never committed.
 docs/references/
+
+# PHP dependencies of Deployer (composer install in ops/deployer)
+ops/deployer/vendor/

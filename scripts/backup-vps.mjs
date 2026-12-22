@@ -20,7 +20,9 @@ const NOTIFY_AGAIN_MS = 6 * HOUR;
 
 const DUMP_COMMAND = [
   'set -o pipefail',
-  'URL="$(grep -E "^DATABASE_URL=" "$HOME/app/api/.env" | cut -d= -f2-)"',
+  // Rilis aktif (Deployer) dulu; ~/app/api hanya ada sebelum deploy pertama dengan Deployer.
+  'ENV_FILE="$HOME/app/current/api/.env"; [ -f "$ENV_FILE" ] || ENV_FILE="$HOME/app/api/.env"',
+  'URL="$(grep -E "^DATABASE_URL=" "$ENV_FILE" | cut -d= -f2-)"',
   'pg_dump "$URL" --no-owner --no-privileges | gzip',
 ].join('; ');
 

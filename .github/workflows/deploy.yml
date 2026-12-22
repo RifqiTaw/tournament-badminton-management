@@ -1,0 +1,95 @@
+# Deploy ke VPS produksi. Dijalankan MANUAL: GitHub -> tab Actions -> "Deploy" -> Run workflow.
+# Urutannya: tes (ci.yml) -> bangun paket -> Deployer memasang di server -> cek situs.
+# Cara kerja dan cara memasangnya: docs/panduan/deploy-github-actions.md
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      rehearsal:
+        description: 'Latihan: pasang ke folder ~/app-latihan, aplikasi yang sedang jalan tidak disentuh'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Satu deploy dalam satu waktu. Deploy kedua menunggu, bukan membatalkan yang sedang jalan.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Secret di bawah disimpan di Settings -> Environments -> production. Di environment yang sama
+    # bisa dipasang "Required reviewers" supaya tiap deploy menunggu persetujuan.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # NEXT_PUBLIC_* ikut dimasukkan ke JavaScript browser saat build, jadi .env.vps harus ada di sini.
+      # Isinya rahasia: GitHub menyensor nilainya di log, dan berkas dihapus di langkah terakhir.
+      - name: Tulis .env.vps dari secret
+        env:
+          ENV_VPS: ${{ secrets.ENV_VPS }}
+        run: |
+          test -n "$ENV_VPS" || { echo "Secret ENV_VPS kosong."; exit 1; }
+          printf '%s\n' "$ENV_VPS" > .env.vps
+
+      - name: Bangun paket (npm run deploy:build)
+        run: npm run deploy:build -- --env .env.vps --out deploy-vps
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          tools: composer:v2
+      - name: Pasang Deployer
+        working-directory: ops/deployer
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      - name: Siapkan SSH ke server
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_KEY" && test -n "$KNOWN_HOSTS" || { echo "Secret VPS_SSH_KEY atau VPS_KNOWN_HOSTS kosong."; exit 1; }
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      - name: Deploy dengan Deployer
+        working-directory: ops/deployer
+        env:
+          DO_NOT_SHOW_BANNER: 'true'
+          # Opsional: Settings -> Variables -> VPS_HOST, hanya untuk pindah ke server baru. Kosong = IP di deploy.php.
+          VPS_HOST: ${{ vars.VPS_HOST }}
+        run: |
+          export VPS_KEY="$HOME/.ssh/deploy_key"
+          OPTIONS=""
+          if [ "${{ inputs.rehearsal }}" = "true" ]; then
+            OPTIONS="-o deploy_path=/home/tournament/app-latihan -o restart=0"
+          fi
+          vendor/bin/dep deploy $OPTIONS --no-interaction -v
+
+      # Cek dari luar (internet -> nginx -> aplikasi), bukan hanya dari dalam server.
+      - name: Cek situs publik
+        if: ${{ !inputs.rehearsal }}
+        run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors https://tournament.badminhub.my.id/health
+
+      - name: Hapus rahasia dari mesin
+        if: always()
+        run: rm -f ~/.ssh/deploy_key .env.vps

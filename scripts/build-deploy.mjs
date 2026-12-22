@@ -100,9 +100,15 @@ function writePackageJson(directory, fields) {
 function zip(name) {
   const archive = path.join(out, `${name}.zip`);
   // Windows 10+ ships bsdtar as tar.exe, which writes zip archives; Git Bash's GNU tar can't.
-  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+  // On Linux/macOS `tar -a` would silently write a plain tar named .zip, so use zip there.
+  const files = ['.env', 'package.json', 'apps'];
   try {
-    execFileSync(tar, ['-a', '-c', '-f', archive, '-C', path.join(out, name), '.env', 'package.json', 'apps']);
+    if (process.platform === 'win32') {
+      const tar = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe');
+      execFileSync(tar, ['-a', '-c', '-f', archive, '-C', path.join(out, name), ...files]);
+    } else {
+      execFileSync('zip', ['-q', '-r', archive, ...files], { cwd: path.join(out, name) });
+    }
   } catch {
     console.warn(`Could not create ${archive} automatically — zip the contents of ${path.join(out, name)} yourself.`);
   }

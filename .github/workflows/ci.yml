@@ -1,0 +1,42 @@
+# CI: membuktikan kode sehat sebelum dipakai. Jalan otomatis di tiap push ke main dan tiap pull request,
+# dan dipanggil juga oleh deploy.yml sebelum deploy (workflow_call), jadi deploy tidak mungkin
+# melewati tes.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      # Sama dengan compose.yaml dan .env.example: database lokal untuk tes, bukan produksi.
+      DATABASE_URL: postgresql://tournament:tournament@localhost:5436/tournament
+      TEST_DATABASE_URL: postgresql://tournament:tournament@localhost:5436/tournament_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # `npm ci` memasang persis versi di package-lock.json (beda dengan `npm install`).
+      - run: npm ci
+
+      # Postgres dari compose.yaml yang sama dengan komputer pengembang (termasuk database tournament_test).
+      - run: docker compose up -d --wait postgres
+
+      # Paket bersama harus dibangun dulu karena api dan web membacanya dari dist/.
+      - run: npm run build --workspace @tournament/domain --workspace @tournament/contracts --workspace @tournament/database
+      - run: npm run db:migrate:test
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
