@@ -152,5 +152,4 @@ docs/
 - [Arsitektur](docs/architecture/architecture.md)
 - [Desain API](docs/api/api-design.md)
 - [Aturan turnamen](docs/domain/tournament-rules.md)
-- [Panduan deployment VPS](docs/panduan/deploy-vps.md)
 - [Panduan penggunaan CourtControl](docs/panduan/Panduan-Penggunaan-CourtControl.pdf)

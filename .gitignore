@@ -53,3 +53,8 @@ docs/references/
 
 # PHP dependencies of Deployer (composer install in ops/deployer)
 ops/deployer/vendor/
+
+# Dokumen operasional internal: alamat server, nama login, jalur pemulihan darurat.
+# Repo ini publik, jadi dokumen ini hanya disimpan di komputer pemilik (tidak di-commit).
+docs/panduan/deploy-vps.md
+docs/panduan/deploy-github-actions.md
