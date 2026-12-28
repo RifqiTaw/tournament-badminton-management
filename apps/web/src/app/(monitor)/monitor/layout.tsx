@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { MonitorSkeleton } from "@/components/shells/shell-skeletons";
 
 export const metadata: Metadata = { title: "Monitor lapangan" };
 
@@ -10,5 +11,5 @@ export const viewport: Viewport = { colorScheme: "dark" };
 
 /** A courtside screen: signed in like the court phones, but with no app chrome. */
 export default function MonitorLayout({ children }: { children: ReactNode }) {
-  return <ProtectedRoute>{children}</ProtectedRoute>;
+  return <ProtectedRoute skeleton={<MonitorSkeleton />}>{children}</ProtectedRoute>;
 }
