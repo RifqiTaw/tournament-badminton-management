@@ -183,11 +183,61 @@ a { color: #6ee7b7; }
   border: 0.3vw solid #374151;
 }
 
+/* One of three courts: a full-width third of a 16:9 screen (18.75vw). */
+.strip { height: 18.75vw; border-width: 0 0 0.3vw; }
+.strip .screen { padding: 0.3vw 1.6vw; }
+.strip .header { height: 3.3vw; }
+.strip .header .court { max-width: 30vw; margin-right: 1.6vw; font-size: 2.5vw; overflow: hidden; text-overflow: ellipsis; }
+.strip .header .game, .strip .header .clock { font-size: 2vw; }
+.strip .header .clock { margin: 0 0 0 1.4vw; }
+.strip .header .conn { font-size: 1.1vw; }
+.strip .coming {
+  -webkit-box-flex: 1; -webkit-flex: 1; flex: 1;
+  min-width: 0;
+  margin: 0 1.4vw 0 2vw;
+  font-size: 1.35vw;
+  text-align: right;
+  color: #ffffff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.coming .called, .strip .coming.stale { color: #fcd34d; font-weight: bold; }
+.coming .muted { color: #94a3b8; }
+.coming .team { font-weight: bold; }
+.strip .side { padding: 0 0 0 1vw; border-top-width: 0.15vw; }
+.strip .side + .side { border-bottom: 0; }
+.strip .names { height: 7.2vw; }
+.strip .name { margin: 0.15vw 0 0; font-size: 4.8vw; }
+.strip .club { height: 1.9vw; line-height: 1.9vw; font-size: 1.8vw; }
+.strip .club.trio { font-size: 1.8vw; }
+.strip .games span { width: 7.4vw; height: 6.8vw; line-height: 6.8vw; font-size: 5vw; border-left-width: 0.15vw; }
+.strip .points { min-width: 12vw; height: 6.8vw; line-height: 6.4vw; font-size: 6.4vw; border-width: 0.2vw; }
+
 /*
  * The keep-awake video: playing, but not seen (black on black, two pixels in a corner).
  * Not display:none or zero-sized, which some TVs treat as not playing.
  */
 .awake { position: fixed; right: 0; bottom: 0; width: 2px; height: 2px; opacity: 0.01; pointer-events: none; z-index: 0; }
+
+/* Full screen, and back: in the corner over the footer's empty end, gone while nobody moves. */
+.fullscreen {
+  position: fixed;
+  right: 1vw;
+  bottom: 1vw;
+  z-index: 1;
+  padding: 0.7vw 1.4vw;
+  font-family: inherit;
+  font-size: 1.4vw;
+  font-weight: bold;
+  color: #ffffff;
+  background: #1f2937;
+  border: 0.15vw solid #6b7280;
+  border-radius: 0.7vw;
+  cursor: pointer;
+  -webkit-transition: opacity 0.3s; transition: opacity 0.3s;
+}
+.fullscreen:hover, .fullscreen:focus { background: #047857; border-color: #ffffff; outline: none; }
+.fullscreen.away { opacity: 0; }
 
 /* No focus or tap highlight from the TV's remote or browser on the board. */
 .screen *, .screen *:focus { outline: none; -webkit-tap-highlight-color: rgba(0, 0, 0, 0); }
@@ -363,6 +413,7 @@ html.is-menu #monitor-tv { height: auto; }
 
 /* Phones (the monitor opened from a court phone): screen-width sizes would be unreadable. */
 @media (max-width: 800px) {
+  .fullscreen { right: 8px; bottom: 8px; padding: 8px 12px; font-size: 13px; border-radius: 8px; }
   .menu { padding: 20px 12px 32px; }
   .menu-head { margin-bottom: 18px; }
   .menu-head h1 { font-size: 24px; margin-bottom: 6px; }

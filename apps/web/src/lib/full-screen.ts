@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * The court phone's full screen. `data-fullscreen` on <html> makes room inside the app
+ * Full screen for the court phone and the court monitor. `data-fullscreen` on <html> makes room inside the app
  * (globals.css); the browser's own full screen hides its bars where it can. An iPhone
  * cannot, so there only the app's header and bottom bar make way.
  */

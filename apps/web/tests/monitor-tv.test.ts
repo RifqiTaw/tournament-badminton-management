@@ -326,6 +326,53 @@ describe('TV court monitor', () => {
       expect(cells().map((cell) => [cell.querySelector('.court')!.textContent, cell.style.transform])).toEqual([['Court 2', 'scale(1)']]);
     });
 
+    it('stacks three courts as full-width strips on a wide screen, each with what comes next in its header', async () => {
+      wall({ 'court-1': [summary('m1', 'IN_PROGRESS'), summary('m9', 'READY')], 'court-2': [summary('m2', 'IN_PROGRESS')], 'court-3': [summary('m3', 'IN_PROGRESS')] });
+      for (const id of ['m1', 'm2', 'm3']) routes[`GET /api/v1/scorer/matches/${id}`] = { status: 200, body: { data: detail(id, 'IN_PROGRESS', [game(3, 2)]) } };
+      const size = [window.innerWidth, window.innerHeight];
+      Object.assign(window, { innerWidth: 1920, innerHeight: 1080 });
+      try {
+        load(false);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(cells().map((cell) => [cell.className, cell.style.transform, Math.round(parseFloat(cell.style.top))])).toEqual([['cell strip', 'scale(1)', 0], ['cell strip', 'scale(1)', 33], ['cell strip', 'scale(1)', 67]]);
+        expect(cells().map(points)).toEqual([['3', '2'], ['3', '2'], ['3', '2']]);
+        expect(cells()[0]!.querySelector('.header .coming')!.textContent).toContain('Berikutnya · #1: Andi / Budi vs Candra / Dedi');
+        // A narrower screen keeps the grid.
+        Object.assign(window, { innerWidth: 1000 });
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(cells().map((cell) => cell.className)).toEqual(['cell', 'cell', 'cell']);
+      } finally {
+        Object.assign(window, { innerWidth: size[0], innerHeight: size[1] });
+      }
+    });
+
+    it('enters full screen and leaves it again with the same button, which hides while nobody moves', async () => {
+      const page = document.documentElement;
+      let full: Element | null = null;
+      const turn = (element: Element | null) => () => { full = element; document.dispatchEvent(new Event('fullscreenchange')); return Promise.resolve(); };
+      Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => full });
+      Object.defineProperty(document, 'exitFullscreen', { configurable: true, value: turn(null) });
+      Object.defineProperty(page, 'requestFullscreen', { configurable: true, value: turn(page) });
+      try {
+        load(false);
+        await vi.advanceTimersByTimeAsync(100);
+        const button = document.querySelector<HTMLButtonElement>('button.fullscreen')!;
+        expect(button.textContent).toBe('Layar penuh');
+        button.click();
+        expect([full, button.textContent]).toEqual([page, 'Keluar layar penuh']);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(button.className).toContain('away');
+        document.dispatchEvent(new Event('mousemove'));
+        expect(button.className).not.toContain('away');
+        button.click();
+        expect([full, button.textContent]).toEqual([null, 'Layar penuh']);
+      } finally {
+        Reflect.deleteProperty(document, 'fullscreenElement');
+        Reflect.deleteProperty(document, 'exitFullscreen');
+        Reflect.deleteProperty(page, 'requestFullscreen');
+      }
+    });
+
     it('asks to sign in when there is no session, then shows the court with live points, games, clubs, server and what is next', async () => {
       routes = {
         'POST /api/v1/auth/refresh': { status: 401, body: { error: { message: 'Sesi berakhir' } } },

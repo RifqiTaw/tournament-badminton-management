@@ -10,6 +10,7 @@ import {
   ArrowUpRight,
   LayoutGrid,
   Maximize2,
+  Minimize2,
   MonitorPlay,
 } from "lucide-react";
 import Link from "next/link";
@@ -25,8 +26,9 @@ import { ErrorState, LoadingState } from "@/components/ui/states";
 import { useAdminResource } from "@/hooks/use-admin-resource";
 import { useWaitingScreen } from "@/hooks/use-waiting-screen";
 import { useWakeLock } from "@/hooks/use-wake-lock";
+import { useFullScreen } from "@/lib/full-screen";
 import { savedScorerCourt, scorerApi } from "@/lib/api/scorer";
-import { bestColumns, relayBoard, type BoardScore } from "@/lib/monitor-board";
+import { bestColumns, relayBoard, stacksAsStrips, type BoardScore } from "@/lib/monitor-board";
 import { subscribeLocalScore } from "@/lib/scorer/local-channel";
 
 export type { BoardScore };
@@ -362,8 +364,18 @@ function useElementSize() {
   return [setNode, size] as const;
 }
 
-const fullscreen = () =>
-  void document.documentElement.requestFullscreen?.().catch(() => undefined);
+/** Enters full screen, and leaves it again: the same button both ways. */
+function FullScreenToggle({ labelled = false, className }: { labelled?: boolean; className?: string }) {
+  const { active, toggle } = useFullScreen();
+  const Icon = active ? Minimize2 : Maximize2;
+  const label = active ? "Keluar dari layar penuh" : "Layar penuh";
+  return (
+    <button type="button" aria-label={label} title={label} onClick={toggle} className={className}>
+      <Icon aria-hidden="true" className={labelled ? "size-4" : undefined} />
+      {labelled ? (active ? "Keluar layar penuh" : "Layar penuh") : null}
+    </button>
+  );
+}
 
 export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
   const { api } = useAuth();
@@ -384,7 +396,8 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
     tournament?.courts.filter((court) => visible[court.id] !== false).length ??
     0;
   // Each board keeps its 16:9 shape: split the screen the way that leaves them biggest.
-  const columns = bestColumns(count, gridSize.width, gridSize.height);
+  const strips = stacksAsStrips(count, gridSize.width, gridSize.height);
+  const columns = strips ? 1 : bestColumns(count, gridSize.width, gridSize.height);
   return (
     <main className="tvb-wall">
       <header className="tvb-wall-header flex flex-wrap items-center justify-between">
@@ -409,13 +422,10 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
           <span className="text-xs text-slate-400">
             {count} layar pertandingan
           </span>
-          <button
-            type="button"
-            onClick={fullscreen}
+          <FullScreenToggle
+            labelled
             className="inline-flex items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-sm font-semibold opacity-40 hover:bg-white/10 hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-brand-400"
-          >
-            <Maximize2 aria-hidden="true" className="size-4" /> Layar penuh
-          </button>
+          />
         </div>
       </header>
       {!courts.data ? (
@@ -462,6 +472,7 @@ export function TournamentMonitor({ tournamentId }: { tournamentId: string }) {
                 courtId={court.id}
                 courtLabel={court.name}
                 embedded
+                strip={strips}
                 onVisibility={onVisibility}
               />
             ))}
@@ -481,12 +492,15 @@ export function Scoreboard({
   courtId,
   courtLabel,
   embedded = false,
+  strip = false,
   onVisibility,
 }: {
   tournamentId: string;
   courtId: string;
   courtLabel?: string;
   embedded?: boolean;
+  /** One of three courts stacked over the full width. */
+  strip?: boolean;
   onVisibility?: (id: string, show: boolean) => void;
 }) {
   const monitor = useCourtMonitor(tournamentId, courtId);
@@ -551,9 +565,7 @@ export function Scoreboard({
       >
         Versi TV
       </a>
-      <button type="button" aria-label="Layar penuh" onClick={fullscreen}>
-        <Maximize2 aria-hidden="true" />
-      </button>
+      <FullScreenToggle />
     </>
   );
   const board = (
@@ -565,6 +577,7 @@ export function Scoreboard({
       connection={connection}
       staleMinutes={stale ? Math.round((monitor.now - monitor.lastUpdate!) / 60_000) : null}
       tools={tools}
+      strip={strip}
       waiting={waiting ? <WaitingScreen info={waitingInfo} courtName={courtName} next={next} /> : null}
       className={embedded ? "rounded-sm outline outline-1 outline-slate-800" : undefined}
     />

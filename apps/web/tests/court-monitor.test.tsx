@@ -59,7 +59,7 @@ describe('court monitor', () => {
     realtime.listeners.length = 0;
   });
 
-  it.each([1, 2, 4])('displays %i simultaneous matches and excludes idle courts', async (count) => {
+  it.each([1, 2, 3, 4])('displays %i simultaneous matches and excludes idle courts', async (count) => {
     const courts = Array.from({ length: count + 1 }, (_, index) => ({ id: `court-${index + 1}`, name: `Lapangan ${index + 1}`, status: 'AVAILABLE' as const }));
     const matches = courts.slice(0, count).map((court, index) => ({
       ...liveMatch, id: `match-${index + 1}`, courtId: court.id,
@@ -77,6 +77,8 @@ describe('court monitor', () => {
     }
     expect(screen.queryByRole('region', { name: `Lapangan ${count + 1}` })).not.toBeInTheDocument();
     expect(await screen.findByText(`${count} layar pertandingan`)).toBeInTheDocument();
+    // Three courts stack as strips, so the screen has no hole.
+    expect(screen.getByLabelText('Semua lapangan').querySelectorAll('.tvb-strip')).toHaveLength(count === 3 ? 3 : 0);
   });
 
   it('adds a newly started court to an initially idle tournament monitor', async () => {

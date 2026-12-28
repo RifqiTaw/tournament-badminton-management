@@ -4,7 +4,7 @@ import type { ScorerMatchSummary } from "@tournament/contracts";
 import { Fragment, memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 
 import { MatchClock } from "@/components/match-clock";
-import { activeGame, gameLabel, isTrio, markedSide, type BoardScore, type BoardSide } from "@/lib/monitor-board";
+import { activeGame, gameLabel, isTrio, markedSide, STAGE_RATIO, STRIP_RATIO, type BoardScore, type BoardSide } from "@/lib/monitor-board";
 import { turnLabel } from "@/lib/schedule-slot";
 
 export type BoardConnection = "live" | "device" | "down";
@@ -32,21 +32,21 @@ const timeOf = (iso: string) => new Date(iso).toLocaleTimeString("id-ID", { hour
  * globals.css), where CSS alone would size every cell of the grid from the whole screen.
  * Undefined elsewhere: the style sheet does it.
  */
-function useMeasuredUnit() {
+function useMeasuredUnit(ratio: number) {
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [unit, setUnit] = useState<string>();
   useEffect(() => {
     if (node === null || typeof CSS === "undefined" || CSS.supports?.("width: 1cqw") !== false) return;
     const read = () => {
       const { clientWidth: width, clientHeight: height } = node;
-      if (width > 0 && height > 0) setUnit(`${Math.min(width / 100, height / 50)}px`);
+      if (width > 0 && height > 0) setUnit(`${Math.min(width / 100, height / (ratio * 100))}px`);
     };
     read();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(read);
     observer.observe(node);
     return () => observer.disconnect();
-  }, [node]);
+  }, [node, ratio]);
   return [setNode, unit] as const;
 }
 
@@ -82,6 +82,7 @@ export const TvBoard = memo(function TvBoard({
   staleMinutes,
   tools,
   waiting = null,
+  strip = false,
   className,
 }: {
   courtName: string;
@@ -96,6 +97,8 @@ export const TvBoard = memo(function TvBoard({
   tools?: ReactNode;
   /** Shown with nothing on court, in place of the plain "what comes next" (the logos). */
   waiting?: ReactNode;
+  /** One of three courts stacked over the full width: what comes next moves up into the header. */
+  strip?: boolean;
   className?: string;
 }) {
   const active = score ? activeGame(score.sets) : null;
@@ -104,17 +107,21 @@ export const TvBoard = memo(function TvBoard({
   const segmentPlayers = score?.players ?? null;
   const finished = score?.status === "COMPLETED";
   const idle = waiting !== null && shown === null;
-  const [boardRef, unit] = useMeasuredUnit();
+  const [boardRef, unit] = useMeasuredUnit(strip ? STRIP_RATIO : STAGE_RATIO);
+  const staleText = staleMinutes === null ? null : `Skor terakhir masuk ${staleMinutes} menit lalu · menunggu sinkron dari HP wasit`;
 
   return (
-    <section ref={boardRef} aria-label={courtName} className={`tvb${idle ? " idle" : ""}${className ? ` ${className}` : ""}`}>
+    <section ref={boardRef} aria-label={courtName} className={`tvb${idle ? " idle" : ""}${strip ? " tvb-strip" : ""}${className ? ` ${className}` : ""}`}>
       <div className="tvb-stage" style={unit ? ({ "--u": unit } as CSSProperties) : undefined}>
         <header className="tvb-header">
           {/* The waiting screen names the court itself, large. */}
           <span className="tvb-court">{idle ? null : courtName}</span>
-          <span className="tvb-info" aria-hidden="true" />
+          {strip ? null : <span className="tvb-info" aria-hidden="true" />}
           {shown && score ? <span className="tvb-game">{gameLabel(score)}</span> : null}
           {shown && score ? <MatchClock bare startedAt={score.startedAt} endedAt={score.completedAt} className="tvb-clock" /> : null}
+          {strip ? (
+            <span className="tvb-coming">{staleText ? <span role="status" className="called">{staleText}</span> : <NextLine next={next} />}</span>
+          ) : null}
           <span className={`tvb-conn${connection === "down" ? " bad" : ""}`}>{CONNECTION_LABEL[connection]}</span>
           {tools ? <span className="tvb-tools">{tools}</span> : null}
         </header>
@@ -170,9 +177,9 @@ export const TvBoard = memo(function TvBoard({
                 </div>
               );
             })}
-            {staleMinutes !== null ? (
+            {staleText && !strip ? (
               <p role="status" className="tvb-stale">
-                Skor terakhir masuk {staleMinutes} menit lalu · menunggu sinkron dari HP wasit
+                {staleText}
               </p>
             ) : null}
           </section>
@@ -203,7 +210,7 @@ export const TvBoard = memo(function TvBoard({
           </div>
         )}
 
-        {shown ? (
+        {shown && !strip ? (
           <footer className="tvb-footer">
             <NextLine next={next} />
           </footer>

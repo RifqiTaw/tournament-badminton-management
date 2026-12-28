@@ -97,6 +97,15 @@ export function gameLabel(score: BoardScore): string {
 /** The board's content is about 50u tall for 100u wide; this is its height over its width. */
 export const STAGE_RATIO = 1 / 2;
 
+/** The same for a strip, one of three courts stacked on a wide screen (a third of 16:9). */
+export const STRIP_RATIO = 0.1875;
+
+/**
+ * Three courts on a wide screen stack as full-width strips: a grid of four would leave a
+ * hole, and a strip gives long names twice the room.
+ */
+export const stacksAsStrips = (count: number, width: number, height: number): boolean => count === 3 && width >= height * 1.5;
+
 /**
  * How many columns show `count` boards biggest in an area of this size: each board keeps
  * its wide shape, so the best split is the one that leaves the largest stage per board.

@@ -34,6 +34,8 @@
   var WALL_SAFETY_MS = 30000;
   var WALL_EVERY_MS = 5000;
   var STALE_MS = 60000;
+  // Three courts stack as strips on a screen at least this wide for its height.
+  var STRIPS_FROM_RATIO = 1.5;
   // Staying up all day on a TV. Off unless the address ends in &awake=1: a silent 1 KB
   // video (16x16, 2 frames a second) keeps some TVs from dozing off, but LG's browser
   // can lay a video over the whole screen (black, while the board is still there).
@@ -265,6 +267,7 @@
   function render(node) {
     // The board is exactly one screen and never scrolls; sign-in and the court list may.
     document.documentElement.className = node.className === 'menu' ? 'is-menu' : '';
+    if (fullButton) fullButton.style.display = node.className === 'menu' ? 'none' : '';
     while (root.firstChild) root.removeChild(root.firstChild);
     root.appendChild(node);
   }
@@ -648,22 +651,44 @@
     render(matchScreen(state, model));
   }
 
-  /** One court's match, from its view: the court's name, last score time and failed reads. */
-  function matchScreen(view, model) {
+  /** "Berikutnya · #8: Charlie vs Delta · 16.30": the match after the one on court. */
+  function nextLine(next, className) {
+    var line = el('div', className);
+    if (next) {
+      line.appendChild(el('span', next.calledAt ? 'called' : 'muted', (next.calledAt ? 'Dipanggil' : 'Berikutnya') + (next.matchNumber ? ' · #' + next.matchNumber : '') + ': '));
+      line.appendChild(el('span', 'team', next.context.homeTeam ? next.context.homeTeam.displayName : 'Belum ditentukan'));
+      line.appendChild(el('span', 'muted', ' vs '));
+      line.appendChild(el('span', 'team', next.context.awayTeam ? next.context.awayTeam.displayName : 'Belum ditentukan'));
+      if (whenLabel(next, state.timeZone)) line.appendChild(el('span', 'muted', whenLabel(next, state.timeZone)));
+    } else {
+      line.appendChild(el('span', 'muted', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
+    }
+    return line;
+  }
+
+  /**
+   * One court's match, from its view: the court's name, last score time and failed reads.
+   * A `strip` is a third of the screen: what comes next moves up into its header.
+   */
+  function matchScreen(view, model, strip) {
     var shown = model.shown && asBoard(model.shown);
     var screen = el('div', 'screen');
+    var stale = shown && model.hasScore && shown.status !== 'COMPLETED' && view.lastUpdate && Date.now() - view.lastUpdate > STALE_MS
+      ? 'Skor terakhir masuk ' + Math.round((Date.now() - view.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'
+      : null;
 
     // Header.
     var header = el('div', 'header');
     var courtName = view.courtName || (shown && shown.context.court && shown.context.court.name) || (model.next && model.next.context.court && model.next.context.court.name) || 'Lapangan';
     // The court, big; then only the match clock and the connection.
     header.appendChild(el('span', 'court', courtName));
-    header.appendChild(el('span', 'info'));
+    if (!strip) header.appendChild(el('span', 'info'));
     if (shown && shown.sets) header.appendChild(el('span', 'game', gameLabel(shown)));
     if (shown && shown.startedAt) {
       var end = shown.completedAt ? Date.parse(shown.completedAt) : Date.now() + clockSkew;
       header.appendChild(el('span', 'clock', duration(end - Date.parse(shown.startedAt))));
     }
+    if (strip) header.appendChild(stale ? el('div', 'coming stale', stale) : nextLine(model.next, 'coming'));
     header.appendChild(el('span', view.failures > 0 ? 'conn bad' : 'conn', view.failures > 0 ? 'Gangguan koneksi, mencoba lagi…' : 'Tersambung'));
     screen.appendChild(header);
 
@@ -675,7 +700,6 @@
       // beside the points box. Each side has its own colour (team 1 orange, team 2
       // green); the side that won the last rally has its names and points lit.
       var active = activeGame(shown.sets);
-      var finished = shown.status === 'COMPLETED';
       var marked = markedSide(shown);
       var sides = ['home', 'away'];
       for (var s = 0; s < sides.length; s += 1) {
@@ -712,27 +736,13 @@
         row.appendChild(el('div', 'points', active ? (side === 'home' ? active.homeScore : active.awayScore) : 0));
         board.appendChild(row);
       }
-      if (!finished && view.lastUpdate && Date.now() - view.lastUpdate > STALE_MS) {
-        board.appendChild(el('p', 'stale', 'Skor terakhir masuk ' + Math.round((Date.now() - view.lastUpdate) / 60000) + ' menit lalu · menunggu sinkron dari HP wasit'));
-      }
+      if (stale && !strip) board.appendChild(el('p', 'stale', stale));
     } else {
       board.appendChild(el('p', 'empty', 'Memuat skor…'));
     }
     screen.appendChild(board);
 
-    // Footer.
-    var footer = el('div', 'footer');
-    var next = model.next;
-    if (next) {
-      footer.appendChild(el('span', next.calledAt ? 'called' : 'muted', (next.calledAt ? 'Dipanggil' : 'Berikutnya') + (next.matchNumber ? ' · #' + next.matchNumber : '') + ': '));
-      footer.appendChild(el('span', 'team', next.context.homeTeam ? next.context.homeTeam.displayName : 'Belum ditentukan'));
-      footer.appendChild(el('span', 'muted', ' vs '));
-      footer.appendChild(el('span', 'team', next.context.awayTeam ? next.context.awayTeam.displayName : 'Belum ditentukan'));
-      if (whenLabel(next, state.timeZone)) footer.appendChild(el('span', 'muted', whenLabel(next, state.timeZone)));
-    } else {
-      footer.appendChild(el('span', 'muted', 'Tidak ada pertandingan berikutnya di lapangan ini.'));
-    }
-    screen.appendChild(footer);
+    if (!strip) screen.appendChild(nextLine(model.next, 'footer'));
     return screen;
   }
 
@@ -935,6 +945,7 @@
       drawWaiting(null);
       return;
     }
+    if (playing.length === 3 && window.innerWidth >= window.innerHeight * STRIPS_FROM_RATIO) { drawStrips(playing); return; }
     var columns = Math.ceil(Math.sqrt(playing.length));
     var rows = Math.ceil(playing.length / columns);
     var scale = 1 / Math.max(columns, rows);
@@ -950,6 +961,79 @@
       view.appendChild(cell);
     }
     render(view);
+  }
+
+  /**
+   * Three courts: a grid of four would leave a hole, so each takes a full-width third
+   * instead, where long names have twice the room. A strip is drawn for a 16:9 screen; on a
+   * flatter one (a browser with its bars) it is scaled down and widened to still fill it.
+   */
+  function drawStrips(playing) {
+    var scale = Math.min(1, window.innerHeight / (window.innerWidth * 0.5625));
+    var view = el('div', 'wallview');
+    for (var i = 0; i < playing.length; i += 1) {
+      var strip = el('div', 'cell strip');
+      strip.style.width = 100 / scale + '%';
+      strip.style.top = i * 100 / 3 + '%';
+      strip.style.webkitTransform = 'scale(' + scale + ')';
+      strip.style.transform = 'scale(' + scale + ')';
+      strip.appendChild(matchScreen(playing[i].court, playing[i].model, true));
+      view.appendChild(strip);
+    }
+    render(view);
+  }
+
+  // --------------------------------------------------------- full screen
+  // One button outside the board, which is redrawn every second. It enters full screen and
+  // leaves it again, and hides after a few still seconds so it never covers a match.
+  var FULL_BUTTON_MS = 4000;
+  var fullButton = null;
+  var fullTimer = null;
+
+  /** The browser's own name for one of its full-screen functions or fields; null without. */
+  function vendor(owner, names) {
+    for (var i = 0; i < names.length; i += 1) if (names[i] in owner) return names[i];
+    return null;
+  }
+
+  function isFullScreen() {
+    var field = vendor(document, ['fullscreenElement', 'webkitFullscreenElement', 'webkitCurrentFullScreenElement', 'mozFullScreenElement', 'msFullscreenElement']);
+    return !!(field && document[field]);
+  }
+
+  function toggleFullScreen() {
+    var owner = isFullScreen() ? document : document.documentElement;
+    var name = owner === document
+      ? vendor(owner, ['exitFullscreen', 'webkitExitFullscreen', 'webkitCancelFullScreen', 'mozCancelFullScreen', 'msExitFullscreen'])
+      : vendor(owner, ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen']);
+    try {
+      var answer = name && owner[name]();
+      if (answer && answer['catch']) answer['catch'](function () { /* refused: the button still says what it did */ });
+    } catch (error) { /* refused */ }
+  }
+
+  function showFullButton() {
+    fullButton.className = 'fullscreen';
+    if (fullTimer) clearTimeout(fullTimer);
+    fullTimer = setTimeout(function () { fullButton.className = 'fullscreen away'; }, FULL_BUTTON_MS);
+  }
+
+  function addFullButton() {
+    if (!vendor(document.documentElement, ['requestFullscreen', 'webkitRequestFullscreen', 'webkitRequestFullScreen', 'mozRequestFullScreen', 'msRequestFullscreen'])) return;
+    fullButton = el('button', 'fullscreen', 'Layar penuh');
+    fullButton.type = 'button';
+    fullButton.onclick = function () { toggleFullScreen(); showFullButton(); };
+    var changed = function () {
+      fullButton.firstChild.nodeValue = isFullScreen() ? 'Keluar layar penuh' : 'Layar penuh';
+      showFullButton();
+    };
+    var changes = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'];
+    for (var i = 0; i < changes.length; i += 1) document.addEventListener(changes[i], changed, false);
+    // A mouse, a TV's pointer remote, a finger, or the remote's keys.
+    var signs = ['mousemove', 'touchstart', 'keydown'];
+    for (var j = 0; j < signs.length; j += 1) document.addEventListener(signs[j], showFullButton, false);
+    document.body.appendChild(fullButton);
+    showFullButton();
   }
 
   window.MonitorTv = { asBoard: asBoard, boardModel: boardModel, activeGame: activeGame, sideNames: sideNames, markedSide: markedSide, gameLabel: gameLabel, applyScore: applyScore, duration: duration };
@@ -1046,6 +1130,7 @@
 
   if (window.MONITOR_TV_NO_START) return;
   root = document.getElementById('monitor-tv');
+  if (document.addEventListener) addFullButton();
   keepAwake();
   setInterval(watch, WATCH_EVERY_MS);
   if (document.addEventListener) {

@@ -260,6 +260,26 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
 .tvb-wait-vs { padding: calc(var(--u) * 0.3) 0; font-size: calc(var(--u) * 2.4); line-height: 1.2; color: #a9b8cf; }
 .tvb-wait-empty { font-size: calc(var(--u) * 3); color: #a9b8cf; }
 
+/* One of three courts: a full-width third of a 16:9 screen (18.75u tall). */
+.tvb-strip .tvb-stage { padding: calc(var(--u) * 0.3) calc(var(--u) * 1.6); }
+@supports (width: 1cqw) { .tvb-strip .tvb-stage { --u: min(1cqw, 5.3333cqh); } }
+.tvb-strip .tvb-header { height: calc(var(--u) * 3.3); }
+.tvb-strip .tvb-court { max-width: calc(var(--u) * 30); margin-right: calc(var(--u) * 1.6); overflow: hidden; text-overflow: ellipsis; font-size: calc(var(--u) * 2.5); }
+.tvb-strip .tvb-game, .tvb-strip .tvb-clock { font-size: calc(var(--u) * 2); }
+.tvb-strip .tvb-clock { margin: 0 0 0 calc(var(--u) * 1.4); }
+.tvb-strip .tvb-conn { font-size: calc(var(--u) * 1.1); }
+.tvb-coming { flex: 1; min-width: 0; margin: 0 calc(var(--u) * 1.4) 0 calc(var(--u) * 2); overflow: hidden; text-align: right; text-overflow: ellipsis; font-size: calc(var(--u) * 1.35); color: #fff; }
+.tvb-coming .called { font-weight: 700; color: #fcd34d; }
+.tvb-coming .muted { color: #94a3b8; }
+.tvb-coming .team { font-weight: 700; }
+.tvb-strip .tvb-side { padding: 0 0 0 calc(var(--u) * 1); border-top-width: calc(var(--u) * 0.15); }
+.tvb-strip .tvb-side + .tvb-side { border-bottom: 0; }
+.tvb-strip .tvb-names { height: calc(var(--u) * 7.2); }
+.tvb-strip .tvb-name { margin: calc(var(--u) * 0.15) 0 0; font-size: calc(var(--u) * 4.8); }
+.tvb-strip .tvb-club { height: calc(var(--u) * 1.9); line-height: calc(var(--u) * 1.9); font-size: calc(var(--u) * 1.8); }
+.tvb-strip .tvb-games span { width: calc(var(--u) * 7.4); height: calc(var(--u) * 6.8); line-height: calc(var(--u) * 6.8); font-size: calc(var(--u) * 5); border-left-width: calc(var(--u) * 0.15); }
+.tvb-strip .tvb-points { min-width: calc(var(--u) * 12); height: calc(var(--u) * 6.8); line-height: calc(var(--u) * 6.4); font-size: calc(var(--u) * 6.4); border-width: calc(var(--u) * 0.2); }
+
 .tvb-footer { padding: calc(var(--u) * 0.8) calc(var(--u) * 1.6); font-size: calc(var(--u) * 1.6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: #0a0a0a; }
 .tvb-footer .called { font-weight: 700; color: #fcd34d; }
 .tvb-footer .muted { color: #94a3b8; }
