@@ -6,6 +6,7 @@ import { LiveStatusNotice } from "@/components/realtime/live-status-notice";
 import { ScoreAge } from "@/components/realtime/score-age";
 import { MatchClock } from "@/components/match-clock";
 import { useLiveMatches } from "@/hooks/use-live-matches";
+import { dateFormatter } from "@/lib/date-format";
 import { matchStatusLabel } from "@/lib/labels";
 import { liveScoreFields } from "@/lib/live-score";
 import type { ServiceState } from "@tournament/contracts";
@@ -28,7 +29,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
 import { EmptyState } from "@/components/ui/states";
-import { compareSchedule, turnLabel, type Slotted } from "@/lib/schedule-slot";
+import { sortSchedule, turnLabel, type Slotted } from "@/lib/schedule-slot";
 
 const normalize = (value: string) =>
   value
@@ -36,6 +37,9 @@ const normalize = (value: string) =>
     .replace(/\p{M}/gu, "")
     .toLocaleLowerCase("id-ID")
     .trim();
+
+/** About two screens of matches: what a page shows first, before the rest of a long schedule. */
+const FIRST_MATCHES = 24;
 
 const MATCH_STATUS_STYLE = {
   SCHEDULED: {
@@ -148,7 +152,7 @@ export function PublicMatchFilters({
   });
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))
-      ? new Intl.DateTimeFormat("en-CA", {
+      ? dateFormatter("en-CA", {
           timeZone: timezone,
           year: "numeric",
           month: "2-digit",
@@ -190,6 +194,9 @@ export function PublicMatchFilters({
   const shownStatus = useDeferredValue(status);
   const shownDay = useDeferredValue(day);
   const shownView = useDeferredValue(view);
+  // A long schedule opens on its first matches; the rest follows right after, in the background.
+  const showAll = useDeferredValue(true, false);
+  let room = showAll ? Infinity : FIRST_MATCHES;
   const filtering =
     shownQuery !== query ||
     shownCategory !== category ||
@@ -357,20 +364,23 @@ export function PublicMatchFilters({
           const rows = visible.filter(
             (entry) => dayOf(entry) === key,
           );
-          if (!rows.length) return null;
+          if (!rows.length || room <= 0) return null;
           // A time, or the turn of a match given a day but no time ("Giliran #1").
           const timeLabel = (entry: Slotted) =>
             entry.scheduledAt && Number.isFinite(Date.parse(entry.scheduledAt))
-              ? new Date(entry.scheduledAt).toLocaleTimeString("id-ID", {
+              ? dateFormatter("id-ID", {
                   hour: "2-digit",
                   minute: "2-digit",
                   timeZone: timezone,
-                })
+                }).format(new Date(entry.scheduledAt))
               : (turnLabel(entry) ?? "Belum dijadwalkan");
-          const ordered = [...rows].sort((a, b) => compareSchedule(a, b, timezone));
-          const times = [
-            ...new Set(ordered.map(timeLabel)),
-          ];
+          const slots = new Map<string, typeof rows>();
+          for (const entry of sortSchedule(rows, timezone)) {
+            const time = timeLabel(entry);
+            const slot = slots.get(time);
+            if (slot) slot.push(entry);
+            else slots.set(time, [entry]);
+          }
           return (
             <section key={key} aria-label={dayLabel(key)} className="space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
@@ -382,16 +392,17 @@ export function PublicMatchFilters({
                 </span>
               </div>
               <div className="space-y-7">
-                {times.map((time) => {
-                  const matches = byCourt(ordered.filter(
-                    (entry) => timeLabel(entry) === time,
-                  ));
+                {[...slots].map(([time, slot]) => {
+                  if (room <= 0) return null;
+                  room -= slot.length;
+                  const matches = byCourt(slot);
                   const clock = /^\d/.test(time);
                   return (
                     <section
                       key={time}
                       aria-label={clock ? "Pukul " + time : time}
-                      className="min-w-0 space-y-3"
+                      // Off-screen times cost the browser nothing until they are scrolled to.
+                      className="min-w-0 space-y-3 [contain-intrinsic-size:auto_24rem] [content-visibility:auto]"
                     >
                       <div className="flex items-center gap-3">
                         <h4 className="font-bold text-slate-900">

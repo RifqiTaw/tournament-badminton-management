@@ -123,6 +123,7 @@ Read-only, unauthenticated, and the only surface that should be CDN-cached.
 | `GET` | `/public/tournaments/:slug` | tournament detail, categories, courts, status |
 | `GET` | `/public/tournaments/:slug/categories` | categories with status and progress |
 | `GET` | `/public/tournaments/:slug/schedule` | matches; filters `?date=&courtId=&categoryId=&status=` |
+| `GET` | `/public/tournaments/:slug/teams` | teams of every category at once, same shape as the category's teams below |
 | `GET` | `/public/tournaments/:slug/live` | currently `IN_PROGRESS` matches with live set scores |
 | `GET` | `/public/categories/:categoryId` | category detail with its effective format summary |
 | `GET` | `/public/categories/:categoryId/teams` | teams and their players as frozen at confirmation (name, display name, grade, club, city/country — **no contact or private data**) |

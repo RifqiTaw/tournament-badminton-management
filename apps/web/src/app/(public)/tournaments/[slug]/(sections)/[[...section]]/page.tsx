@@ -1,10 +1,5 @@
-import {
-  resolveTimeZone,
-  type CategoryDetail,
-  type TournamentDetail,
-} from "@tournament/contracts";
+import { resolveTimeZone, type CategoryDetail } from "@tournament/contracts";
 import { notFound, redirect } from "next/navigation";
-import type { ReactNode } from "react";
 
 import { CategoryPicker } from "@/components/public/category-picker";
 import {
@@ -14,35 +9,21 @@ import {
 import {
   CategoryCards,
   PublicMatches,
-  TournamentHero,
-  TournamentNavigation,
   TournamentOverview,
-  type TournamentSection,
 } from "@/components/public/public-views";
-import { RealtimeRefreshBoundary } from "@/components/realtime/realtime-refresh-boundary";
+import type { TournamentSection } from "@/components/public/tournament-navigation";
 import { EmptyState } from "@/components/ui/states";
-import { ApiClientError, type ApiClient } from "@/lib/api/client";
+import type { ApiClient } from "@/lib/api/client";
 import { publicApi } from "@/lib/api/public";
 import { createServerApiClient } from "@/lib/api/server";
 
-export const dynamic = "force-dynamic";
+import { loadTournament, orNotFound } from "../load-tournament";
 
-/**
- * Score cards patch themselves from the browser on every rally (see PublicMatchFilters),
- * so a full server re-render is only needed for slower changes — results, standings, new
- * fixtures — and is kept to one every few seconds to spare the API rate limit.
- */
-const SCHEDULE_REFRESH_GAP_MS = 5000;
+export const dynamic = "force-dynamic";
 
 const SECTIONS: readonly string[] = ["overview", "matches", "standings", "bracket"] satisfies TournamentSection[];
 /** Addresses from before the tabs, which all showed the schedule. */
 const FORMER_SECTIONS = ["categories", "results"];
-
-interface SectionProps {
-  api: ApiClient;
-  tournament: TournamentDetail;
-  categories: CategoryDetail[];
-}
 
 export default async function TournamentPage({
   params,
@@ -58,71 +39,54 @@ export default async function TournamentPage({
   if (!SECTIONS.includes(requested)) notFound();
   const active = requested as TournamentSection;
 
-  const api = createServerApiClient();
-  try {
-    const [tournament, { data: categories }] = await Promise.all([
-      publicApi.tournament(api, slug),
-      publicApi.categories(api, slug),
-    ]);
-    const chosen = categories.find((category) => category.id === categoryId);
-    return (
-      <RealtimeRefreshBoundary
-        subscription={{ scope: "TOURNAMENT", id: tournament.id }}
-        throttleMs={SCHEDULE_REFRESH_GAP_MS}
-      >
-        <TournamentHero tournament={tournament} />
-        <TournamentNavigation slug={slug} active={active} categoryId={chosen?.id} />
-        {await sectionContent(active, { api, tournament, categories }, chosen)}
-      </RealtimeRefreshBoundary>
-    );
-  } catch (error) {
-    if (error instanceof ApiClientError && error.status === 404) notFound();
-    throw error;
-  }
+  return orNotFound(sectionContent(active, slug, categoryId));
 }
 
-function sectionContent(
-  active: TournamentSection,
-  props: SectionProps,
-  chosen: CategoryDetail | undefined,
-): Promise<ReactNode> {
+function sectionContent(active: TournamentSection, slug: string, categoryId: string | string[] | undefined) {
+  const api = createServerApiClient();
   switch (active) {
     case "overview":
-      return overviewContent(props);
+      return overviewContent(api, slug);
     case "matches":
-      return scheduleContent(props);
+      return scheduleContent(api, slug);
     case "standings":
     case "bracket":
-      return categoryContent(active, props, chosen);
+      return categoryContent(api, slug, active, categoryId);
   }
 }
 
-async function overviewContent({ api, tournament, categories }: SectionProps) {
-  const schedule = await publicApi.schedule(api, tournament.slug);
+async function overviewContent(api: ApiClient, slug: string) {
+  const [tournament, { data: categories }, { data: matches }] = await Promise.all([
+    loadTournament(slug),
+    publicApi.categories(api, slug),
+    publicApi.schedule(api, slug),
+  ]);
   return (
     <div className="space-y-8">
-      <TournamentOverview tournament={tournament} categories={categories} matches={schedule.data} />
+      <TournamentOverview tournament={tournament} categories={categories} matches={matches} />
       <section aria-labelledby="kategori-turnamen">
         <h2 id="kategori-turnamen" className="mb-4 text-lg font-bold tracking-tight text-slate-950">
           Kategori
         </h2>
-        <CategoryCards slug={tournament.slug} categories={categories} />
+        <CategoryCards slug={slug} categories={categories} />
       </section>
     </div>
   );
 }
 
-async function scheduleContent({ api, tournament, categories }: SectionProps) {
-  const [schedule, teams] = await Promise.all([
-    publicApi.schedule(api, tournament.slug),
-    Promise.all(categories.map((category) => publicApi.teams(api, category.id))),
+async function scheduleContent(api: ApiClient, slug: string) {
+  const [tournament, { data: categories }, { data: matches }, { data: teams }] = await Promise.all([
+    loadTournament(slug),
+    publicApi.categories(api, slug),
+    publicApi.schedule(api, slug),
+    publicApi.tournamentTeams(api, slug),
   ]);
   return (
     <PublicMatches
-      matches={schedule.data}
-      teams={teams.flatMap((response) => response.data)}
+      matches={matches}
+      teams={teams}
       courts={tournament.courts}
-      slug={tournament.slug}
+      slug={slug}
       timezone={resolveTimeZone(tournament.timezone)}
       categories={categories}
     />
@@ -131,11 +95,16 @@ async function scheduleContent({ api, tournament, categories }: SectionProps) {
 
 /** Standings or bracket: both show one category at a time. */
 async function categoryContent(
+  api: ApiClient,
+  slug: string,
   section: "standings" | "bracket",
-  { api, tournament, categories }: SectionProps,
-  chosen: CategoryDetail | undefined,
+  categoryId: string | string[] | undefined,
 ) {
-  const category = chosen ?? defaultCategory(section, categories);
+  const [tournament, { data: categories }] = await Promise.all([
+    loadTournament(slug),
+    publicApi.categories(api, slug),
+  ]);
+  const category = categories.find(({ id }) => id === categoryId) ?? defaultCategory(section, categories);
   if (!category)
     return (
       <EmptyState title="Belum ada kategori" description="Kategori pertandingan belum dipublikasikan." />
@@ -146,7 +115,7 @@ async function categoryContent(
       <CategoryPicker
         categories={categories}
         selectedId={category.id}
-        basePath={`/tournaments/${tournament.slug}/${section}`}
+        basePath={`/tournaments/${slug}/${section}`}
       />
       {section === "standings" ? (
         <CategoryStandingsSection api={api} category={category} teams={teams} />
@@ -156,7 +125,7 @@ async function categoryContent(
           category={category}
           teams={teams}
           courts={tournament.courts}
-          slug={tournament.slug}
+          slug={slug}
           timezone={resolveTimeZone(tournament.timezone)}
         />
       )}

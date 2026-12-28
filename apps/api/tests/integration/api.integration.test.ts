@@ -265,6 +265,24 @@ describe('authentication and authorization', () => {
     expect(response.body.data).toEqual([expect.objectContaining({ id: stageId, name: 'Groups', type: 'GROUP' })]);
     expect(response.body.data[0]).not.toHaveProperty('configSnapshot');
   });
+
+  it('serves the teams of every category of a published tournament at once, without private data', async () => {
+    const community = await seedCommunity();
+    const tournamentId = randomUUID();
+    const categoryIds = [randomUUID(), randomUUID()];
+    await connection.db.insert(tournaments).values({ id: tournamentId, communityId: community.id, slug: 'public-teams-test', name: 'Public Teams Test', drawSeed: 1, publishedAt: new Date().toISOString() });
+    for (const [index, categoryId] of categoryIds.entries()) {
+      await connection.db.insert(tournamentCategories).values({ id: categoryId, tournamentId, name: `Singles ${index}`, code: `S${index}`, discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', displayOrder: index });
+      await connection.db.insert(tournamentConfigurations).values({ id: randomUUID(), tournamentId, categoryId, ...DEFAULT_EXAMPLE_CONFIGURATION });
+      await connection.db.insert(teams).values({ id: randomUUID(), categoryId, displayName: `Team ${index}` });
+    }
+
+    const response = await request(app).get('/api/v1/public/tournaments/public-teams-test/teams').expect(200);
+    expect(response.body.data.map((team: { categoryId: string; displayName: string }) => [team.categoryId, team.displayName])).toEqual([[categoryIds[0], 'Team 0'], [categoryIds[1], 'Team 1']]);
+    expect(response.body.data[0]).not.toHaveProperty('registrationId');
+    await connection.db.update(tournaments).set({ publishedAt: null }).where(eq(tournaments.id, tournamentId));
+    await request(app).get('/api/v1/public/tournaments/public-teams-test/teams').expect(404);
+  });
 });
 
 describe('admin application workflows', () => {

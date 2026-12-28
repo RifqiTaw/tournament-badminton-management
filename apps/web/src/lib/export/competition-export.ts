@@ -1,5 +1,6 @@
 import type { BracketSlot, BracketView, MatchSummary, StandingsTable } from "@tournament/contracts";
 
+import { dateFormatter } from "@/lib/date-format";
 import { matchStatusLabel, qualificationStatusLabel } from "@/lib/labels";
 import { scoreOf } from "@/lib/team-tie";
 
@@ -22,7 +23,7 @@ export const teamName = (names: Names, teamId: string | null, empty = "Belum dit
 
 function parts(iso: string, timeZone: string) {
   const values = Object.fromEntries(
-    new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    dateFormatter("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
       .formatToParts(new Date(iso))
       .map((part) => [part.type, part.value]),
   );
@@ -37,7 +38,7 @@ export const timeOf = (iso: string, timeZone: string): string => parts(iso, time
 
 /** "Sabtu, 21 November 2026" for a `YYYY-MM-DD` key. */
 export function longDay(dayKey: string): string {
-  return new Date(`${dayKey}T00:00:00Z`).toLocaleDateString("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  return dateFormatter("id-ID", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${dayKey}T00:00:00Z`));
 }
 
 /** WIB / WITA / WIT for the Indonesian zones, the IANA name otherwise. */

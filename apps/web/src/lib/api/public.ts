@@ -32,6 +32,8 @@ export const publicApi = {
   categories: (client: ApiClient, slug: string) => client.collection(apiEndpoints.public.categories(slug), categoryDetailSchema),
   schedule: (client: ApiClient, slug: string) => client.collection(apiEndpoints.public.schedule(slug), matchSummarySchema),
   category: async (client: ApiClient, id: string) => (await client.request(apiEndpoints.public.category(id), categoryDetailSchema)).data,
+  /** The teams of every category at once, for a page about the whole tournament. */
+  tournamentTeams: (client: ApiClient, slug: string) => client.collection(apiEndpoints.public.tournamentTeams(slug), teamSchema),
   teams: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryTeams(id), teamSchema),
   stages: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryStages(id), stageSchema),
   groups: (client: ApiClient, id: string) => client.collection(apiEndpoints.public.categoryGroups(id), groupSchema),

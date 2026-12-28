@@ -48,6 +48,11 @@ export function publicRoutes(
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
     collection(response, await publicLive.redact(tournament.id, await matchService.list({ tournamentId: tournament.id, ...request.query })));
   });
+  router.get('/tournaments/:slug/teams', validate('params', slugParams), async (request, response) => {
+    const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
+    const categories = await tournaments.listCategories(tournament.id);
+    collection(response, (await Promise.all(categories.map((category) => registrations.listTeams(category.id, false)))).flat());
+  });
   router.get('/tournaments/:slug/live', validate('params', slugParams), publicLive.gateTournamentLive, async (request, response) => {
     const tournament = await tournaments.getTournamentBySlug(String(request.params.slug));
     collection(response, await matchService.liveDetails(tournament.id));

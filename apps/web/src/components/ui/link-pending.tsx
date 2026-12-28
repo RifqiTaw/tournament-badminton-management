@@ -15,7 +15,8 @@ export function LinkPending({ label = "Membuka…" }: { label?: string }) {
     <span
       role="status"
       aria-label={label}
-      className="absolute inset-0 z-10 grid cursor-wait place-items-center bg-white/70 backdrop-blur-[1px]"
+      // Fades in after a moment: a page that opens at once should not flash a spinner.
+      className="absolute inset-0 z-10 grid cursor-wait place-items-center bg-white/70 backdrop-blur-[1px] animate-[fade-in_0.15s_ease-out_0.15s_backwards]"
       onClick={(event) => {
         event.preventDefault();
         event.stopPropagation();

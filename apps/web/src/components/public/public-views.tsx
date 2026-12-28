@@ -67,7 +67,7 @@ import {
 } from "@/lib/team-tie";
 import { hasCardScore, liveScoreFields } from "@/lib/live-score";
 import { longDay } from "@/lib/export/competition-export";
-import { compareSchedule, turnLabel } from "@/lib/schedule-slot";
+import { sortSchedule, turnLabel } from "@/lib/schedule-slot";
 
 /** "Sabtu, 12 Desember 2026 · Giliran #1" for a match given a day but no time. */
 function scheduleWithoutTime(match: { scheduledAt?: string | null; scheduledDay?: string | null; turn?: number | null }): string {
@@ -362,34 +362,6 @@ export function TournamentHero({
         ) : null}
       </div>
     </header>
-  );
-}
-
-export type TournamentSection = "overview" | "matches" | "standings" | "bracket";
-
-export function TournamentNavigation({
-  slug,
-  active,
-  categoryId,
-}: {
-  slug: string;
-  active: TournamentSection;
-  /** The category being looked at, kept when switching between standings and bracket. */
-  categoryId?: string | undefined;
-}) {
-  const root = `/tournaments/${slug}`;
-  const query = categoryId ? `?category=${categoryId}` : "";
-  return (
-    <SectionTabs
-      label="Bagian turnamen"
-      active={active}
-      tabs={[
-        { key: "overview", label: "Ringkasan", href: `${root}/overview`, icon: ClipboardList },
-        { key: "matches", label: "Jadwal", href: root, icon: CalendarDays },
-        { key: "standings", label: "Klasemen", href: `${root}/standings${query}`, icon: Medal },
-        { key: "bracket", label: "Bagan", href: `${root}/bracket${query}`, icon: Trophy },
-      ]}
-    />
   );
 }
 
@@ -1274,17 +1246,16 @@ export function PublicMatches({
       ].join(" "),
     ]),
   );
-  const visible = matches
-    .filter(
+  const visible = sortSchedule(
+    matches.filter(
       (match) =>
         mode === "all" ||
         (mode === "completed"
           ? match.status === "COMPLETED"
           : match.status !== "COMPLETED" && match.status !== "CANCELLED"),
-    )
-    .map((match, index) => ({ match, index }))
-    .sort((a, b) => compareSchedule(a.match, b.match, timezone) || a.index - b.index)
-    .map(({ match }) => match);
+    ),
+    timezone,
+  );
   if (visible.length === 0)
     return (
       <EmptyState

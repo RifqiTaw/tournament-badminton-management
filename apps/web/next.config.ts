@@ -7,6 +7,11 @@ const nextConfig: NextConfig = {
   // Development only: lets a phone or TV on the same Wi-Fi open the dev server.
   allowedDevOrigins: ['192.168.*.*'],
   transpilePackages: ['@tournament/contracts'],
+  experimental: {
+    // Going back to a page seen moments ago (a tournament's tabs) shows it at once. A
+    // realtime change refreshes the open page, which also empties this memory.
+    staleTimes: { dynamic: 30 },
+  },
   async headers() {
     return [
       {

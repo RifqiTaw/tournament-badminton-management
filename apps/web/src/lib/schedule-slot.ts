@@ -34,8 +34,20 @@ export function dayTurnText(match: Slotted): string | null {
 
 /** Order of play: by day, then the timed matches by time, then the turns; no day last. */
 export function compareSchedule(a: Slotted, b: Slotted, timeZone: string): number {
-  const dayA = playDay(a, timeZone) ?? "~";
-  const dayB = playDay(b, timeZone) ?? "~";
+  return compareSlots(a, playDay(a, timeZone), b, playDay(b, timeZone));
+}
+
+/** The same as sorting with `compareSchedule`, but works out each match's day only once. */
+export function sortSchedule<T extends Slotted>(matches: readonly T[], timeZone: string): T[] {
+  return matches
+    .map((match) => ({ match, day: playDay(match, timeZone) }))
+    .sort((a, b) => compareSlots(a.match, a.day, b.match, b.day))
+    .map(({ match }) => match);
+}
+
+function compareSlots(a: Slotted, playedA: string | null, b: Slotted, playedB: string | null): number {
+  const dayA = playedA ?? "~";
+  const dayB = playedB ?? "~";
   if (dayA !== dayB) return dayA < dayB ? -1 : 1;
   if (a.scheduledAt && b.scheduledAt) return a.scheduledAt.localeCompare(b.scheduledAt);
   if (a.scheduledAt) return -1;

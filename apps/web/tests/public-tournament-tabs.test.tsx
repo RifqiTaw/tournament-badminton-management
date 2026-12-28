@@ -1,17 +1,22 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BracketTree, type BracketTreeMatch } from '@/components/public/bracket-tree';
 import { CategoryPicker } from '@/components/public/category-picker';
-import { TournamentNavigation } from '@/components/public/public-views';
+import { TournamentNavigation } from '@/components/public/tournament-navigation';
 import { SquadPlayers } from '@/components/public/squad-players';
+
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/tournaments/city-open/standings',
+  useSearchParams: () => new URLSearchParams('category=category-1'),
+}));
 
 const side = (name: string) => ({ name, isKnown: true, seed: null, isWinner: false, score: null, scoreLabel: null });
 const match = (id: string, home: string, away: string): BracketTreeMatch => ({ id, href: null, isLive: false, caption: 'Belum dijadwalkan', home: side(home), away: side(away) });
 
 describe('public tournament tabs', () => {
   it('links every section and keeps the chosen category between standings and bracket', () => {
-    render(<TournamentNavigation slug="city-open" active="standings" categoryId="category-1" />);
+    render(<TournamentNavigation slug="city-open" />);
     expect(screen.getByRole('link', { name: 'Ringkasan' })).toHaveAttribute('href', '/tournaments/city-open/overview');
     expect(screen.getByRole('link', { name: 'Jadwal' })).toHaveAttribute('href', '/tournaments/city-open');
     expect(screen.getByRole('link', { name: 'Klasemen' })).toHaveAttribute('aria-current', 'page');

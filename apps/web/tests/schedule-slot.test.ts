@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { compareSchedule, playDay, turnLabel } from '@/lib/schedule-slot';
+import { compareSchedule, sortSchedule, playDay, turnLabel } from '@/lib/schedule-slot';
 
 const WITA = 'Asia/Makassar';
 
@@ -22,5 +22,6 @@ describe('a match given a day but no time', () => {
   it('comes after the timed matches of its day, in turn order, and before the next day', () => {
     const order = [none, nextDay, turn2, dayOnly, turn1, timed].sort((a, b) => compareSchedule(a, b, WITA));
     expect(order).toEqual([timed, turn1, turn2, dayOnly, nextDay, none]);
+    expect(sortSchedule([none, nextDay, turn2, dayOnly, turn1, timed], WITA)).toEqual(order);
   });
 });

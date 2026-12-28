@@ -1,5 +1,5 @@
 import type { AdminTeam, BracketSlot, BracketView, Court, MatchSummary, StandingsTable } from '@tournament/contracts';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { BracketPrint, bracketBlocks } from '@/components/print/bracket-print';
@@ -269,7 +269,7 @@ describe('print pages', () => {
     renderAsAdmin(<BracketPrint categoryId={category.id} />);
 
     expect((await screen.findAllByRole('heading', { name: 'Bagan Open Singles' })).length).toBeGreaterThan(0);
-    expect(document.title).toBe('Bagan Open Singles - City Open');
+    await waitFor(() => expect(document.title).toBe('Bagan Open Singles - City Open'));
     expect(screen.getAllByText('21 21')).toHaveLength(1);
     expect(screen.getAllByText('Juara 3 bersama', { selector: 'td' })).toHaveLength(2);
 
