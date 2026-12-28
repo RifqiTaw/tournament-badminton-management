@@ -36,6 +36,7 @@ import Link from "next/link";
 import { PublicMatchFilters } from "@/components/public/public-match-filters";
 import { CourtLines, Shuttlecock } from "@/components/public/court-art";
 import { Badge } from "@/components/ui/badge";
+import { LinkPending } from "@/components/ui/link-pending";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -258,7 +259,7 @@ function TournamentCard({
     <Link
       href={`/tournaments/${tournament.slug}`}
       aria-label={`Lihat turnamen ${tournament.name}`}
-      className="group flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-brand-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+      className="group relative flex flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-xl hover:shadow-brand-900/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
     >
       <div
         className={`relative h-40 overflow-hidden bg-gradient-to-br ${gradient}`}
@@ -315,6 +316,7 @@ function TournamentCard({
           </span>
         </div>
       </div>
+      <LinkPending />
     </Link>
   );
 }
