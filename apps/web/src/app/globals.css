@@ -137,6 +137,9 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
  * pair, `.bk-in` the stub into the next match, `.bk-out` a straight run-on.
  */
 .bk { --bk-gap: 18px; display: flex; align-items: stretch; height: 160mm; font-size: 11px; line-height: 1.25; }
+/* On a web page: as tall as its matches, columns wide enough to read, quieter lines. */
+.bk-screen { --bk-gap: 32px; --bk-line: #cbd5e1; height: auto; font-size: inherit; line-height: inherit; }
+.bk-screen .bk-col { flex: 1 0 14.5rem; max-width: 24rem; }
 .bk-normal { font-size: 9.5px; }
 .bk-dense { --bk-gap: 12px; font-size: 7.5px; line-height: 1.15; }
 .bk-col { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; }
@@ -145,10 +148,10 @@ label:has(> input[type="radio"]:not(:disabled)) { cursor: pointer; }
 .bk-round { margin-bottom: 4px; border-bottom: 1px solid #0f172a; padding-bottom: 2px; text-align: center; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 .bk-body { display: flex; flex: 1; flex-direction: column; }
 .bk-pair { position: relative; display: flex; flex: 1; flex-direction: column; }
-.bk-join::after { content: ""; position: absolute; top: 25%; bottom: 25%; right: calc(var(--bk-gap) / -2); width: calc(var(--bk-gap) / 2); border: 1px solid #475569; border-left: 0; }
+.bk-join::after { content: ""; position: absolute; top: 25%; bottom: 25%; right: calc(var(--bk-gap) / -2); width: calc(var(--bk-gap) / 2); border: 1px solid var(--bk-line, #475569); border-left: 0; }
 .bk-cell { display: flex; flex: 1; align-items: center; }
 .bk-box { position: relative; width: 100%; border: 1px solid #64748b; border-radius: 3px; background: #fff; }
-.bk-in::before { content: ""; position: absolute; top: 50%; left: calc(var(--bk-gap) / -2 - 1px); width: calc(var(--bk-gap) / 2); border-top: 1px solid #475569; }
+.bk-in::before { content: ""; position: absolute; top: 50%; left: calc(var(--bk-gap) / -2 - 1px); width: calc(var(--bk-gap) / 2); border-top: 1px solid var(--bk-line, #475569); }
 .bk-out::after { content: ""; position: absolute; top: 50%; right: calc(var(--bk-gap) * -1 - 1px); width: var(--bk-gap); border-top: 1px solid #475569; }
 .bk-side { display: flex; align-items: center; gap: 4px; padding: 2px 4px; }
 .bk-side + .bk-side { border-top: 1px solid #cbd5e1; }

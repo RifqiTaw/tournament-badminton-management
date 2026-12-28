@@ -190,6 +190,19 @@ export function matchAt(view: BracketView, first: BracketSlot): MatchSummary | u
   return view.matches.find((match) => match.bracketSlotId === first.id);
 }
 
+/** One side's game points ("21 18 21"), rubbers for a tie, points for a relay. */
+export function sideScores(match: MatchSummary | undefined, side: "home" | "away"): string {
+  if (!match || (match.status !== "COMPLETED" && match.status !== "IN_PROGRESS")) return "";
+  if (match.relay) return String(side === "home" ? match.relay.homeScore : match.relay.awayScore);
+  if (match.kind === "TIE") return String(side === "home" ? match.homeRubbersWon : match.awayRubbersWon);
+  return (match.sets ?? [])
+    .slice()
+    .sort((a, b) => a.setNumber - b.setNumber)
+    .filter((set) => set.homeScore > 0 || set.awayScore > 0)
+    .map((set) => (side === "home" ? set.homeScore : set.awayScore))
+    .join(" ");
+}
+
 const loserOf = (match: MatchSummary | undefined): string | null => {
   if (!match?.winnerTeamId) return null;
   return match.winnerTeamId === match.homeTeamId ? match.awayTeamId : match.homeTeamId;

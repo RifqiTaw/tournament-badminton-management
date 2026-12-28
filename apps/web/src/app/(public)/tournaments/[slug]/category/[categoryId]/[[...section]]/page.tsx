@@ -3,12 +3,15 @@ import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 
 import {
-  BracketView,
+  CategoryBracketSection,
+  CategoryStandingsSection,
+  ImportedScheduleNote,
+} from "@/components/public/category-sections";
+import {
   CategoryHeader,
   CategoryOverview,
   GroupsView,
   PublicMatches,
-  StandingsView,
 } from "@/components/public/public-views";
 import { RealtimeRefreshBoundary } from "@/components/realtime/realtime-refresh-boundary";
 import { ApiClientError } from "@/lib/api/client";
@@ -48,14 +51,8 @@ export default async function CategoryPage({
     if (category.tournamentId !== tournament.id) notFound();
     const teams = teamResponse.data;
     let content: ReactNode;
-    if (category.scheduleSource === "IMPORT" && ["groups", "standings", "bracket"].includes(active)) {
-      // Groups, standings and bracket of an imported (PBSI) schedule are published by the organiser.
-      content = (
-        <p className="rounded-2xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-600">
-          Grup, klasemen, dan bagan kategori ini diumumkan panitia dari sistem PBSI (Tournament Planner). Di sini Anda
-          bisa mengikuti jadwal dan skor langsung setiap pertandingan.
-        </p>
-      );
+    if (category.scheduleSource === "IMPORT" && active === "groups") {
+      content = <ImportedScheduleNote />;
     } else if (active === "groups") {
       const [groups, matches] = await Promise.all([
         publicApi.groups(api, categoryId),
@@ -70,13 +67,7 @@ export default async function CategoryPage({
         />
       );
     } else if (active === "standings") {
-      content = (
-        <StandingsView
-          standings={await publicApi.standings(api, categoryId)}
-          teams={teams}
-          relay={category.teamMatchFormat === "RELAY"}
-        />
-      );
+      content = <CategoryStandingsSection api={api} category={category} teams={teams} />;
     } else if (active === "matches") {
       const matches = await publicApi.matches(api, categoryId);
       content = (
@@ -90,14 +81,16 @@ export default async function CategoryPage({
         />
       );
     } else if (active === "bracket") {
-      let bracket = null;
-      try {
-        bracket = await publicApi.bracket(api, categoryId);
-      } catch (error) {
-        if (!(error instanceof ApiClientError && error.status === 404))
-          throw error;
-      }
-      content = <BracketView view={bracket} teams={teams} slug={slug} />;
+      content = (
+        <CategoryBracketSection
+          api={api}
+          category={category}
+          teams={teams}
+          courts={tournament.courts}
+          slug={slug}
+          timezone={resolveTimeZone(tournament.timezone)}
+        />
+      );
     } else {
       const stages = await publicApi.stages(api, categoryId);
       content = (

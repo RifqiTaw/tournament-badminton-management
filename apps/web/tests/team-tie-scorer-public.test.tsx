@@ -2,7 +2,8 @@ import type { BracketView as BracketViewData, CategoryDetail, MatchDetail, Match
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BracketView, MatchDetailView, PublicMatches, TeamCards } from '@/components/public/public-views';
+import { BracketView } from '@/components/public/bracket-view';
+import { MatchDetailView, PublicMatches, TeamCards } from '@/components/public/public-views';
 import { CourtQueueView } from '@/components/scorer/court-queue-view';
 import { ScorerMatchView } from '@/components/scorer/scorer-match-view';
 import { scorerApi } from '@/lib/api/scorer';
@@ -248,6 +249,6 @@ describe('public TEAM NORMAL tie', () => {
     expect(screen.getByText('Beregu · skor partai')).toBeInTheDocument();
     expect(screen.getByLabelText('Alpha: 2 partai')).toHaveTextContent('2');
     expect(screen.getByLabelText('Bravo: 1 partai')).toHaveTextContent('1');
-    expect(screen.getByRole('link', { name: 'Lihat pertandingan' })).toHaveAttribute('href', '/tournaments/city-open/matches/tie-1');
+    expect(screen.getByRole('link', { name: 'Lihat pertandingan Alpha vs Bravo' })).toHaveAttribute('href', '/tournaments/city-open/matches/tie-1');
   });
 });

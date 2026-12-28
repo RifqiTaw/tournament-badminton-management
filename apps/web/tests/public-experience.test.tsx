@@ -2,7 +2,8 @@ import type { BracketView as BracketViewData, CategoryDetail, CategoryStandings,
 import { fireEvent, screen } from '@testing-library/react';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
-import { BracketView, CategoryCards, CategoryHeader, CategoryOverview, GroupsView, MatchDetailView, PublicMatches, StandingsView, TournamentList, TournamentOverview } from '@/components/public/public-views';
+import { BracketView } from '@/components/public/bracket-view';
+import { CategoryCards, CategoryHeader, CategoryOverview, GroupsView, MatchDetailView, PublicMatches, StandingsView, TournamentList, TournamentOverview } from '@/components/public/public-views';
 import { ErrorState, LoadingState } from '@/components/ui/states';
 
 import { renderWithProviders as render } from './scorer-support';
@@ -342,14 +343,15 @@ describe('public tournament experience', () => {
     render(<BracketView view={view} teams={teams} slug={tournament.slug} />);
     expect(screen.getAllByText('Juara').length).toBeGreaterThan(0);
     expect(screen.getByText('Bye')).toBeInTheDocument();
-    expect(screen.getAllByText('Maju ke babak 2 · posisi 1')).toHaveLength(2);
+    expect(screen.getByRole('heading', { name: 'Final' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Lihat pertandingan Alpha vs Bye' })).toBeInTheDocument();
   });
 
   it('renders a third-place bracket section when supplied by the API', () => {
-    const view: BracketViewData = { categoryId: category.id, championTeamId: null, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 4, roundCount: 2, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: true, rounds: [{ roundNumber: 2, name: 'Perebutan Juara 3', section: 'THIRD_PLACE', slotCount: 2, hasMatches: true }], slots: [{ id: 'tp-1', roundNumber: 2, slotIndex: 1, section: 'THIRD_PLACE', teamId: 'team-a', sourceType: 'LOSER_OF', sourceRef: null, feedsIntoSlotId: null, isBye: false, seedNumber: null }] }, matches: [] };
+    const view: BracketViewData = { categoryId: category.id, championTeamId: null, bracket: { id: 'bracket-1', stageId: 'stage-2', size: 4, roundCount: 2, seedingStrategy: 'CROSS_GROUP', thirdPlaceMatch: true, rounds: [{ roundNumber: 2, name: 'Perebutan Juara 3', section: 'THIRD_PLACE', slotCount: 2, hasMatches: true }], slots: [{ id: 'tp-1', roundNumber: 2, slotIndex: 1, section: 'THIRD_PLACE', teamId: 'team-a', sourceType: 'LOSER_OF', sourceRef: null, feedsIntoSlotId: null, isBye: false, seedNumber: null }, { id: 'tp-2', roundNumber: 2, slotIndex: 2, section: 'THIRD_PLACE', teamId: null, sourceType: 'LOSER_OF', sourceRef: null, feedsIntoSlotId: null, isBye: false, seedNumber: null }] }, matches: [] };
     render(<BracketView view={view} teams={teams} slug={tournament.slug} />);
     expect(screen.getByRole('heading', { name: 'Perebutan juara 3' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Perebutan Juara 3' })).toBeInTheDocument();
+    expect(screen.getByText('Menunggu peserta')).toBeInTheDocument();
   });
 
   it('renders loading, error, and bracket-empty states', () => {

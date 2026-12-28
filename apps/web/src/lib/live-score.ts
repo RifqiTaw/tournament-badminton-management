@@ -10,11 +10,21 @@ export interface LiveScoreFields {
   sets: { home: number; away: number; live: boolean }[];
   serviceState: ServiceState | null;
   winner: 'home' | 'away' | null;
+  /** Ids of the players in the relay segment being played; empty otherwise. */
+  onCourt: string[];
   /** When the score last changed on the server. */
   updatedAt: string | null;
   /** The match clock: when the match started, and when it finished. */
   startedAt: string | null;
   completedAt: string | null;
+}
+
+/** Both sides' players in the relay segment being played now. */
+function relayPlayersOnCourt(match: MatchSummary): string[] {
+  if (match.status !== 'IN_PROGRESS' || !match.relay) return [];
+  const { activeSegment, state } = match.relay;
+  const segment = state.segments.find((item) => item.segmentNumber === activeSegment);
+  return segment ? [...segment.homeLineup, ...segment.awayLineup] : [];
 }
 
 /** List cards print a score once there is one: results, and every match while it is live. */
@@ -36,6 +46,7 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
         ? []
         : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
     serviceState: match.status === 'IN_PROGRESS' ? match.sets?.find((set) => set.status === 'IN_PROGRESS')?.serviceState ?? null : null,
+    onCourt: relayPlayersOnCourt(match),
     updatedAt: match.updatedAt ?? null,
     startedAt: match.startedAt ?? null,
     completedAt: match.completedAt ?? null,

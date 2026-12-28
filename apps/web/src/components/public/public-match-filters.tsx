@@ -10,6 +10,7 @@ import { matchStatusLabel } from "@/lib/labels";
 import { liveScoreFields } from "@/lib/live-score";
 import type { ServiceState } from "@tournament/contracts";
 import { Shuttlecock } from "@/components/public/court-art";
+import { SquadPlayers, type SquadPlayer } from "@/components/public/squad-players";
 import {
   Activity,
   CalendarClock,
@@ -106,6 +107,10 @@ export function PublicMatchFilters({
     round?: string;
     homePlayers?: { name: string; club: string | null }[];
     awayPlayers?: { name: string; club: string | null }[];
+    /** A squad's players, shown under its name. */
+    homeSquad?: SquadPlayer[];
+    awaySquad?: SquadPlayer[];
+    onCourt?: string[];
     winner?: "home" | "away" | null;
     /** Points per game, in order; `live` marks the game being played now. */
     sets?: { home: number; away: number; live: boolean }[];
@@ -426,9 +431,15 @@ export function PublicMatchFilters({
                                     </div>
                                   ))
                                 ) : (
-                                  <p className="break-words text-sm font-medium">
-                                    {side === "home" ? entry.home : entry.away}
-                                  </p>
+                                  <>
+                                    <p className="break-words text-sm font-semibold">
+                                      {side === "home" ? entry.home : entry.away}
+                                    </p>
+                                    <SquadPlayers
+                                      players={(side === "home" ? entry.homeSquad : entry.awaySquad) ?? []}
+                                      onCourt={entry.onCourt ?? []}
+                                    />
+                                  </>
                                 )}
                               </div>
                             );
