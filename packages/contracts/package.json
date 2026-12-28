@@ -29,5 +29,10 @@
   "devDependencies": {
     "@tournament/domain": "*"
   },
-  "sideEffects": false
+  "sideEffects": [
+    "./dist/index.js",
+    "./dist/common/locale.js",
+    "./src/index.ts",
+    "./src/common/locale.ts"
+  ]
 }
