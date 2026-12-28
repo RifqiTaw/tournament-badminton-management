@@ -10,6 +10,7 @@ import {
   playerStewardships,
   registrations,
   teamMembers,
+  teamRosterMembers,
   teams,
   tournamentCategories,
   tournaments,
@@ -19,7 +20,7 @@ import { and, count, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ApplicationContext, Principal } from '../context.js';
 import { fail } from '../errors.js';
 import { loadSharedIdentities, snapshotOf } from '../player-directory-service.js';
-import type { RegistrationService } from '../registration-service.js';
+import { squadSizeProblem, type RegistrationService } from '../registration-service.js';
 import { readSpreadsheet } from '../schedule-import/spreadsheet.js';
 import { SpreadsheetReadError } from '../schedule-import/xlsx-reader.js';
 import { getMembershipRole } from '../tenant-access.js';
@@ -41,7 +42,10 @@ class DryRun extends Error {
 
 /** The link that finds a player again without a member id: name and club as written. */
 const nameKey = (player: DrawingPlayer) => `nama:${normaliseName(player.name)}|${normaliseName(player.club ?? '')}`.slice(0, 400);
-const entryLabel = (entry: DrawingEntry) => entry.players.map((player) => player.name).join(' / ');
+const entryLabel = (entry: DrawingEntry) => entry.squadName ?? entry.players.map((player) => player.name).join(' / ');
+/** The category a sheet goes into: by code, else by name. */
+const categoryFor = <T extends { code: string; name: string }>(rows: readonly T[], code: string): T | undefined =>
+  rows.find((row) => row.code === code) ?? rows.find((row) => normaliseName(row.name) === normaliseName(code));
 const kind = (discipline: string) => (discipline === 'DOUBLES' ? 'ganda' : 'tunggal');
 
 function chunks<T>(rows: readonly T[]): T[][] {
@@ -63,7 +67,8 @@ function clubNameOf(entry: DrawingEntry): string | null {
  * Imports a draw's participants (PBSI's per-event sheets): each sheet's code becomes a
  * category (made when missing), each player a global player (found again by PBSI member
  * id, or by name and club when the file has none), each entry a confirmed team with its
- * seed. Nothing already in the tournament is removed: entries missing from the file, or
+ * seed. A sheet whose category is a team event (beregu) lists squads instead: each No. is
+ * one, named after its Club, with every player under it as a member. Nothing already in the tournament is removed: entries missing from the file, or
  * a player already paired differently, are only reported.
  *
  * A draw has hundreds of players, so everything is read up front and written with
@@ -76,9 +81,14 @@ export function createParticipantImportService(context: ApplicationContext, tour
     if (tournament.status === 'COMPLETED' || tournament.status === 'CANCELLED') fail('INVALID_STATE_TRANSITION', 'Turnamen ini sudah selesai atau dibatalkan');
     const communityId = tournament.communityId;
 
+    // Which sheets list squads is the category's to say, so it is known before reading.
+    const categoryModes = await context.db
+      .select({ code: tournamentCategories.code, name: tournamentCategories.name, competitionMode: tournamentCategories.competitionMode })
+      .from(tournamentCategories)
+      .where(eq(tournamentCategories.tournamentId, tournamentId));
     let drawing;
     try {
-      drawing = parseDrawing(readSpreadsheet(Buffer.from(input.fileBase64, 'base64'), input.fileName));
+      drawing = parseDrawing(readSpreadsheet(Buffer.from(input.fileBase64, 'base64'), input.fileName), (code) => categoryFor(categoryModes, code)?.competitionMode === 'TEAM');
     } catch (error) {
       if (error instanceof SpreadsheetReadError) fail('VALIDATION_FAILED', error.message);
       throw error;
@@ -116,18 +126,26 @@ export function createParticipantImportService(context: ApplicationContext, tour
           code: event.code,
           sheets: [...event.sheets],
           discipline: event.discipline,
+          competitionMode: event.team || event.squadsWithoutCategory > 0 ? 'TEAM' : 'INDIVIDUAL',
+          needsTeamCategory: event.squadsWithoutCategory > 0,
           categoryId: null,
           categoryName: event.code,
           action: 'UPDATE',
-          entries: event.entries.length,
+          entries: event.squadsWithoutCategory > 0 ? event.squadsWithoutCategory : event.entries.length,
           teamsToCreate: 0,
           unchanged: 0,
           seeded: 0,
           notes: [],
         };
         plan.categories.push(entry);
-        let category: CategoryRow | undefined = existingCategories.find((row) => row.code === event.code)
-          ?? existingCategories.find((row) => normaliseName(row.name) === normaliseName(event.code));
+        let category: CategoryRow | undefined = categoryFor(existingCategories, event.code);
+        if (event.squadsWithoutCategory > 0) {
+          entry.action = 'BLOCKED';
+          entry.notes.push(category === undefined
+            ? `Sheet ini berisi ${event.squadsWithoutCategory} tim beregu, tetapi kategori beregu dengan kode ${event.code} belum ada di turnamen ini. Buat dulu kategorinya, lalu unggah lagi file yang sama.`
+            : `Sheet ini berisi ${event.squadsWithoutCategory} tim beregu, tetapi ${category.name} di turnamen ini kategori perorangan. Buat kategori beregu dengan kode lain, samakan nama sheet dengan kode itu, lalu unggah lagi.`);
+          continue;
+        }
         if (category === undefined) {
           if (!acceptsCategories(tournament.status)) {
             entry.action = 'BLOCKED';
@@ -148,19 +166,27 @@ export function createParticipantImportService(context: ApplicationContext, tour
         }
         entry.categoryId = category.id;
         entry.categoryName = category.name;
-        if (category.competitionMode !== 'INDIVIDUAL') {
+        if ((category.competitionMode === 'TEAM') !== event.team) {
           entry.action = 'BLOCKED';
-          entry.notes.push(`${category.name} adalah kategori beregu; peserta perorangan tidak bisa diimpor ke sana.`);
+          entry.notes.push(`Jenis kategori ${category.name} baru saja diubah. Unggah lagi file ini.`);
           continue;
         }
-        if (category.discipline !== event.discipline) {
+        // A team category's discipline says nothing about its squads.
+        if (!event.team && category.discipline !== event.discipline) {
           entry.action = 'BLOCKED';
           entry.notes.push(`Di file ${kind(event.discipline)}, tetapi kategori ${category.name} di sini ${kind(category.discipline)}.`);
           continue;
         }
         const locked = category.status !== 'DRAFT' && category.status !== 'REGISTRATION';
         if (locked) entry.action = 'LOCKED';
-        usable.push({ event, entry, category, locked });
+        // Squads of the wrong size are dropped here, before their players are created.
+        const { rosterSize, rosterMaxSize } = category;
+        const fitting = !event.team || locked ? event.entries : event.entries.filter((item) => {
+          const problem = squadSizeProblem(rosterSize ?? 1, rosterMaxSize, item.players.length);
+          if (problem !== null) plan.skipped.push({ sheet: event.sheets[0]!, row: item.row, reason: `${entryLabel(item)}: ${problem}` });
+          return problem === null;
+        });
+        usable.push({ event: { ...event, entries: fitting }, entry, category, locked });
       }
 
       // --- Players: found by link, read once ---------------------------------------------
@@ -304,7 +330,24 @@ export function createParticipantImportService(context: ApplicationContext, tour
       const playersOf = (row: ActiveRegistration) => [row.playerOneId, row.playerTwoId].filter((id): id is string => id !== null);
       const samePair = (row: ActiveRegistration, ids: readonly string[]) => [...playersOf(row)].sort().join() === [...ids].sort().join();
 
-      interface NewTeam { readonly categoryId: string; readonly teamId: string; readonly registrationId: string; readonly playerIds: readonly string[]; readonly item: DrawingEntry }
+      // Squads have a roster instead of a registration.
+      const squads = new Map<string, { teamId: string; categoryId: string; displayName: string; playerIds: string[] }>();
+      const teamCategoryIds = usable.filter((item) => item.event.team).map((item) => item.category.id);
+      if (teamCategoryIds.length > 0) {
+        const rows = await db
+          .select({ teamId: teams.id, categoryId: teams.categoryId, displayName: teams.displayName, playerId: teamRosterMembers.playerId })
+          .from(teams)
+          .leftJoin(teamRosterMembers, eq(teamRosterMembers.teamId, teams.id))
+          .where(inArray(teams.categoryId, teamCategoryIds));
+        for (const row of rows) {
+          const squad = squads.get(row.teamId) ?? { teamId: row.teamId, categoryId: row.categoryId, displayName: row.displayName, playerIds: [] };
+          if (row.playerId !== null) squad.playerIds.push(row.playerId);
+          squads.set(row.teamId, squad);
+        }
+      }
+
+      /** `registrationId` is null for a squad. */
+      interface NewTeam { readonly categoryId: string; readonly teamId: string; readonly registrationId: string | null; readonly playerIds: readonly string[]; readonly item: DrawingEntry }
       interface FileSeed { teamId: string | null; readonly registrationId: string | null; readonly seed: number }
       const newTeams: NewTeam[] = [];
       const toConfirm: { registrationId: string; item: DrawingEntry; categoryId: string }[] = [];
@@ -320,7 +363,49 @@ export function createParticipantImportService(context: ApplicationContext, tour
         const sheet = event.sheets[0]!;
         let missingWhileLocked = 0;
 
-        for (const item of event.entries) {
+        for (const item of event.team ? event.entries : []) {
+          const ids = item.players.map((player) => resolved.get(identity(player))).filter((id): id is string => id !== undefined);
+          const here = [...squads.values()].filter((squad) => squad.categoryId === category.id);
+          const existing = ids.length === item.players.length ? here.find((squad) => [...squad.playerIds].sort().join() === [...ids].sort().join()) : undefined;
+          if (existing !== undefined) {
+            entry.unchanged += 1;
+            matched.add(existing.teamId);
+            if (!locked && item.seed !== null) seeds.push({ teamId: existing.teamId, registrationId: null, seed: item.seed });
+            continue;
+          }
+          if (locked) {
+            missingWhileLocked += 1;
+            continue;
+          }
+          if (new Set(ids).size !== ids.length) {
+            plan.skipped.push({ sheet, row: item.row, reason: `${entryLabel(item)}: dua nama mengarah ke pemain yang sama di aplikasi` });
+            continue;
+          }
+          const namesake = here.find((squad) => normaliseName(squad.displayName) === normaliseName(item.squadName!));
+          if (namesake !== undefined) {
+            matched.add(namesake.teamId);
+            plan.skipped.push({ sheet, row: item.row, reason: `${entryLabel(item)}: skuad ini sudah terdaftar dengan susunan pemain yang berbeda. Ubah skuadnya di halaman kategori.` });
+            continue;
+          }
+          const clash = here.find((squad) => squad.playerIds.some((id) => ids.includes(id)));
+          if (clash !== undefined) {
+            plan.skipped.push({ sheet, row: item.row, reason: `${entryLabel(item)}: ada pemainnya yang sudah terdaftar di skuad ${clash.displayName}` });
+            continue;
+          }
+          if (!hasRoom()) {
+            plan.skipped.push({ sheet, row: item.row, reason: `${entryLabel(item)}: ${category.name} sudah penuh (${category.maxTeams} tim)` });
+            continue;
+          }
+          const teamId = context.id();
+          newTeams.push({ categoryId: category.id, teamId, registrationId: null, playerIds: ids, item });
+          squads.set(teamId, { teamId, categoryId: category.id, displayName: item.squadName!, playerIds: ids });
+          matched.add(teamId);
+          teamsNow += 1;
+          entry.teamsToCreate += 1;
+          if (item.seed !== null) seeds.push({ teamId, registrationId: null, seed: item.seed });
+        }
+
+        for (const item of event.team ? [] : event.entries) {
           const ids = item.players.map((player) => resolved.get(identity(player))).filter((id): id is string => id !== undefined);
           const existing = ids.length === item.players.length ? active.find((row) => samePair(row, ids)) : undefined;
           if (locked) {
@@ -363,7 +448,7 @@ export function createParticipantImportService(context: ApplicationContext, tour
             plan.skipped.push({ sheet, row: item.row, reason: `${entryLabel(item)}: ${category.name} sudah penuh (${category.maxTeams} tim)` });
             continue;
           }
-          const created: NewTeam = { categoryId: category.id, teamId: context.id(), registrationId: context.id(), playerIds: ids, item };
+          const created = { categoryId: category.id, teamId: context.id(), registrationId: context.id(), playerIds: ids, item } satisfies NewTeam;
           newTeams.push(created);
           active.push({ id: created.registrationId, categoryId: category.id, status: 'CONFIRMED', teamId: created.teamId, playerOneId: ids[0]!, playerTwoId: ids[1] ?? null, playerOneSnapshot: null, playerTwoSnapshot: null });
           matched.add(created.registrationId);
@@ -378,8 +463,10 @@ export function createParticipantImportService(context: ApplicationContext, tour
             : `Undian kategori ini sudah dilakukan, jadi ${missingWhileLocked} peserta di file yang belum terdaftar tidak ditambahkan.`);
           continue;
         }
-        const notInFile = active.filter((row) => !matched.has(row.id)).length;
-        if (notInFile > 0) entry.notes.push(`${notInFile} pendaftaran di kategori ini tidak ada di file; dibiarkan (tidak dihapus).`);
+        const notInFile = event.team
+          ? [...squads.values()].filter((squad) => squad.categoryId === category.id && !matched.has(squad.teamId)).length
+          : active.filter((row) => !matched.has(row.id)).length;
+        if (notInFile > 0) entry.notes.push(`${notInFile} ${event.team ? 'skuad' : 'pendaftaran'} di kategori ini tidak ada di file; dibiarkan (tidak dihapus).`);
       }
 
       // Registrations waiting for a decision that the file confirms (rare): one by one.
@@ -427,16 +514,24 @@ export function createParticipantImportService(context: ApplicationContext, tour
         const teamRows: (typeof teams.$inferInsert)[] = [];
         const memberRows: (typeof teamMembers.$inferInsert)[] = [];
         const registrationRows: (typeof registrations.$inferInsert)[] = [];
+        const rosterRows: (typeof teamRosterMembers.$inferInsert)[] = [];
         const notes = `Diimpor dari drawing (${input.fileName.slice(0, 120)})`;
         for (const team of newTeams) {
-          const snapshots: RegistrationPlayerSnapshot[] = team.playerIds.map((id) => snapshotOf(identities.get(id)!, 'REGISTRATION', now));
+          const snapshots: RegistrationPlayerSnapshot[] = team.playerIds.map((id) => snapshotOf(identities.get(id)!, team.registrationId === null ? 'CONFIRMATION' : 'REGISTRATION', now));
           teamRows.push({
             id: team.teamId,
             categoryId: team.categoryId,
-            displayName: snapshots.map((snapshot) => snapshot.displayName ?? snapshot.fullName).join(' / ').slice(0, 200),
+            displayName: team.item.squadName ?? snapshots.map((snapshot) => snapshot.displayName ?? snapshot.fullName).join(' / ').slice(0, 200),
             clubName: clubNameOf(team.item),
             seed: newTeamSeed.get(team.teamId) ?? null,
           });
+          touchedCategories.add(team.categoryId);
+          if (team.registrationId === null) {
+            team.playerIds.forEach((playerId, index) => {
+              rosterRows.push({ id: context.id(), teamId: team.teamId, categoryId: team.categoryId, playerId, position: index + 1, snapshot: snapshots[index] });
+            });
+            continue;
+          }
           team.playerIds.forEach((playerId, index) => {
             memberRows.push({ id: context.id(), teamId: team.teamId, categoryId: team.categoryId, playerId, position: index + 1, snapshot: snapshots[index] });
           });
@@ -454,15 +549,15 @@ export function createParticipantImportService(context: ApplicationContext, tour
             decidedAt: nowIso,
             decidedBy: actor.id,
           });
-          touchedCategories.add(team.categoryId);
         }
         for (const rows of chunks(teamRows)) await db.insert(teams).values(rows);
         for (const rows of chunks(memberRows)) await db.insert(teamMembers).values(rows);
         for (const rows of chunks(registrationRows)) await db.insert(registrations).values(rows);
+        for (const rows of chunks(rosterRows)) await db.insert(teamRosterMembers).values(rows);
 
-        // One audit row per confirmed registration, as confirming by hand would write.
+        // One audit row per confirmed registration or new squad, as doing it by hand would write.
         const actorRole = (await getMembershipRole(db, actor.id, communityId)) ?? null;
-        const auditRows = registrationRows.map((row) => ({
+        const auditRows: (typeof auditLog.$inferInsert)[] = registrationRows.map((row) => ({
           id: context.id(),
           actorId: actor.id,
           actorRole,
@@ -476,6 +571,10 @@ export function createParticipantImportService(context: ApplicationContext, tour
           reason: 'Diimpor dari drawing peserta',
           requestId,
         }));
+        for (const team of newTeams) {
+          if (team.registrationId !== null) continue;
+          auditRows.push({ id: context.id(), actorId: actor.id, actorRole, action: 'CREATE', entityType: 'TEAM', entityId: team.teamId, tournamentId, categoryId: team.categoryId, beforeState: null, afterState: { displayName: team.item.squadName, playerIds: team.playerIds }, reason: 'Diimpor dari drawing peserta', requestId });
+        }
         for (const rows of chunks(auditRows)) await db.insert(auditLog).values(rows);
       }
 

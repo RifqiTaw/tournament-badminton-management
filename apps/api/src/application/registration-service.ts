@@ -89,11 +89,16 @@ export async function scheduledMatchesOf(db: Queryable, teamId: string): Promise
   return rows.map((row) => `${row.externalRef?.replace(/#[^#]*$/, '') ?? row.roundLabel} #${row.matchNumber}`);
 }
 
-/** A TEAM squad must hold between `min` and `max` players; no `max` means no upper limit. */
-function assertSquadSize(min: number, max: number | null, size: number) {
-  if (size >= min && (max === null || size <= max)) return;
+/** A TEAM squad must hold between `min` and `max` players; no `max` means no upper limit. Null when it does. */
+export function squadSizeProblem(min: number, max: number | null, size: number): string | null {
+  if (size >= min && (max === null || size <= max)) return null;
   const rule = max === min ? `harus tepat ${min}` : max === null ? `minimal ${min}` : `${min} sampai ${max}`;
-  fail('VALIDATION_FAILED', `Skuad kategori ini ${rule} pemain, bukan ${size}`);
+  return `Skuad kategori ini ${rule} pemain, bukan ${size}`;
+}
+
+function assertSquadSize(min: number, max: number | null, size: number) {
+  const problem = squadSizeProblem(min, max, size);
+  if (problem !== null) fail('VALIDATION_FAILED', problem);
 }
 
 export function createRegistrationService(context: ApplicationContext) {

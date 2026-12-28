@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { countSchema, entityIdSchema } from '../common/primitives.js';
-import { categoryDisciplineSchema } from '../enums.js';
+import { categoryDisciplineSchema, competitionModeSchema } from '../enums.js';
 
 /**
  * Importing the participants of a draw (an Excel file with one sheet per event, as PBSI
@@ -19,16 +19,23 @@ export type ParticipantImportRequest = z.infer<typeof participantImportRequestSc
  * One event of the file (its sheets share the code before " - ": "TPA - Main Draw") and
  * the category it goes into. CREATE: the category is made; UPDATE: an existing one gains
  * the missing teams; LOCKED: its draw is done, so nothing is added; BLOCKED: singles vs
- * doubles disagree, or the tournament no longer takes new categories.
+ * doubles disagree, the tournament no longer takes new categories, or the sheet lists
+ * squads without a team category (beregu) to put them in: that one is made by hand
+ * first, since a file does not say how a tie is played.
  */
 export const participantImportCategoryPlanSchema = z.object({
   code: z.string(),
   sheets: z.array(z.string()),
+  /** Meaningless when competitionMode is TEAM. */
   discipline: categoryDisciplineSchema,
+  /** TEAM: each entry is a squad of the team category (beregu). */
+  competitionMode: competitionModeSchema,
+  /** BLOCKED because the sheet lists squads and there is no team category for them yet; notes say what to do. */
+  needsTeamCategory: z.boolean(),
   categoryId: entityIdSchema.nullable(),
   categoryName: z.string(),
   action: z.enum(['CREATE', 'UPDATE', 'LOCKED', 'BLOCKED']),
-  /** Entries (players or pairs) the file lists for it. */
+  /** Entries (players, pairs or squads) the file lists for it. */
   entries: countSchema,
   teamsToCreate: countSchema,
   unchanged: countSchema,

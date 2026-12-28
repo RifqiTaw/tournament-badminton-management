@@ -101,7 +101,7 @@ export function readXlsx(buffer: Buffer): XlsxSheet[] {
     throw new XlsxReadError('File ZIP ini bukan workbook Excel. Pilih file .xlsx, .xls, atau .csv hasil ekspor Matches dari Tournament Planner.');
   }
 
-  const shared = (text('xl/sharedStrings.xml')?.match(/<si>[\s\S]*?<\/si>/g) ?? []).map(runs);
+  const shared = (text('xl/sharedStrings.xml')?.match(/<si\s*\/>|<si>[\s\S]*?<\/si>/g) ?? []).map(runs);
   const targets = new Map<string, string>();
   for (const relation of text('xl/_rels/workbook.xml.rels')?.match(/<Relationship\s[^>]*>/g) ?? []) {
     const id = attribute(relation, 'Id');
@@ -116,11 +116,13 @@ export function readXlsx(buffer: Buffer): XlsxSheet[] {
     const xml = target === undefined ? undefined : text(target);
     if (xml === undefined) continue;
     const rows = new Map<number, Map<number, XlsxCell>>();
-    for (const row of xml.match(/<row[\s>][\s\S]*?<\/row>/g) ?? []) {
+    // Excel writes empty but styled rows and cells self-closed (<c r="C4" s="2"/>): each is
+    // matched on its own, or it would swallow the next one and lose or shift its value.
+    for (const row of xml.match(/<row(?:\s(?:[^>"]|"[^"]*")*?)?(?:\/>|>[\s\S]*?<\/row>)/g) ?? []) {
       const rowNumber = Number(attribute(row.slice(0, row.indexOf('>') + 1), 'r') ?? rows.size + 1);
       const cells = new Map<number, XlsxCell>();
       let position = 0;
-      for (const cell of row.match(/<c(?:\s[^>]*)?(?:\/>|>[\s\S]*?<\/c>)/g) ?? []) {
+      for (const cell of row.match(/<c(?:\s(?:[^>"]|"[^"]*")*?)?(?:\/>|>[\s\S]*?<\/c>)/g) ?? []) {
         const open = cell.slice(0, cell.indexOf('>') + 1);
         const reference = attribute(open, 'r');
         const column = reference === undefined ? position : columnIndex(reference);

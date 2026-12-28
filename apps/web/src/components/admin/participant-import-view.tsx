@@ -1,7 +1,7 @@
 "use client";
 
 import type { ParticipantImportPlan } from "@tournament/contracts";
-import { CheckCircle2, Settings2, Upload, UsersRound } from "lucide-react";
+import { CheckCircle2, Settings2, TriangleAlert, Upload, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -162,7 +162,8 @@ export function ParticipantImportWorkspace({ tournamentId }: { tournamentId: str
             <ul className="mt-2 list-disc space-y-1 pl-5 leading-relaxed">
               <li>Setiap sheet punya baris judul kolom dengan <strong>Name</strong> (atau Nama). Kolom lain dipakai bila ada: <strong>No.</strong>, <strong>Gender</strong>, <strong>DOB</strong>, <strong>Member ID</strong>, <strong>Club</strong>, <strong>seed</strong>.</li>
               <li>Ganda: pasangan ditulis di baris berikutnya dengan kolom No. kosong.</li>
-              <li>Kategori yang belum ada dibuat dengan nama sama dengan kodenya; nama, format, dan aturannya bisa diubah setelahnya.</li>
+              <li>Beregu: buat dulu kategori beregu dengan kode yang sama dengan nama sheet (misalnya <code>BEREGU</code>). Satu No. adalah satu tim, <strong>Club</strong> menjadi nama skuadnya, dan anggota lain ditulis di baris berikutnya dengan kolom No. kosong.</li>
+              <li>Kategori tunggal atau ganda yang belum ada dibuat dengan nama sama dengan kodenya; nama, format, dan aturannya bisa diubah setelahnya.</li>
               <li>Tidak ada yang dihapus: peserta yang ada di aplikasi tetapi tidak ada di file dibiarkan.</li>
             </ul>
           </details>
@@ -186,6 +187,23 @@ export function ParticipantImportWorkspace({ tournamentId }: { tournamentId: str
 
       {plan ? (
         <>
+          {plan.categories.filter((category) => category.needsTeamCategory).map((category) => (
+            <div key={category.code} role="alert" className="flex flex-col gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <TriangleAlert aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+                <div>
+                  <p className="font-semibold">Buat kategori beregu dulu</p>
+                  {category.notes.map((note) => <p key={note} className="mt-1 leading-relaxed">{note}</p>)}
+                </div>
+              </div>
+              <Button asChild size="sm" className="shrink-0">
+                <Link href={`/admin/tournaments/${tournamentId}/categories`}>
+                  <Settings2 aria-hidden="true" className="size-4" />
+                  Buat kategori
+                </Link>
+              </Button>
+            </div>
+          ))}
           <section className="flex flex-wrap items-center gap-2 text-sm">
             <span className="font-semibold text-slate-900">{plan.categories.length} kategori</span>
             <Badge variant="outline" className="border-0 bg-brand-50 text-brand-800">{totals?.teams ?? 0} tim baru</Badge>
@@ -228,15 +246,15 @@ export function ParticipantImportWorkspace({ tournamentId }: { tournamentId: str
                       <span className="font-semibold text-slate-900">{category.code}</span>
                       {category.categoryName !== category.code ? <span className="text-sm text-slate-600">→ {category.categoryName}</span> : null}
                       <Badge variant="outline" className={cn("border-0", ACTION[category.action].tone)}>{ACTION[category.action].label}</Badge>
-                      <span className="text-xs text-slate-500">{category.discipline === "DOUBLES" ? "Ganda" : "Tunggal"} · {category.sheets.join(", ")}</span>
+                      <span className="text-xs text-slate-500">{category.competitionMode === "TEAM" ? "Beregu" : category.discipline === "DOUBLES" ? "Ganda" : "Tunggal"} · {category.sheets.join(", ")}</span>
                     </div>
                     <p className="text-sm text-slate-600">
-                      {category.entries} peserta di file
+                      {category.entries} {category.competitionMode === "TEAM" ? "skuad" : "peserta"} di file
                       {category.teamsToCreate > 0 ? ` · ${category.teamsToCreate} tim baru` : ""}
                       {category.unchanged > 0 ? ` · ${category.unchanged} sudah terdaftar` : ""}
                       {category.seeded > 0 ? ` · ${category.seeded} unggulan` : ""}
                     </p>
-                    {category.notes.length > 0 ? (
+                    {category.notes.length > 0 && !category.needsTeamCategory ? (
                       <ul className="list-disc space-y-0.5 pl-5 text-xs text-amber-900">
                         {category.notes.map((note) => <li key={note}>{note}</li>)}
                       </ul>
@@ -251,7 +269,9 @@ export function ParticipantImportWorkspace({ tournamentId }: { tournamentId: str
             <div className="flex flex-col gap-3 rounded-2xl border border-brand-200 bg-brand-50/60 p-4 sm:flex-row sm:items-center sm:justify-between">
               <p className="text-sm text-brand-900">
                 {nothingToDo
-                  ? "Semua peserta di file sudah terdaftar; tidak ada yang perlu disimpan."
+                  ? plan.skipped.length > 0 || plan.categories.some((category) => category.action === "BLOCKED")
+                    ? "Belum ada yang bisa disimpan. Periksa catatan di atas."
+                    : "Semua peserta di file sudah terdaftar; tidak ada yang perlu disimpan."
                   : `Siap disimpan: ${totals?.teams ?? 0} tim baru dan ${plan.playersToCreate} pemain baru${totals && totals.created > 0 ? `, ${totals.created} kategori baru` : ""}.`}
               </p>
               {nothingToDo ? (

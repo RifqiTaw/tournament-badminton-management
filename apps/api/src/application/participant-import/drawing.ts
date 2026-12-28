@@ -7,7 +7,8 @@ import type { XlsxCell, XlsxSheet } from '../schedule-import/xlsx-reader.js';
  * entries): one sheet per event ("TPA - Main Draw"), a header row (No. | Name | Gender |
  * DOB | Points | Member ID | Club | seed, in any order and with any of them missing but
  * Name), then one numbered row per entry. In a doubles sheet the partner follows on the
- * next row with an empty No.
+ * next row with an empty No. In the sheet of a team event (beregu) every row up to the
+ * next No. is a member of the squad, and Club is the squad's name.
  */
 
 export interface DrawingPlayer {
@@ -25,6 +26,8 @@ export interface DrawingEntry {
   readonly row: number;
   readonly seed: number | null;
   readonly players: readonly DrawingPlayer[];
+  /** The squad's name (its Club) in a team event; null for a player or a pair. */
+  readonly squadName: string | null;
 }
 
 export interface DrawingEvent {
@@ -32,6 +35,10 @@ export interface DrawingEvent {
   readonly code: string;
   readonly sheets: readonly string[];
   readonly discipline: CategoryDiscipline;
+  /** A team event: each entry is a squad. */
+  readonly team: boolean;
+  /** Squads listed although this is not a team event: they need a team category first. */
+  readonly squadsWithoutCategory: number;
   readonly entries: readonly DrawingEntry[];
 }
 
@@ -138,10 +145,24 @@ function samePerson(a: DrawingPlayer, b: DrawingPlayer): boolean {
   return normaliseName(a.name) === normaliseName(b.name) && normaliseName(a.club ?? '') === normaliseName(b.club ?? '');
 }
 
-export function parseDrawing(sheets: readonly XlsxSheet[]): Drawing {
+/** The one club a squad is listed under (members may leave it empty), or why there is none. */
+function squadNameOf(players: readonly DrawingPlayer[]): { name: string } | { problem: string } {
+  const names = new Map<string, string>();
+  for (const player of players) if (player.club !== null && !names.has(normaliseName(player.club))) names.set(normaliseName(player.club), player.club);
+  const [name] = names.values();
+  if (name === undefined) return { problem: 'nama tim kosong; isi kolom Club dengan nama timnya' };
+  if (names.size > 1) return { problem: `satu tim berisi lebih dari satu nama di kolom Club (${[...names.values()].join(', ')})` };
+  return { name };
+}
+
+/**
+ * `isTeamEvent` says which category codes are team events (beregu). The file cannot tell:
+ * a third name under one No. may just as well be a mistake in a doubles sheet.
+ */
+export function parseDrawing(sheets: readonly XlsxSheet[], isTeamEvent: (code: string) => boolean = () => false): Drawing {
   const skipped: DrawingProblem[] = [];
   const warnings: string[] = [];
-  const events = new Map<string, { code: string; sheets: string[]; entries: DrawingEntry[]; doubles: boolean }>();
+  const events = new Map<string, { code: string; sheets: string[]; entries: DrawingEntry[]; doubles: boolean; team: boolean; squadsWithoutCategory: number }>();
 
   for (const sheet of sheets) {
     if (sheet.rows.size === 0) continue;
@@ -197,8 +218,17 @@ export function parseDrawing(sheets: readonly XlsxSheet[]): Drawing {
       continue;
     }
 
-    const doubles = raw.some((entry) => entry.players.length > 1);
-    const event = events.get(code) ?? { code, sheets: [], entries: [], doubles };
+    const team = isTeamEvent(code);
+    const doubles = !team && raw.some((entry) => entry.players.length > 1);
+    const event = events.get(code) ?? { code, sheets: [], entries: [], doubles, team, squadsWithoutCategory: 0 };
+    // Three players or more under most numbers is a squad list, not a doubles sheet with a
+    // slip in it: one thing to fix (the category), so not reported row by row.
+    if (!team && raw.filter((entry) => entry.players.length > 2).length * 2 > raw.length) {
+      events.set(code, event);
+      event.sheets.push(sheet.name);
+      event.squadsWithoutCategory += raw.length;
+      continue;
+    }
     if (events.has(code) && event.doubles !== doubles) {
       warnings.push(`Sheet "${sheet.name}" dilewati: kategori ${code} di sheet lain ${event.doubles ? 'ganda' : 'tunggal'}, di sheet ini ${doubles ? 'ganda' : 'tunggal'}.`);
       continue;
@@ -209,6 +239,26 @@ export function parseDrawing(sheets: readonly XlsxSheet[]): Drawing {
     const seeds = new Map<number, number>();
     for (const entry of raw) {
       const label = entry.players.map((player) => player.name).join(' / ');
+      let squadName: string | null = null;
+      if (team) {
+        const squad = squadNameOf(entry.players);
+        if ('problem' in squad) {
+          skipped.push({ sheet: sheet.name, row: entry.row, reason: `${label}: ${squad.problem}` });
+          continue;
+        }
+        squadName = squad.name;
+        entry.players = entry.players.map((player) => ({ ...player, club: squad.name }));
+        const twice = entry.players.find((player, index) => entry.players.slice(0, index).some((other) => samePerson(player, other)));
+        if (twice !== undefined) {
+          skipped.push({ sheet: sheet.name, row: entry.row, reason: `${squad.name}: ${twice.name} tercantum dua kali dalam satu tim` });
+          continue;
+        }
+        const namesake = event.entries.find((other) => normaliseName(other.squadName ?? '') === normaliseName(squad.name));
+        if (namesake !== undefined) {
+          skipped.push({ sheet: sheet.name, row: entry.row, reason: `Tim ${squad.name} sudah tercantum di ${code} (baris ${namesake.row}); bedakan namanya, misalnya "${squad.name} A" dan "${squad.name} B"` });
+          continue;
+        }
+      }
       if (doubles && entry.players.length !== 2) {
         skipped.push({ sheet: sheet.name, row: entry.row, reason: entry.players.length < 2 ? `${label}: tidak ada pasangan di baris berikutnya` : `${label}: lebih dari dua pemain dalam satu pasangan` });
         continue;
@@ -229,7 +279,7 @@ export function parseDrawing(sheets: readonly XlsxSheet[]): Drawing {
         seed = null;
       }
       if (seed !== null) seeds.set(seed, entry.row);
-      event.entries.push({ row: entry.row, seed, players: entry.players });
+      event.entries.push({ row: entry.row, seed, players: entry.players, squadName });
     }
   }
 
@@ -249,7 +299,7 @@ export function parseDrawing(sheets: readonly XlsxSheet[]): Drawing {
   }
 
   return {
-    events: [...events.values()].map((event) => ({ code: event.code, sheets: event.sheets, discipline: event.doubles ? 'DOUBLES' : 'SINGLES', entries: event.entries })),
+    events: [...events.values()].map((event) => ({ code: event.code, sheets: event.sheets, discipline: event.doubles ? 'DOUBLES' : 'SINGLES', team: event.team, squadsWithoutCategory: event.squadsWithoutCategory, entries: event.entries })),
     skipped,
     warnings,
   };

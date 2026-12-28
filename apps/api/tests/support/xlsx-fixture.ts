@@ -53,13 +53,14 @@ function zip(files: [string, string][]): Buffer {
 const escape = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const column = (index: number) => String.fromCharCode(65 + index);
 
-export function buildXlsx(sheets: { name: string; rows: (string | number | null)[][]; widths?: number[] }[]): Buffer {
+/** `selfClosing` writes empty rows and '' cells as Excel does when they carry a style: <c r="C3" s="1"/>. */
+export function buildXlsx(sheets: { name: string; rows: (string | number | null)[][]; widths?: number[] }[], { selfClosing = false } = {}): Buffer {
   const columns = (widths: number[] | undefined) =>
     widths === undefined ? '' : `<cols>${widths.map((width, index) => `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`).join('')}</cols>`;
   const sheetXml = (rows: (string | number | null)[][], widths?: number[]) =>
     `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">${columns(widths)}<sheetData>${rows
-      .map((row, r) => `<row r="${r + 1}">${row
-        .map((value, c) => value === null ? '' : typeof value === 'number'
+      .map((row, r) => selfClosing && row.length === 0 ? `<row r="${r + 1}" spans="1:4"/>` : `<row r="${r + 1}">${row
+        .map((value, c) => value === null ? '' : selfClosing && value === '' ? `<c r="${column(c)}${r + 1}" s="1"/>` : typeof value === 'number'
           ? `<c r="${column(c)}${r + 1}"><v>${value}</v></c>`
           : `<c r="${column(c)}${r + 1}" t="inlineStr"><is><t>${escape(value)}</t></is></c>`)
         .join('')}</row>`)

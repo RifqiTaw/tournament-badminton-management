@@ -3321,6 +3321,51 @@ describe('participant import (PBSI drawing)', () => {
     expect(again.body.data.skipped).toEqual([{ sheet: 'GDP', row: 4, reason: expect.stringContaining('Ganti pemain') }]);
     expect(await teamsOf(gdp.id)).toHaveLength(2);
   });
+
+  it('imports squads into a team category, and asks for that category when it is missing', async () => {
+    const admin = await seedMember('ADMIN', `squads-${randomUUID()}@example.test`);
+    const headers = bearer((await login(admin.email, admin.password)).token);
+    const tournamentId = (await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'Beregu', slug: `beregu-${randomUUID().slice(0, 8)}`, communityId: admin.communityId })).body.data.id as string;
+    const file = (rows: (string | number | null)[][]) => ({ fileName: 'beregu.xlsx', fileBase64: buildXlsx([{ name: 'BEREGU - Main Draw', rows: [['No.', 'Name', 'Gender', 'Club'], ...rows] }]).toString('base64') });
+    const preview = (rows: (string | number | null)[][]) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/participant-import/preview`).set(headers).send(file(rows));
+    const commit = (rows: (string | number | null)[][]) => request(app).post(`/api/v1/admin/tournaments/${tournamentId}/participant-import`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send(file(rows));
+    const KECAK = [[1, 'RAE', null, 'KECAK'], [null, 'DEWA', null, 'KECAK'], [null, 'CRIS', null, 'KECAK']];
+    const AGUNG = [[2, 'WIRA', null, 'AGUNG'], [null, 'DEWA', null, 'AGUNG'], [null, 'RISMA', null, 'AGUNG']];
+    const SHORT = [[3, 'JULVAN', null, 'BATUR'], [null, 'EKA', null, 'BATUR']];
+
+    // Without the category nothing is made, not even an empty doubles one.
+    const missing = await commit([...KECAK, ...AGUNG]);
+    expect(missing.status, JSON.stringify(missing.body)).toBe(200);
+    expect(missing.body.data).toMatchObject({ playersToCreate: 0, skipped: [], categories: [expect.objectContaining({ code: 'BEREGU', action: 'BLOCKED', needsTeamCategory: true, entries: 2, categoryId: null, notes: [expect.stringContaining('kategori beregu dengan kode BEREGU')] })] });
+    expect(await connection.db.select().from(tournamentCategories).where(eq(tournamentCategories.tournamentId, tournamentId))).toHaveLength(0);
+
+    const created = await request(app).post(`/api/v1/admin/tournaments/${tournamentId}/categories`).set(headers).send({ name: 'Beregu Campuran', code: 'BEREGU', discipline: 'DOUBLES', competitionMode: 'TEAM', rosterSize: 3, rosterMaxSize: 3, minTeams: 2, configuration: twoTeamConfiguration() });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const categoryId = created.body.data.id as string;
+    const teamsOf = () => connection.db.select().from(teams).where(eq(teams.categoryId, categoryId)).orderBy(asc(teams.displayName));
+
+    const first = await preview([...KECAK, ...AGUNG, ...SHORT]);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    // The short squad's players are not created either.
+    expect(first.body.data).toMatchObject({ saved: false, playersToCreate: 6, skipped: [{ sheet: 'BEREGU - Main Draw', row: 8, reason: expect.stringContaining('harus tepat 3 pemain, bukan 2') }] });
+    expect(first.body.data.categories).toEqual([expect.objectContaining({ categoryId, categoryName: 'Beregu Campuran', competitionMode: 'TEAM', action: 'UPDATE', entries: 3, teamsToCreate: 2, unchanged: 0 })]);
+    expect(await teamsOf()).toHaveLength(0);
+
+    const saved = await commit([...KECAK, ...AGUNG, ...SHORT]);
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect((await teamsOf()).map((team) => [team.displayName, team.clubName])).toEqual([['AGUNG', 'AGUNG'], ['KECAK', 'KECAK']]);
+    expect(await connection.db.select().from(registrations).where(eq(registrations.categoryId, categoryId))).toHaveLength(0);
+    // The squads as the category page lists them.
+    const listed = await request(app).get(`/api/v1/admin/categories/${categoryId}/teams`).set(headers);
+    expect(listed.status, JSON.stringify(listed.body)).toBe(200);
+    expect(JSON.stringify(listed.body.data.find((team: { displayName: string }) => team.displayName === 'KECAK'))).toMatch(/RAE.*DEWA.*CRIS/);
+
+    // Again: unchanged. A changed squad is reported, not applied.
+    const again = await commit([...KECAK, ...AGUNG.slice(0, 2), [null, 'BARU', null, 'AGUNG']]);
+    expect(again.body.data.categories).toEqual([expect.objectContaining({ teamsToCreate: 0, unchanged: 1 })]);
+    expect(again.body.data.skipped).toEqual([{ sheet: 'BEREGU - Main Draw', row: 5, reason: expect.stringContaining('susunan pemain yang berbeda') }]);
+    expect(await teamsOf()).toHaveLength(2);
+  });
 });
 
 describe('order of play import and match desk', () => {
