@@ -18,7 +18,7 @@ const ready: ScorerMatch = { ...scheduledMatch, relay: {
   homeScore: 0, awayScore: 0, activeSegment: 1, checkpoint: 2, canScore: false, canStartSegment: true, canCorrect: false,
   rosters: { home: [{ id: 'h1', name: 'Home One' }, { id: 'h2', name: 'Home Two' }, { id: 'h3', name: 'Home Three' }], away: [{ id: 'a1', name: 'Away One' }, { id: 'a2', name: 'Away Two' }] },
 } };
-const live: ScorerMatch = { ...ready, status: 'IN_PROGRESS', revision: 1, relay: { ...ready.relay!, homeScore: 1, canScore: true, canStartSegment: false, canCorrect: true, state: { ...ready.relay!.state, status: 'IN_PROGRESS', segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'], homeScore: 1, awayScore: 0 }] } } };
+const live: ScorerMatch = { ...ready, status: 'IN_PROGRESS', revision: 1, relay: { ...ready.relay!, homeScore: 1, canScore: true, canStartSegment: false, canCorrect: true, state: { ...ready.relay!.state, status: 'IN_PROGRESS', segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2'], awayLineup: ['a1', 'a2'], homeScore: 1, awayScore: 0, serviceState: { side: 'HOME', playerIndex: 0, homeRight: 0, awayRight: 0 } }] } } };
 afterEach(() => vi.restoreAllMocks());
 describe('relay UI', () => {
   it('gates points on roster lineups and submits the selected doubles', async () => {
@@ -121,8 +121,35 @@ describe('relay UI', () => {
     expect(send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Alpha' }));
     fireEvent.click(screen.getByRole('button', { name: 'Konfirmasi hasil pertandingan' }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'POINT', side: 'HOME' }, undefined));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'POINT', side: 'HOME' }), undefined));
     expect(confirm).not.toHaveBeenCalled();
+  });
+  it('asks who serves before the first point, server then receiver', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const fresh: ScorerMatch = { ...live, relay: { ...live.relay!, homeScore: 0, state: { ...live.relay!.state, segments: [{ ...live.relay!.state.segments[0]!, homeScore: 0, serviceState: null }] } } };
+    render(<RelayPanel match={fresh} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.queryByRole('button', { name: 'Poin untuk Alpha' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Servis Away Two' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Penerima Home One' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'SET_SERVICE', serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 1 } }, undefined));
+  });
+  it('sends the new service with a point and shows who serves', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    render(<RelayPanel match={live} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByRole('img', { name: /Servis dari/ })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'POINT', side: 'AWAY', serviceState: { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 0 } }, undefined));
+  });
+  it('serves three a side in turn and marks the server red', async () => {
+    const send = vi.fn().mockResolvedValue(undefined);
+    const squad = (side: string) => [1, 2, 3].map((n) => ({ id: `${side}${n}`, name: `${side.toUpperCase()} ${n}` }));
+    const trio: ScorerMatch = { ...live, relay: { ...live.relay!, rosters: { home: squad('h'), away: squad('a') },
+      state: { ...live.relay!.state, segments: [{ segmentNumber: 1, homeLineup: ['h1', 'h2', 'h3'], awayLineup: ['a1', 'a2', 'a3'], homeScore: 1, awayScore: 0,
+        serviceState: { side: 'HOME', playerIndex: 2, homeRight: 0, awayRight: 0, turns: { home: 2, away: 1 } } }] } } };
+    render(<RelayPanel match={trio} home="Alpha" away="Bravo" onCommand={send} />);
+    expect(screen.getByRole('button', { name: 'Poin untuk Alpha' }).querySelector('[data-role="server"]')).toHaveTextContent('H 3');
+    fireEvent.click(screen.getByRole('button', { name: 'Poin untuk Bravo' }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'POINT', side: 'AWAY', serviceState: { side: 'AWAY', playerIndex: 2, homeRight: 0, awayRight: 0, turns: { home: 2, away: 2 } } }, undefined));
   });
   it('shows the public the running total, who is on court and what each segment added', () => {
     render(<RelayScoreboard match={{ ...live, relay: { ...live.relay!, homeScore: 1 } }} home="Alpha" away="Bravo" />);
@@ -154,7 +181,7 @@ describe('relay UI', () => {
     vi.spyOn(scorerApi, 'get').mockResolvedValue(live); const send = vi.spyOn(scorerApi, 'relay').mockResolvedValue(live);
     renderAsScorer(<ScorerMatchView matchId={live.id} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Poin untuk Alpha' }));
-    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), live.id, { expectedRevision: 1, command: { type: 'POINT', side: 'HOME' } }));
+    await waitFor(() => expect(send).toHaveBeenCalledWith(expect.anything(), live.id, { expectedRevision: 1, command: { type: 'POINT', side: 'HOME', serviceState: { side: 'HOME', playerIndex: 0, homeRight: 1, awayRight: 0 } } }));
     expect(screen.queryByRole('button', { name: 'Mulai pertandingan' })).not.toBeInTheDocument();
   });
   it('refetches authoritative state on a stale revision', async () => {

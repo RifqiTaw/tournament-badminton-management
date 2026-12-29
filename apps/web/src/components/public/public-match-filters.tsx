@@ -115,6 +115,7 @@ export function PublicMatchFilters({
     homeSquad?: SquadPlayer[];
     awaySquad?: SquadPlayer[];
     onCourt?: string[];
+    servingId?: string | null;
     winner?: "home" | "away" | null;
     /** Points per game, in order; `live` marks the game being played now. */
     sets?: { home: number; away: number; live: boolean }[];
@@ -148,7 +149,7 @@ export function PublicMatchFilters({
     const latest = live.matches[entry.id];
     const newest = latest && latest.revision > (entry.revision ?? -1) ? { ...entry, ...liveScoreFields(latest), courtId: latest.courtId } : entry;
     // Stopped by the organisers: the score already on screen goes too, without a reload.
-    return live.problem === "paused" && newest.status === "IN_PROGRESS" ? { ...newest, score: null, sets: [], serviceState: null } : newest;
+    return live.problem === "paused" && newest.status === "IN_PROGRESS" ? { ...newest, score: null, sets: [], serviceState: null, servingId: null } : newest;
   });
   const dayKey = (value?: string | null) =>
     value && Number.isFinite(Date.parse(value))
@@ -449,6 +450,7 @@ export function PublicMatchFilters({
                                     <SquadPlayers
                                       players={(side === "home" ? entry.homeSquad : entry.awaySquad) ?? []}
                                       onCourt={entry.onCourt ?? []}
+                                      servingId={entry.servingId}
                                     />
                                   </>
                                 )}

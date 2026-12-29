@@ -1439,6 +1439,7 @@ export function PublicMatches({
                   <SquadPlayers
                     players={squadOf(match, match.homeTeamId)}
                     onCourt={liveScoreFields(match).onCourt}
+                    servingId={liveScoreFields(match).servingId}
                   />
                   {hasCardScore(match) ? (
                     <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">
@@ -1472,6 +1473,7 @@ export function PublicMatches({
                   <SquadPlayers
                     players={squadOf(match, match.awayTeamId)}
                     onCourt={liveScoreFields(match).onCourt}
+                    servingId={liveScoreFields(match).servingId}
                   />
                   {hasCardScore(match) ? (
                     <p className="mt-2 text-3xl font-black tabular-nums text-brand-800">

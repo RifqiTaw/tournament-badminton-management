@@ -140,3 +140,36 @@ describe('relay', () => {
     ]) expect(validateRelayState(invalid, rosters).ok).toBe(false);
   });
 });
+
+describe('relay service', () => {
+  const serving = { side: 'AWAY', playerIndex: 1, homeRight: 0, awayRight: 1 } as const;
+
+  it('keeps who serves through points and corrections that do not say', () => {
+    let state = run(run(fresh(), start), { type: 'SET_SERVICE', serviceState: serving });
+    state = run(state, { type: 'POINT', side: 'HOME' });
+    expect(state.segments[0]?.serviceState).toEqual(serving);
+    const next = { ...serving, side: 'HOME', playerIndex: 0 } as const;
+    state = run(state, { type: 'POINT', side: 'HOME', serviceState: next });
+    expect(score(state, 1, 0).segments[0]?.serviceState).toEqual(next);
+  });
+
+  it('carries the serving side into the next segment; a pair says again who serves', () => {
+    const atTarget = score(run(run(fresh(), start), { type: 'SET_SERVICE', serviceState: serving }), 17, 20);
+    expect(run(atTarget, start).segments[1]?.serviceState).toBeNull();
+    const single = unwrap(transitionRelay(unwrap(createRelay({ checkpoints: [2, 4], segments: [{ discipline: 'SINGLES' }, { discipline: 'SINGLES' }] })), { type: 'START_SEGMENT', homeLineup: ['h1'], awayLineup: ['a1'] }, rosters));
+    const reached = score(run(single, { type: 'SET_SERVICE', serviceState: serving }), 1, 2);
+    expect(run(reached, { type: 'START_SEGMENT', homeLineup: ['h2'], awayLineup: ['a2'] }).segments[1]?.serviceState).toEqual({ side: 'AWAY', playerIndex: 0, homeRight: 0, awayRight: 0 });
+  });
+
+  it('has three a side say again who serves in a new segment', () => {
+    const configuration = { checkpoints: [2, 4], segments: [{ discipline: 'TRIPLES' as const }, { discipline: 'TRIPLES' as const }] };
+    const three = { type: 'START_SEGMENT', homeLineup: ['h1', 'h2', 'h3'], awayLineup: ['a1', 'a2', 'a3'] } as const;
+    const first = run(unwrap(createRelay(configuration)), three);
+    const reached = score(run(first, { type: 'SET_SERVICE', serviceState: serving }), 1, 2);
+    expect(run(reached, three).segments[1]?.serviceState).toBeNull();
+  });
+
+  it('takes a server only while a segment is being played', () => {
+    expect(transitionRelay(fresh(), { type: 'SET_SERVICE', serviceState: serving }, rosters).ok).toBe(false);
+  });
+});

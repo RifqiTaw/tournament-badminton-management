@@ -67,7 +67,7 @@ export function relayBoard(match: Pick<ScorerMatch, 'relay' | 'status'>): Pick<B
   const names = new Map([...relay.rosters.home, ...relay.rosters.away].map((player) => [player.id, player.name]));
   const named = (ids: readonly string[]) => ids.map((id) => names.get(id) ?? 'Pemain');
   return {
-    sets: [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS' }],
+    sets: [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS', serviceState: relay.state.segments.at(-1)?.serviceState ?? null }],
     segment: {
       number,
       target: relay.state.configuration.checkpoints[number - 1] ?? 0,

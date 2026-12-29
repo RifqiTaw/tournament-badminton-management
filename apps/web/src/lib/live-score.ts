@@ -12,11 +12,26 @@ export interface LiveScoreFields {
   winner: 'home' | 'away' | null;
   /** Ids of the players in the relay segment being played; empty otherwise. */
   onCourt: string[];
+  /** The relay player serving now, by id. */
+  servingId: string | null;
   /** When the score last changed on the server. */
   updatedAt: string | null;
   /** The match clock: when the match started, and when it finished. */
   startedAt: string | null;
   completedAt: string | null;
+}
+
+/**
+ * The player serving in a relay, by id: its card lists squads, not a line-up, so an index
+ * would not do.
+ */
+export function relayServer(match: MatchSummary): string | null {
+  if (match.status !== 'IN_PROGRESS' || !match.relay?.canScore) return null;
+  const segment = match.relay.state.segments.at(-1);
+  const service = segment?.serviceState;
+  if (!segment || !service) return null;
+  const lineup = service.side === 'HOME' ? segment.homeLineup : segment.awayLineup;
+  return lineup[service.playerIndex] ?? null;
 }
 
 /** Both sides' players in the relay segment being played now. */
@@ -46,6 +61,7 @@ export function liveScoreFields(match: MatchSummary): LiveScoreFields {
         ? []
         : (match.sets ?? []).map((set) => ({ home: set.homeScore, away: set.awayScore, live: set.status === 'IN_PROGRESS' })),
     serviceState: match.status === 'IN_PROGRESS' ? match.sets?.find((set) => set.status === 'IN_PROGRESS')?.serviceState ?? null : null,
+    servingId: relayServer(match),
     onCourt: relayPlayersOnCourt(match),
     updatedAt: match.updatedAt ?? null,
     startedAt: match.startedAt ?? null,

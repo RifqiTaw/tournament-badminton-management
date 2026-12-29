@@ -31,7 +31,7 @@ describe('monitor board', () => {
   });
   it('draws a relay as its cumulative points, the segment and who is playing it', () => {
     const playing = relayBoard(relay(true))!;
-    expect(playing.sets).toEqual([{ setNumber: 1, homeScore: 20, awayScore: 12, status: 'IN_PROGRESS' }]);
+    expect(playing.sets).toEqual([{ setNumber: 1, homeScore: 20, awayScore: 12, status: 'IN_PROGRESS', serviceState: null }]);
     expect(gameLabel(score(playing))).toBe('SEGMEN 1 · TARGET 20');
     expect(playing.players).toEqual({ home: ['Andi'], away: ['Candra'] });
     expect(gameLabel(score(relayBoard(relay(false))!))).toBe('SEGMEN 2 · MENUNGGU PEMAIN');

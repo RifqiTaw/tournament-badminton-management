@@ -155,7 +155,7 @@
     var view = {};
     var key;
     for (key in match) view[key] = match[key];
-    view.sets = [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS' }];
+    view.sets = [{ setNumber: number, homeScore: relay.homeScore, awayScore: relay.awayScore, status: 'IN_PROGRESS', serviceState: (relay.state.segments.length && relay.state.segments[relay.state.segments.length - 1].serviceState) || null }];
     view.segment = { number: number, target: relay.state.configuration.checkpoints[number - 1], waiting: relay.activeSegment !== null && !relay.canScore };
     var segment = relay.canScore ? relay.state.segments[relay.state.segments.length - 1] : null;
     if (!segment) return view;

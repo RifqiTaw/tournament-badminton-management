@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { asc, eq, inArray } from 'drizzle-orm';
-import { createRelay, transitionRelay, unwrap, type RelayCommand, type RelayState, type TieRubberDefinition } from '@tournament/domain';
+import { createRelay, transitionRelay, unwrap, type RelayCommand, type RelayService, type RelayState, type TieRubberDefinition } from '@tournament/domain';
 import type { Database } from '../connection.js';
 import { lockMatchById, type Transaction } from '../transaction.js';
 import { matches, relaySegments, relayStates, teamRosterMembers, tournamentCategories } from '../schema.js';
@@ -21,7 +21,7 @@ export async function readRelayState(transaction: Database | Transaction, match:
     resultType: match.resultType as RelayState['resultType'],
     winner: match.winnerTeamId === null ? null : match.winnerTeamId === match.homeTeamId ? 'HOME' : 'AWAY',
     forfeitingSide: forfeitingId === null ? null : forfeitingId === match.homeTeamId ? 'HOME' : 'AWAY',
-    segments: segments.map(({ segmentNumber, homeLineup, awayLineup, homeScore, awayScore }) => ({ segmentNumber, homeLineup, awayLineup, homeScore, awayScore })),
+    segments: segments.map(({ segmentNumber, homeLineup, awayLineup, homeScore, awayScore, serviceState }) => ({ segmentNumber, homeLineup, awayLineup, homeScore, awayScore, serviceState: serviceState as RelayService | null })),
   };
 }
 

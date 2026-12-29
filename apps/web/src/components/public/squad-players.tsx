@@ -1,3 +1,4 @@
+import { Shuttlecock } from "@/components/public/court-art";
 import { cn } from "@/lib/utils";
 
 export interface SquadPlayer {
@@ -12,11 +13,14 @@ const MAX_SHOWN = 6;
 export function SquadPlayers({
   players,
   onCourt = [],
+  servingId,
   className,
 }: {
   players: readonly SquadPlayer[];
   /** Ids of the players in the relay segment being played. */
   onCourt?: readonly string[];
+  /** The one of them serving now. */
+  servingId?: string | null | undefined;
   className?: string;
 }) {
   if (players.length === 0) return null;
@@ -38,6 +42,11 @@ export function SquadPlayers({
               title="Sedang main"
               className="ml-1.5 inline-block size-1.5 rounded-full bg-brand-600 align-middle motion-safe:animate-pulse"
             />
+          ) : null}
+          {player.id === servingId ? (
+            <span role="img" aria-label="sedang servis" className="ml-1.5 inline-flex align-middle text-brand-700">
+              <Shuttlecock className="size-3.5" />
+            </span>
           ) : null}
         </li>
       ))}

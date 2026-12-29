@@ -19,6 +19,16 @@ export interface RelaySegment {
   readonly awayLineup: readonly string[];
   readonly homeScore: number;
   readonly awayScore: number;
+  readonly serviceState?: RelayService | null | undefined;
+}
+/** Who serves; the indexes point into the segment's lineups. */
+export interface RelayService {
+  readonly side: Side;
+  readonly playerIndex: number;
+  readonly homeRight: number;
+  readonly awayRight: number;
+  /** Three a side only: who of each side served last. */
+  readonly turns?: { readonly home: number | null; readonly away: number | null } | undefined;
 }
 /** Revision belongs to the owning match, not to individual segments. */
 export interface RelayState {
@@ -111,9 +121,10 @@ export function validateRelayState(state: RelayState, rosters: RelayRosters): Re
 
 export type RelayCommand =
   | { readonly type: 'START_SEGMENT'; readonly homeLineup: readonly string[]; readonly awayLineup: readonly string[] }
-  | { readonly type: 'POINT'; readonly side: Side }
+  | { readonly type: 'POINT'; readonly side: Side; readonly serviceState?: RelayService | undefined }
   /** Only the latest segment can be corrected; never silently rewrite later play. */
-  | { readonly type: 'CORRECT_SCORE'; readonly segmentNumber: number; readonly homeScore: number; readonly awayScore: number }
+  | { readonly type: 'CORRECT_SCORE'; readonly segmentNumber: number; readonly homeScore: number; readonly awayScore: number; readonly serviceState?: RelayService | undefined }
+  | { readonly type: 'SET_SERVICE'; readonly serviceState: RelayService }
   | { readonly type: 'WALKOVER' | 'RETIRE'; readonly side: Side }
   | { readonly type: 'CANCEL' };
 
@@ -139,7 +150,10 @@ export function transitionRelay(state: RelayState, command: RelayCommand, roster
         if (!lineup.ok) return lineup;
       }
     }
-    next = { ...state, status: 'IN_PROGRESS', segments: [...state.segments, { segmentNumber: state.segments.length + 1, homeLineup: [...command.homeLineup], awayLineup: [...command.awayLineup], ...relayScore(state) }] };
+    // The service stays with the side that had it. A pair or three have to say who of them serves.
+    const serving = last?.serviceState?.side;
+    const serviceState = serving && command.homeLineup.length === 1 ? { side: serving, playerIndex: 0, homeRight: 0, awayRight: 0 } : null;
+    next = { ...state, status: 'IN_PROGRESS', segments: [...state.segments, { segmentNumber: state.segments.length + 1, homeLineup: [...command.homeLineup], awayLineup: [...command.awayLineup], ...relayScore(state), serviceState }] };
   } else if (command.type === 'POINT' || command.type === 'CORRECT_SCORE') {
     if (!last) return invalid('Start a segment with valid lineups before scoring');
     if (command.type === 'POINT' && (Math.max(last.homeScore, last.awayScore) === checkpoint || (command.side !== Side.HOME && command.side !== Side.AWAY))) return invalid('Segment has ended or side is invalid');
@@ -147,7 +161,10 @@ export function transitionRelay(state: RelayState, command: RelayCommand, roster
     const homeScore = command.type === 'POINT' ? last.homeScore + (command.side === Side.HOME ? 1 : 0) : command.homeScore;
     const awayScore = command.type === 'POINT' ? last.awayScore + (command.side === Side.AWAY ? 1 : 0) : command.awayScore;
     const finished = Math.max(homeScore, awayScore) === state.configuration.checkpoints.at(-1);
-    next = { ...state, status: finished ? 'COMPLETED' : 'IN_PROGRESS', resultType: finished ? 'NORMAL' : null, winner: finished ? (homeScore > awayScore ? Side.HOME : Side.AWAY) : null, segments: [...state.segments.slice(0, -1), { ...last, homeScore, awayScore }] };
+    next = { ...state, status: finished ? 'COMPLETED' : 'IN_PROGRESS', resultType: finished ? 'NORMAL' : null, winner: finished ? (homeScore > awayScore ? Side.HOME : Side.AWAY) : null, segments: [...state.segments.slice(0, -1), { ...last, homeScore, awayScore, serviceState: command.serviceState ?? last.serviceState ?? null }] };
+  } else if (command.type === 'SET_SERVICE') {
+    if (!last || Math.max(last.homeScore, last.awayScore) === checkpoint) return invalid('Start a segment with valid lineups before scoring');
+    next = { ...state, segments: [...state.segments.slice(0, -1), { ...last, serviceState: command.serviceState }] };
   } else if (command.type === 'CANCEL') {
     next = { ...state, status: 'CANCELLED' };
   } else {

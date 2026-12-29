@@ -1,4 +1,4 @@
-import type { ServiceState } from '@tournament/contracts';
+import type { RelayServiceState, ServiceState } from '@tournament/contracts';
 
 type Side = ServiceState['side'];
 type Index = 0 | 1;
@@ -28,6 +28,19 @@ export function afterRally(current: ServiceState, winner: Side, nextScore: { hom
   const isDoubles = winner === 'HOME' ? doubles.home : doubles.away;
   const score = winner === 'HOME' ? nextScore.home : nextScore.away;
   return { ...current, side: winner, playerIndex: isDoubles && score % 2 !== 0 ? (1 - right) as Index : isDoubles ? right : 0 };
+}
+
+/**
+ * Three a side have no courts to swap: a side keeps its server while it wins, and each time
+ * the service comes back to it the next of its three serves (1, 2, 3 as lined up).
+ */
+export function afterTrioRally(current: RelayServiceState, winner: Side): RelayServiceState {
+  if (winner === current.side) return current;
+  const key = winner === 'HOME' ? 'home' : 'away';
+  const turns = current.turns ?? { home: null, away: null };
+  const last = turns[key];
+  const playerIndex = last === null ? 0 : (last + 1) % 3;
+  return { side: winner, playerIndex, homeRight: 0, awayRight: 0, turns: { ...turns, [key]: playerIndex } };
 }
 
 /**

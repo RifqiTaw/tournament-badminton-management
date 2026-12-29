@@ -2,11 +2,22 @@ import { z } from 'zod';
 import type { RelayState as DomainRelayState } from '@tournament/domain';
 import type { Expect, Equals } from '../common/type-assert.js';
 import { entityIdSchema, revisionSchema } from '../common/primitives.js';
+import { serviceStateSchema } from '../common/service-state.js';
 import { sideSchema } from '../enums.js';
 import { genderSchema } from './player.js';
 import { relaySegmentKindSchema } from './rubber.js';
 
 const score = z.number().int().min(0).max(2147483647);
+const turn = z.number().int().min(0).max(2).nullable();
+/**
+ * As in an ordinary match, but three a side can be served by a third player. They serve in
+ * turn, so `turns` keeps who of each side served last.
+ */
+export const relayServiceStateSchema = serviceStateSchema.extend({
+  playerIndex: z.number().int().min(0).max(2),
+  turns: z.object({ home: turn, away: turn }).optional(),
+});
+export type RelayServiceState = z.infer<typeof relayServiceStateSchema>;
 export const relayConfigurationSchema = z.object({
   checkpoints: z.array(score.positive()).min(1).refine(
     (values) => values.every((value, index) => index === 0 || value > values[index - 1]!),
@@ -24,6 +35,8 @@ export const relaySegmentSchema = z.object({
   awayLineup: lineup,
   homeScore: score,
   awayScore: score,
+  /** Who serves in this segment; absent until the referee has said. */
+  serviceState: relayServiceStateSchema.nullish(),
 });
 export type RelaySegment = z.infer<typeof relaySegmentSchema>;
 /** Shape only: cumulative continuity, roster eligibility and winners belong to domain. */
@@ -50,8 +63,9 @@ export const relayCommandRequestSchema = z.object({
   expectedRevision: revisionSchema,
   command: z.discriminatedUnion('type', [
     z.object({ type: z.literal('START_SEGMENT'), homeLineup: lineup, awayLineup: lineup }),
-    z.object({ type: z.literal('POINT'), side: sideSchema }),
-    z.object({ type: z.literal('CORRECT_SCORE'), segmentNumber: z.number().int().positive(), homeScore: score, awayScore: score }),
+    z.object({ type: z.literal('POINT'), side: sideSchema, serviceState: relayServiceStateSchema.optional() }),
+    z.object({ type: z.literal('CORRECT_SCORE'), segmentNumber: z.number().int().positive(), homeScore: score, awayScore: score, serviceState: relayServiceStateSchema.optional() }),
+    z.object({ type: z.literal('SET_SERVICE'), serviceState: relayServiceStateSchema }),
     z.object({ type: z.literal('WALKOVER'), side: sideSchema }),
     z.object({ type: z.literal('RETIRE'), side: sideSchema }),
     z.object({ type: z.literal('CANCEL') }),

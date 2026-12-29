@@ -1,5 +1,6 @@
 import { relayProjectionSchema } from './relay.js';
 import { z } from 'zod';
+import { serviceStateSchema, type ServiceState } from '../common/service-state.js';
 import {
   countSchema,
   entityIdSchema,
@@ -29,13 +30,7 @@ import { scoringRulesSchema } from './configuration.js';
  * here would create two sources of truth for the same rule.
  */
 
-export const serviceStateSchema = z.object({
-  side: sideSchema,
-  playerIndex: z.number().int().min(0).max(1),
-  homeRight: z.number().int().min(0).max(1),
-  awayRight: z.number().int().min(0).max(1),
-});
-export type ServiceState = z.infer<typeof serviceStateSchema>;
+export { serviceStateSchema, type ServiceState };
 
 export const matchSetSchema = z.object({
   setNumber: positiveIntSchema,
@@ -451,7 +446,7 @@ export type ReopenMatchRequest = z.infer<typeof reopenMatchRequestSchema>;
 export const resetMatchResultRequestSchema = z.object({ reason: reasonSchema });
 export type ResetMatchResultRequest = z.infer<typeof resetMatchResultRequestSchema>;
 
-/** `POST /admin/categories/:id/reset-results` — the same for every played match of an imported category. */
+/** `POST /admin/categories/:id/reset-results` — the same for every played match of a category. */
 export const resetCategoryResultsRequestSchema = z.object({ reason: reasonSchema });
 export type ResetCategoryResultsRequest = z.infer<typeof resetCategoryResultsRequestSchema>;
 

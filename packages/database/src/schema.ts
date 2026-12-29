@@ -981,6 +981,8 @@ export const relaySegments = pgTable('relay_segments', {
   awayLineup: uuid('away_lineup').array().notNull(),
   homeScore: integer('home_score').notNull(),
   awayScore: integer('away_score').notNull(),
+  // Who serves, as in match_sets; null until the referee has said.
+  serviceState: jsonb('service_state'),
 }, (table) => [
   unique('uniq_relay_segment_number').on(table.matchId, table.segmentNumber),
   check('chk_relay_segment_number', sql`${table.segmentNumber} > 0`),

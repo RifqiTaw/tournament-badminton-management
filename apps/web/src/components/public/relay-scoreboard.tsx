@@ -1,6 +1,7 @@
 import type { MatchSummary } from "@tournament/contracts";
 
 import { MatchClock } from "@/components/match-clock";
+import { Shuttlecock } from "@/components/public/court-art";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { resultTypeLabel } from "@/lib/labels";
@@ -39,6 +40,7 @@ export function RelayScoreboard({
   const live = match.status === "IN_PROGRESS";
   const current = live && relay.canScore ? played.at(-1) : undefined;
   const number = relay.activeSegment;
+  const service = current?.serviceState;
   const state = live
     ? current
       ? "Berlangsung"
@@ -105,6 +107,11 @@ export function RelayScoreboard({
                     {(entry.players.length ? entry.players : [entry.team]).map((player, index) => (
                       <p key={index} className="break-words text-sm font-bold leading-snug text-slate-900 sm:text-lg">
                         {player}
+                        {service?.side === entry.side && service.playerIndex === index ? (
+                          <span role="img" aria-label="sedang servis" className="ml-1.5 inline-flex align-middle text-brand-700">
+                            <Shuttlecock className="size-4" />
+                          </span>
+                        ) : null}
                       </p>
                     ))}
                     {entry.players.length ? (

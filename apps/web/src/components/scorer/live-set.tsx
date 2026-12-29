@@ -43,6 +43,39 @@ interface SideInfo {
 
 type Court = "right" | "left";
 
+/** The two service courts of a side, upper box first; null while who stands where is not known. */
+export function courtBoxes({ side, people, state, serving, servingScore, onLeft }: {
+  side: Side;
+  people: string[];
+  state: ServiceState | null | undefined;
+  serving: Side | null;
+  /** The serving side's points: even serves from the right court. */
+  servingScore: number;
+  onLeft: boolean;
+}): [Box, Box] | null {
+  // Server and receiver stand in the court of the same name.
+  const live: Court | null = serving === null ? null : serveFromRight(servingScore) ? "right" : "left";
+  const at: Record<Court, string | null> = { right: null, left: null };
+  if (people.length === 2 && state) {
+    const right = side === "HOME" ? state.homeRight : state.awayRight;
+    at.right = people[right] ?? null;
+    at.left = people[1 - right] ?? null;
+  } else if (people.length === 1 && live !== null) {
+    // Singles (or a side known only by its name): it plays from the court in use.
+    at[live] = people[0]!;
+  } else {
+    return null;
+  }
+  const box = (court: Court): Box => ({
+    court,
+    name: at[court],
+    role: live !== court || serving === null ? null : serving === side ? "server" : "receiver",
+    tracked: state?.side === side,
+  });
+  const upper: Court = onLeft ? "left" : "right";
+  return [box(upper), box(upper === "left" ? "right" : "left")];
+}
+
 /**
  * One half of the court, as the referee sees it from the chair: net in the middle of the
  * screen. The half on the screen's left faces right, so its players' right service court is
@@ -193,7 +226,7 @@ export function ScoreCard({
         {stack(upperCourt, "top", upper, plain ? info.players[0] ?? null : boxes ? null : info.players.join(" / "))}
       </span>
       <span data-court={plain ? undefined : lowerCourt} data-role={lower?.role ?? undefined} className={cn("row-start-3", serviceColumn, cell(lower))}>
-        {stack(lowerCourt, "bottom", lower, plain ? info.players[1] ?? null : null)}
+        {stack(lowerCourt, "bottom", lower, plain ? info.players.slice(1).join(" / ") || null : null)}
       </span>
 
       {/* A soft wash, darker at the back line and lighter towards the net, so the flat colour has some depth. */}
@@ -235,13 +268,15 @@ export function Net({ className }: { className?: string }) {
 }
 
 /** Choosing who serves first: tap the server, then (in doubles) the receiver. */
-function PickCard({
+export function PickCard({
   info,
   step,
   picked,
   selectable,
   onPick,
+  className,
 }: {
+  className?: string;
   info: SideInfo;
   step: "server" | "receiver";
   /** The server already chosen on this card. */
@@ -250,7 +285,7 @@ function PickCard({
   onPick: (index: number) => void;
 }) {
   return (
-    <div data-side={info.side} className={cn("flex min-w-0 flex-col justify-center gap-3 rounded-3xl border-2 p-3", CARD_HEIGHT, CARD.idle)}>
+    <div data-side={info.side} className={cn("flex min-w-0 flex-col justify-center gap-3 rounded-3xl border-2 p-3", CARD_HEIGHT, CARD.idle, className)}>
       {info.players.map((name, index) => (
         <button
           key={index}
@@ -325,33 +360,8 @@ export function LiveSet({
   // Who won the last rally: this phone's last tap, else (no history on this phone, e.g. the
   // game was scored elsewhere) the tracked server, who by the rules won the rally before.
   const lastWinner: Side | null = lastPoint ?? (set.serviceState && set.homeScore + set.awayScore > 0 ? set.serviceState.side : null);
-  // Server and receiver stand in the court of the same name: right while the server's score is even.
-  const live: Court | null = serving === null ? null : serveFromRight(info[serving].score) ? "right" : "left";
-
-  /** The two service courts of a side, upper box first, with who stands in each. */
-  function boxesOf(side: Side, onLeft: boolean): [Box, Box] | null {
-    const people = info[side].players;
-    const state = set.serviceState;
-    const at: Record<Court, string | null> = { right: null, left: null };
-    if (people.length === 2 && state) {
-      const right = side === "HOME" ? state.homeRight : state.awayRight;
-      at.right = people[right] ?? null;
-      at.left = people[1 - right] ?? null;
-    } else if (people.length === 1 && live !== null) {
-      // Singles (or a side known only by its name): it plays from the court in use.
-      at[live] = people[0]!;
-    } else {
-      return null;
-    }
-    const box = (court: Court): Box => ({
-      court,
-      name: at[court],
-      role: live !== court || serving === null ? null : serving === side ? "server" : "receiver",
-      tracked: state?.side === side,
-    });
-    const upper: Court = onLeft ? "left" : "right";
-    return [box(upper), box(upper === "left" ? "right" : "left")];
-  }
+  const boxesOf = (side: Side, onLeft: boolean) =>
+    courtBoxes({ side, people: info[side].players, state: set.serviceState, serving, servingScore: serving === null ? 0 : info[serving].score, onLeft });
 
   // Choosing the first server (tracked matches only): required until chosen, or on request.
   const needsService = !set.serviceState && canTrackService;

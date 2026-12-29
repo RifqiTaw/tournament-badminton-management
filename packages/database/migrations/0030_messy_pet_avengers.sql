@@ -1,0 +1,1 @@
+ALTER TABLE "relay_segments" ADD COLUMN "service_state" jsonb;

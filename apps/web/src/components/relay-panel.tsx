@@ -1,17 +1,20 @@
 'use client';
 
-import type { MatchSummary, RelayCommandRequest } from '@tournament/contracts';
+import type { MatchSummary, RelayCommandRequest, RelayServiceState } from '@tournament/contracts';
 import { ArrowLeftRight, CheckCircle2, Minus, Undo2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 
 import { Field, selectClassName } from '@/components/admin/form-field';
 import { LineupOptions, requiredGender } from '@/components/lineup-options';
-import { DOUBLE_TAP_GUARD_MS, Net, ScoreCard } from '@/components/scorer/live-set';
+import { Shuttlecock } from '@/components/public/court-art';
+import { courtBoxes, DOUBLE_TAP_GUARD_MS, Net, PickCard, ScoreCard } from '@/components/scorer/live-set';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { matchStatusLabel, resultTypeLabel } from '@/lib/labels';
+import { serveFromRight } from '@/lib/scorer/game-status';
+import { afterRally, afterTrioRally, chooseService } from '@/lib/scorer/service';
 import { lineupSizeOf, rubberKindLabel } from '@/lib/team-tie';
 import { cn } from '@/lib/utils';
 
@@ -46,7 +49,11 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
   const locked = useRef(false);
   const lastTap = useRef<{ side: Side | null; at: number }>({ side: null, at: 0 });
   /** The point on its way, shown at once. */
-  const [sending, setSending] = useState<{ revision: number; side: Side } | null>(null);
+  const [sending, setSending] = useState<{ revision: number; side: Side; service: RelayServiceState | undefined } | null>(null);
+  /** The service just before each point tapped here, by segment and score, to give it back on undo. */
+  const serviceBefore = useRef(new Map<string, RelayServiceState>());
+  const [correcting, setCorrecting] = useState(false);
+  const [pickedServer, setPickedServer] = useState<{ side: Side; index: number } | null>(null);
   /** The last point tapped on this screen, so it can be taken back with one tap. */
   const [last, setLast] = useState<{ segment: number; side: Side } | null>(null);
   /** The point that would end the match, held until it is confirmed. */
@@ -102,6 +109,50 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
       ? score.HOME >= score.AWAY ? 'HOME' : 'AWAY'
       : last?.segment === running && score[last.side] > floor[last.side] ? last.side : null);
 
+  const lineups: Record<Side, readonly string[]> = { HOME: inPlay?.homeLineup ?? [], AWAY: inPlay?.awayLineup ?? [] };
+  const pairs = lineups.HOME.length === 2;
+  const stored = inPlay?.serviceState ?? null;
+  // Three a side have no courts to swap, and serve in turn instead.
+  const trio = lineups.HOME.length > 2;
+  /** The service once `side` has won the rally now being played. */
+  const serviceAfter = (side: Side): RelayServiceState | undefined =>
+    !stored ? undefined : trio ? afterTrioRally(stored, side) : afterRally(stored, side, { home: relay.homeScore + (side === 'HOME' ? 1 : 0), away: relay.awayScore + (side === 'AWAY' ? 1 : 0) }, { home: pairs, away: pairs });
+  const service = winning
+    ? serviceAfter(winning) ?? null
+    : sending && sending.revision === match.revision ? sending.service ?? stored : stored;
+  const picking = !!inPlay && !!onCommand && !winning && (!stored || correcting);
+  // A new segment's server comes from the side that had the service when the last one ended.
+  const serverSide: Side | null = correcting ? null : played.at(-2)?.serviceState?.side ?? null;
+
+  function finishPick(side: Side, server: number, receiver: number) {
+    setPickedServer(null);
+    setCorrecting(false);
+    const turns = stored?.turns ?? { home: null, away: null };
+    const serviceState: RelayServiceState = trio
+      ? { side, playerIndex: server, homeRight: 0, awayRight: 0, turns: { ...turns, [side === 'HOME' ? 'home' : 'away']: server } }
+      : chooseService(side, server as 0 | 1, receiver as 0 | 1, { home: relay!.homeScore, away: relay!.awayScore });
+    void send({ type: 'SET_SERVICE', serviceState });
+  }
+  function pick(side: Side, index: number) {
+    if (pickedServer !== null) finishPick(pickedServer.side, pickedServer.index, index);
+    // Only a pair says who receives.
+    else if (!pairs) finishPick(side, index, 0);
+    else setPickedServer({ side, index });
+  }
+
+  /** Where each of three stands is not tracked: the server in the court the score calls for, the other two in the other. */
+  function trioBoxes(people: string[], server: number, serving: number, onLeft: boolean) {
+    const live = serveFromRight(serving) ? 'right' : 'left';
+    const box = (court: 'right' | 'left') => ({
+      court,
+      name: court === live ? people[server] ?? null : people.filter((_, index) => index !== server).join(' / '),
+      role: court === live ? ('server' as const) : null,
+      tracked: true,
+    });
+    const upper = onLeft ? 'left' : 'right';
+    return [box(upper), box(upper === 'left' ? 'right' : 'left')] as [ReturnType<typeof box>, ReturnType<typeof box>];
+  }
+
   function point(side: Side) {
     if (locked.current || winning) return;
     const now = Date.now();
@@ -109,12 +160,14 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
     lastTap.current = { side, at: now };
     buzz();
     setLast({ segment: running, side });
+    if (stored) serviceBefore.current.set(`${running}:${relay!.homeScore}-${relay!.awayScore}`, stored);
     if (score[side] + 1 === checkpoints.at(-1)) {
       setWinning(side);
       return;
     }
-    setSending({ revision: match.revision, side });
-    void send({ type: 'POINT', side });
+    const next = serviceAfter(side);
+    setSending({ revision: match.revision, side, service: next });
+    void send({ type: 'POINT', side, ...(next ? { serviceState: next } : {}) });
   }
   function takeBack(side: Side) {
     setLast(null);
@@ -123,8 +176,11 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
       setWinning(null);
       return;
     }
+    const homeScore = relay!.homeScore - (side === 'HOME' ? 1 : 0);
+    const awayScore = relay!.awayScore - (side === 'AWAY' ? 1 : 0);
+    const previous = serviceBefore.current.get(`${running}:${homeScore}-${awayScore}`);
     void send(
-      { type: 'CORRECT_SCORE', segmentNumber: running, homeScore: relay!.homeScore - (side === 'HOME' ? 1 : 0), awayScore: relay!.awayScore - (side === 'AWAY' ? 1 : 0) },
+      { type: 'CORRECT_SCORE', segmentNumber: running, homeScore, awayScore, ...(previous ? { serviceState: previous } : {}) },
       'Batalkan poin',
     );
   }
@@ -132,8 +188,9 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
     if (!winning) return;
     const side = winning;
     setWinning(null);
-    setSending({ revision: match.revision, side });
-    void send({ type: 'POINT', side });
+    const next = serviceAfter(side);
+    setSending({ revision: match.revision, side, service: next });
+    void send({ type: 'POINT', side, ...(next ? { serviceState: next } : {}) });
   }
 
   const header =
@@ -165,35 +222,77 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
         </ol>
       </div>
 
+      {inPlay && onCommand && picking ? (
+        <div className="flex items-center justify-between gap-2 rounded-2xl bg-slate-900 px-4 py-3 text-white">
+          <p className="font-semibold">
+            {pickedServer !== null
+              ? 'Ketuk penerima servis'
+              : serverSide !== null
+                ? `Servis di ${team[serverSide]}: ketuk pemain yang servis`
+                : 'Ketuk pemain yang servis'}
+          </p>
+          {stored ? (
+            <button type="button" onClick={() => { setCorrecting(false); setPickedServer(null); }} className="rounded-lg px-2 py-1 text-sm text-slate-300 underline">
+              Batal
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {inPlay && onCommand ? (
         <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-y-2">
-          {order.flatMap((side, index) => [
-            index === 1 ? <Net key="net" className={CARD_HEIGHT} /> : null,
-            <div key={side} className="flex min-w-0 flex-col gap-2">
-              <ScoreCard
-                plain
-                info={{ side, label: team[side], players: named(side === 'HOME' ? inPlay.homeLineup : inPlay.awayLineup), score: score[side] }}
-                boxes={null}
-                onLeft={index === 0}
-                scored={last?.side === side && last.segment === running}
-                badge={null}
-                dimmed={winning !== null && winning !== side}
-                disabled={pending || winning !== null}
-                onTap={() => point(side)}
-                className={CARD_HEIGHT}
-                scoreTestId={`relay-${side.toLowerCase()}-score`}
-              />
-              <button
-                type="button"
-                aria-label={`Kurangi satu poin ${team[side]}`}
-                disabled={disabled || (winning !== side && score[side] <= floor[side])}
-                onClick={() => takeBack(side)}
-                className={cn('flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white text-lg font-bold text-slate-700 active:scale-[0.97] disabled:opacity-40', index === 0 ? 'mr-1.5' : 'ml-1.5')}
-              >
-                <Minus aria-hidden="true" className="size-5" />1
-              </button>
-            </div>,
-          ])}
+          {order.flatMap((side, index) => {
+            const info = { side, label: team[side], players: named(lineups[side]), score: score[side] };
+            const serving = service?.side ?? null;
+            const boxes = !service
+              ? null
+              : !trio
+                ? courtBoxes({ side, people: info.players, state: service, serving, servingScore: serving ? score[serving] : 0, onLeft: index === 0 })
+                : serving === side ? trioBoxes(info.players, service.playerIndex, score[side], index === 0) : null;
+            return [
+              index === 1 ? <Net key="net" className={cn(CARD_HEIGHT, 'self-end', !picking && 'mb-14')} /> : null,
+              <div key={side} className="flex min-w-0 flex-col gap-2">
+                <p className="flex min-h-10 items-center justify-center text-center text-sm font-bold text-slate-800">
+                  <span className="line-clamp-2 min-w-0 [overflow-wrap:anywhere]">{team[side]}</span>
+                </p>
+                {picking ? (
+                  <PickCard
+                    info={info}
+                    step={pickedServer === null ? 'server' : 'receiver'}
+                    picked={pickedServer?.side === side ? pickedServer.index : null}
+                    selectable={!disabled && (pickedServer === null ? serverSide === null || serverSide === side : pickedServer.side !== side)}
+                    onPick={(chosen) => pick(side, chosen)}
+                    className={CARD_HEIGHT}
+                  />
+                ) : (
+                  <>
+                    <ScoreCard
+                      plain={!boxes}
+                      info={info}
+                      boxes={boxes}
+                      onLeft={index === 0}
+                      scored={last?.side === side && last.segment === running}
+                      badge={null}
+                      dimmed={winning !== null && winning !== side}
+                      disabled={pending || winning !== null}
+                      onTap={() => point(side)}
+                      className={CARD_HEIGHT}
+                      scoreTestId={`relay-${side.toLowerCase()}-score`}
+                    />
+                    <button
+                      type="button"
+                      aria-label={`Kurangi satu poin ${team[side]}`}
+                      disabled={disabled || (winning !== side && score[side] <= floor[side])}
+                      onClick={() => takeBack(side)}
+                      className={cn('flex min-h-12 items-center justify-center gap-1.5 rounded-2xl border border-slate-300 bg-white text-lg font-bold text-slate-700 active:scale-[0.97] disabled:opacity-40', index === 0 ? 'mr-1.5' : 'ml-1.5')}
+                    >
+                      <Minus aria-hidden="true" className="size-5" />1
+                    </button>
+                  </>
+                )}
+              </div>,
+            ];
+          })}
         </div>
       ) : (
         <Card className="overflow-hidden rounded-3xl">
@@ -220,10 +319,17 @@ export function RelayPanel({ match, home, away, onCommand, pending = false }: {
       ) : null}
 
       {onCommand && (inPlay || segmentDone) ? (
-        <button type="button" disabled={(disabled && !winning) || undoSide === null} onClick={() => undoSide && takeBack(undoSide)} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white text-base font-semibold text-slate-800 active:scale-[0.98] disabled:opacity-40">
+        <div className="flex gap-2">
+        <button type="button" disabled={(disabled && !winning) || undoSide === null} onClick={() => undoSide && takeBack(undoSide)} className="flex min-h-14 flex-1 items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white text-base font-semibold text-slate-800 active:scale-[0.98] disabled:opacity-40">
           <Undo2 aria-hidden="true" className="size-5" />
           Urungkan poin terakhir
         </button>
+          {inPlay && stored ? (
+            <button type="button" aria-label="Koreksi servis" aria-pressed={correcting} disabled={disabled || winning !== null} onClick={() => { setPickedServer(null); setCorrecting((open) => !open); }} className="grid min-h-14 w-14 place-items-center rounded-2xl border border-slate-300 bg-white text-brand-800 active:scale-[0.98] disabled:opacity-40">
+              <Shuttlecock className="size-6" />
+            </button>
+          ) : null}
+        </div>
       ) : null}
 
       {failure && <p role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">{failure}</p>}
