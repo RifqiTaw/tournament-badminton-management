@@ -21,6 +21,7 @@ import {
   matchRallyLogs,
   matchSets,
   relayStates,
+  relaySegments,
   readRelayState,
   persistRelayState,
   players,
@@ -614,49 +615,155 @@ export function createMatchService(context: ApplicationContext) {
    * Imported categories hold singles matches only (no ties, rubbers or relays) and no
    * groups or bracket, so nothing else depends on a result.
    */
-  async function resetRows(transaction: Transaction, category: { id: string; tournamentId: string }, rows: (typeof matches.$inferSelect)[], actor: Principal, reason: string, requestId?: string) {
-    const categoryId = category.id;
-    const now = context.now().toISOString();
-    for (const row of rows) {
-      const sets = await transaction.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
-      await transaction.delete(matchSets).where(eq(matchSets.matchId, row.id));
-      await transaction.delete(matchIncidents).where(eq(matchIncidents.matchId, row.id));
-      await transaction.delete(matchRallyLogs).where(eq(matchRallyLogs.matchId, row.id));
-      await transaction.update(matches).set({
-        status: 'SCHEDULED',
-        resultType: null,
-        winnerTeamId: null,
-        walkoverAgainstTeamId: null,
-        retiredTeamId: null,
-        homeSetsWon: 0,
-        awaySetsWon: 0,
-        startedAt: null,
-        completedAt: null,
-        courtId: null,
-        calledAt: null,
-        scorerDeviceId: null,
-        // Its shuttles go too: a replay counts from the first shuttle again, unvalidated.
-        shuttlesUsed: 0,
-        shuttlesVerifiedAt: null,
-        shuttlesVerifiedBy: null,
-        // A phone still holding this match sees a new revision and reloads it.
-        revision: sql`${matches.revision} + 1`,
-        updatedAt: now,
-      }).where(eq(matches.id, row.id));
-      await writeAudit(context, transaction, actor, {
-        action: 'RESET_RESULT',
-        entityType: 'MATCH',
-        entityId: row.id,
-        tournamentId: row.tournamentId,
-        categoryId,
-        beforeState: { ...matchSummary(row), sets: sets.map(matchSetDto) },
-        reason,
-        requestId,
-      });
+  /** The bracket match a fixture's winner plays next; none for the final or outside a bracket. */
+  async function knockoutNext(transaction: Transaction, row: typeof matches.$inferSelect) {
+    if (row.bracketId === null || row.bracketSlotId === null) return undefined;
+    const [source] = await transaction.select().from(bracketSlots).where(eq(bracketSlots.id, row.bracketSlotId));
+    if (source === undefined || source.feedsIntoSlotId === null) return undefined;
+    const [target] = await transaction.select().from(bracketSlots).where(eq(bracketSlots.id, source.feedsIntoSlotId));
+    if (target === undefined) return undefined;
+    const peers = await transaction.select().from(bracketSlots).where(and(eq(bracketSlots.bracketId, row.bracketId), eq(bracketSlots.roundId, target.roundId)));
+    const firstIndex = target.slotIndex % 2 === 0 ? target.slotIndex - 1 : target.slotIndex;
+    const first = peers.find((slot) => slot.slotIndex === firstIndex);
+    if (first === undefined) return undefined;
+    const [next] = await transaction.select().from(matches).where(and(eq(matches.bracketId, row.bracketId), eq(matches.bracketSlotId, first.id))).for('update');
+    return next;
+  }
+
+  /** Takes a finished fixture's winner back out of the next round, unless that round has been played. */
+  async function withdrawFromNextRound(transaction: Transaction, row: typeof matches.$inferSelect, touched: Set<string>) {
+    if (row.status !== 'COMPLETED' || row.bracketId === null) return;
+    const next = await knockoutNext(transaction, row);
+    if (next !== undefined) {
+      const rubbers = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.parentMatchId, next.id));
+      if ([next, ...rubbers].some((match) => match.status === 'IN_PROGRESS' || match.status === 'COMPLETED')) {
+        fail('DOWNSTREAM_MATCHES_PLAYED', 'Pertandingan gugur berikutnya sudah dimainkan. Kosongkan dulu hasilnya.');
+      }
     }
-    await clearSnapshots(transaction, categoryId);
-    const configuration = await loadEffectiveConfiguration(transaction, category.tournamentId, categoryId);
-    await refreshImportedRules(transaction, categoryId, configuration, now);
+    await clearKnockoutPropagation(transaction, row);
+    if (next === undefined) return;
+    // A call to court was for the pairing that is gone.
+    await transaction.update(matches).set({ ...(next.calledAt === null ? {} : { calledAt: null, courtId: null }), revision: sql`${matches.revision} + 1` }).where(eq(matches.id, next.id));
+    touched.add(next.id);
+  }
+
+  /** One match back to not played. Returns the court it keeps. */
+  async function resetRow(transaction: Transaction, row: typeof matches.$inferSelect, imported: boolean, actor: Principal, reason: string, requestId?: string) {
+    const sets = await transaction.select().from(matchSets).where(eq(matchSets.matchId, row.id)).orderBy(asc(matchSets.setNumber));
+    const relay = await readRelayState(transaction, row);
+    await transaction.delete(matchSets).where(eq(matchSets.matchId, row.id));
+    await transaction.delete(matchIncidents).where(eq(matchIncidents.matchId, row.id));
+    await transaction.delete(matchRallyLogs).where(eq(matchRallyLogs.matchId, row.id));
+    await transaction.delete(relaySegments).where(eq(relaySegments.matchId, row.id));
+    // A court given by a call goes with it; one planned on the schedule stays.
+    const courtId = imported || row.calledAt !== null ? null : row.courtId;
+    await transaction.update(matches).set({
+      status: 'SCHEDULED',
+      resultType: null,
+      winnerTeamId: null,
+      walkoverAgainstTeamId: null,
+      retiredTeamId: null,
+      homeSetsWon: 0,
+      awaySetsWon: 0,
+      homeRubbersWon: 0,
+      awayRubbersWon: 0,
+      startedAt: null,
+      completedAt: null,
+      courtId,
+      calledAt: null,
+      scorerDeviceId: null,
+      // Its shuttles go too: a replay counts from the first shuttle again, unvalidated.
+      shuttlesUsed: 0,
+      shuttlesVerifiedAt: null,
+      shuttlesVerifiedBy: null,
+      // A phone still holding this match sees a new revision and reloads it.
+      revision: sql`${matches.revision} + 1`,
+      updatedAt: context.now().toISOString(),
+    }).where(eq(matches.id, row.id));
+    await writeAudit(context, transaction, actor, {
+      action: 'RESET_RESULT',
+      entityType: 'MATCH',
+      entityId: row.id,
+      tournamentId: row.tournamentId,
+      categoryId: row.categoryId,
+      beforeState: { ...matchSummary(row), sets: sets.map(matchSetDto), ...(relay ? { relay } : {}) },
+      reason,
+      requestId,
+    });
+    return courtId;
+  }
+
+  /** A played result of a squad that has left the tournament stays: the match cannot be replayed. */
+  async function assertTeamsStillIn(transaction: Transaction, row: typeof matches.$inferSelect) {
+    const ids = [row.homeTeamId, row.awayTeamId].filter((id): id is string => id !== null);
+    if (ids.length === 0) return;
+    const left = await transaction.select({ id: teams.id }).from(teams).where(and(inArray(teams.id, ids), inArray(teams.status, ['WITHDRAWN', 'DISQUALIFIED'])));
+    if (left.length > 0) fail('INVALID_MATCH_TRANSITION', 'Salah satu peserta sudah mundur atau didiskualifikasi, jadi hasil ini tidak bisa dikosongkan');
+  }
+
+  /** A whole fixture: a match, or a tie with every one of its partai. */
+  async function resetFixture(transaction: Transaction, row: typeof matches.$inferSelect, imported: boolean, actor: Principal, reason: string, touched: Set<string>, requestId?: string) {
+    await assertTeamsStillIn(transaction, row);
+    await withdrawFromNextRound(transaction, row, touched);
+    const courtId = await resetRow(transaction, row, imported, actor, reason, requestId);
+    touched.add(row.id);
+    if (row.kind !== 'TIE') return;
+    const rubbers = await transaction.select().from(matches).where(eq(matches.parentMatchId, row.id)).orderBy(asc(matches.id)).for('update');
+    for (const rubber of rubbers) {
+      await resetRow(transaction, rubber, imported, actor, reason, requestId);
+      await transaction.update(matches).set({ courtId }).where(eq(matches.id, rubber.id));
+      touched.add(rubber.id);
+    }
+  }
+
+  /** One partai of a tie: the tie's own result is worked out again from what is left. */
+  async function resetRubber(transaction: Transaction, tie: typeof matches.$inferSelect, rubber: typeof matches.$inferSelect, actor: Principal, reason: string, touched: Set<string>, requestId?: string) {
+    await assertTeamsStillIn(transaction, tie);
+    const decided = isTerminalStatus(tie.status);
+    if (decided && tie.resultType !== 'NORMAL') fail('INVALID_MATCH_TRANSITION', 'Pertandingan beregunya berakhir WO atau dibatalkan. Kosongkan hasil di pertandingan beregunya.');
+    await withdrawFromNextRound(transaction, tie, touched);
+    await resetRow(transaction, rubber, false, actor, reason, requestId);
+    await transaction.update(matches).set({ courtId: tie.courtId }).where(eq(matches.id, rubber.id));
+    if (decided) {
+      // The partai nobody had to play once the tie was won are wanted again.
+      const dead = await transaction.update(matches)
+        .set({ status: 'SCHEDULED', completedAt: null, revision: sql`${matches.revision} + 1` })
+        .where(and(eq(matches.parentMatchId, tie.id), eq(matches.status, 'CANCELLED'), isNull(matches.startedAt)))
+        .returning({ id: matches.id });
+      for (const row of dead) touched.add(row.id);
+    }
+    const played = await transaction.select({ id: matches.id }).from(matches).where(and(eq(matches.parentMatchId, tie.id), inArray(matches.status, ['IN_PROGRESS', 'COMPLETED'])));
+    await transaction.update(matches).set({
+      status: 'SCHEDULED', resultType: null, winnerTeamId: null, completedAt: null,
+      startedAt: played.length > 0 ? tie.startedAt : null,
+      revision: sql`${matches.revision} + 1`,
+    }).where(eq(matches.id, tie.id));
+    const settled = await settleTie(transaction, tie.id, context.now().toISOString());
+    if (settled.completed) await propagateKnockout(transaction, settled.before, settled.winnerTeamId);
+    touched.add(rubber.id);
+    touched.add(tie.id);
+  }
+
+  /** Group results decide who is in the bracket, so they cannot go from under a played knockout. */
+  async function assertKnockoutUnplayed(transaction: Transaction, categoryId: string) {
+    const played = await transaction.select({ id: matches.id }).from(matches)
+      .where(and(eq(matches.categoryId, categoryId), isNotNull(matches.bracketId), inArray(matches.status, ['IN_PROGRESS', 'COMPLETED']))).limit(1);
+    if (played.length > 0) fail('DOWNSTREAM_MATCHES_PLAYED', 'Babak gugur sudah dimainkan. Kosongkan dulu hasil babak gugur.');
+  }
+
+  async function finishReset(transaction: Transaction, category: ResettableCategory) {
+    await clearSnapshots(transaction, category.id);
+    if (category.scheduleSource !== 'IMPORT') return;
+    const configuration = await loadEffectiveConfiguration(transaction, category.tournamentId, category.id);
+    await refreshImportedRules(transaction, category.id, configuration, context.now().toISOString());
+  }
+
+  type ResettableCategory = { id: string; tournamentId: string; scheduleSource: string };
+
+  async function loadCategory(categoryId: string) {
+    const category = (await context.db.select({ id: tournamentCategories.id, scheduleSource: tournamentCategories.scheduleSource, tournamentId: tournamentCategories.tournamentId }).from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)).limit(1))[0];
+    if (category === undefined) fail('NOT_FOUND', 'Kategori tidak ditemukan');
+    return category;
   }
 
   async function assertImportedCategory(categoryId: string) {
@@ -1320,38 +1427,58 @@ export function createMatchService(context: ApplicationContext) {
       return command(id, { type: 'reopenMatch', reason }, undefined, principal, undefined, { action: 'REOPEN', reason, requestId });
     },
 
-    /** "Kosongkan hasil": one played imported match back to not played. */
+    /** "Kosongkan hasil": one played match, tie or partai back to not played. */
     async resetResult(id: string, reason: string, actor: Principal, requestId?: string) {
       const current = await loadMatch(id);
-      const category = await assertImportedCategory(current.categoryId);
-      if (current.externalRef === null || current.kind !== 'SINGLE') fail('INVALID_MATCH_TRANSITION', 'Hanya partai hasil impor yang bisa dikosongkan hasilnya');
+      const category = await loadCategory(current.categoryId);
+      const touched = new Set<string>();
       const updated = await context.db.transaction(async (transaction) => {
+        // Tie before rubber, as every other write locks them.
+        const tie = current.parentMatchId === null ? undefined : await lockMatchById(transaction, current.parentMatchId);
         const row = await lockMatchById(transaction, id);
         if (row === undefined) fail('NOT_FOUND', 'Pertandingan tidak ditemukan');
         if (!(PLAYED_STATUSES as readonly string[]).includes(row.status)) fail('INVALID_MATCH_TRANSITION', 'Partai ini belum dimainkan, tidak ada hasil yang perlu dikosongkan');
-        await resetRows(transaction, category, [row], actor, reason, requestId);
+        if (row.groupId !== null) await assertKnockoutUnplayed(transaction, row.categoryId);
+        if (tie === undefined) await resetFixture(transaction, row, category.scheduleSource === 'IMPORT', actor, reason, touched, requestId);
+        else await resetRubber(transaction, tie, row, actor, reason, touched, requestId);
+        await finishReset(transaction, category);
         return (await transaction.select().from(matches).where(eq(matches.id, id)))[0]!;
       });
-      await context.realtime.matchChanged(id);
+      for (const changed of touched) await context.realtime.matchChanged(changed);
       await context.realtime.categoryChanged(current.categoryId);
       return detail(updated, true);
     },
 
-    /** "Kosongkan semua hasil": every played match of an imported category back to not played. */
+    /** "Kosongkan semua hasil": every played match of a category back to not played. */
     async resetCategoryResults(categoryId: string, reason: string, actor: Principal, requestId?: string) {
-      const category = await assertImportedCategory(categoryId);
-      const ids = await context.db.transaction(async (transaction) => {
+      const category = await loadCategory(categoryId);
+      const touched = new Set<string>();
+      const reset = await context.db.transaction(async (transaction) => {
         // Locked in id order, like every other multi-match write, so it cannot deadlock a scorer.
         const rows = await transaction.select().from(matches)
-          .where(and(eq(matches.categoryId, categoryId), isNotNull(matches.externalRef), inArray(matches.status, [...PLAYED_STATUSES])))
+          .where(eq(matches.categoryId, categoryId))
           .orderBy(asc(matches.id))
           .for('update');
-        if (rows.length > 0) await resetRows(transaction, category, rows, actor, reason, requestId);
-        return rows.map((row) => row.id);
+        // A tie counts as played if it or one of its partai is; squads that have left keep their results.
+        const played = new Set(rows.filter((row) => (PLAYED_STATUSES as readonly string[]).includes(row.status)).map((row) => row.parentMatchId ?? row.id));
+        const gone = new Set((await transaction.select({ id: teams.id }).from(teams)
+          .where(and(eq(teams.categoryId, categoryId), inArray(teams.status, ['WITHDRAWN', 'DISQUALIFIED'])))).map((team) => team.id));
+        const fixtures = rows
+          .filter((row) => played.has(row.id) && row.homeTeamId !== null && row.awayTeamId !== null && !gone.has(row.homeTeamId) && !gone.has(row.awayTeamId))
+          // The knockout first, last round first, so no result is taken from under a later one.
+          .sort((a, b) => Number(b.bracketId !== null) - Number(a.bracketId !== null) || b.roundNumber - a.roundNumber);
+        if (fixtures.length === 0) return 0;
+        for (const fixture of fixtures) {
+          // Read again: a later round may just have changed this one.
+          const [row] = await transaction.select().from(matches).where(eq(matches.id, fixture.id));
+          await resetFixture(transaction, row!, category.scheduleSource === 'IMPORT', actor, reason, touched, requestId);
+        }
+        await finishReset(transaction, category);
+        return fixtures.length;
       });
-      for (const id of ids) await context.realtime.matchChanged(id);
+      for (const id of touched) await context.realtime.matchChanged(id);
       await context.realtime.categoryChanged(categoryId);
-      return { reset: ids.length };
+      return { reset };
     },
 
     /** "Hapus partai": one imported match that has not started, e.g. a row of a wrong file. */

@@ -532,14 +532,16 @@ export function MatchDetailView({ matchId }: { matchId: string }) {
               </p>
             </CardContent>
           </Card>
-          {match.externalRef !== null && match.kind === "SINGLE" && PLAYED_STATUSES.includes(match.status) ? (
+          {PLAYED_STATUSES.includes(match.status) && match.homeTeamId !== null && match.awayTeamId !== null ? (
             <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm">
               <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
                 <CardTitle className="flex items-center gap-2"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Kosongkan hasil</CardTitle>
                 <CardDescription>
-                  Untuk partai tes. Skor per gim, live score, pemenang, dan panggilan lapangan dihapus;
-                  partai kembali ke &quot;Terjadwal&quot; dengan jadwal dan pasangan dari file impor.
-                  Tutup dulu halaman skor di HP wasit yang memegang partai ini.
+                  Untuk partai tes. Skor, live score, pemenang, dan panggilan lapangan dihapus;
+                  partai kembali ke &quot;Terjadwal&quot; dengan jadwal dan peserta yang sama.
+                  {isTieMatch ? " Semua partai di pertandingan beregu ini ikut dikosongkan." : ""}
+                  {isRubberMatch ? " Hasil pertandingan beregunya dihitung ulang." : ""}
+                  {" "}Tutup dulu halaman skor di HP wasit yang memegang partai ini.
                 </CardDescription>
               </CardHeader>
               <CardContent className="p-5">

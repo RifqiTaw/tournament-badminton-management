@@ -1377,6 +1377,42 @@ describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
     expect(bracket.bracket.slots.filter((slot: { teamId: string | null }) => slot.teamId === home.id)).toHaveLength(2);
   });
 
+  it('erases the results of a drawn tie: one partai, then the whole tie, taking the winner back out of the final', async () => {
+    const { headers, communityId } = await organiser('ties-reset@example.test');
+    const { tournamentId, categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 4, knockout: true });
+    const bracketMatches = await bracketOf(headers, tournamentId, categoryId);
+    const tie = bracketMatches.find((match) => match.roundNumber === 1 && match.homeTeamId === squads[0]!.id)!;
+    const final = bracketMatches.find((match) => match.roundNumber === 2)!;
+    const home = squads.find((squad) => squad.id === tie.homeTeamId)!;
+    const away = squads.find((squad) => squad.id === tie.awayTeamId)!;
+    const rubbers = await rubbersOf(headers, tie.id);
+    await lineUpDistinct(headers, rubbers, home, away);
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    await playRubber(headers, rubbers[1]!.id, 'HOME');
+    expect((await matchOf(headers, final.id)).homeTeamId).toBe(home.id);
+    const reset = (path: string) => request(app).post(`/api/v1/admin/${path}`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' });
+
+    expect((await reset(`matches/${rubbers[0]!.id}/reset-result`)).status).toBe(200);
+    expect(await matchOf(headers, tie.id)).toMatchObject({ status: 'IN_PROGRESS', winnerTeamId: null, homeRubbersWon: 1, awayRubbersWon: 0 });
+    expect((await rubbersOf(headers, tie.id)).map((rubber) => rubber.status)).toEqual(['SCHEDULED', 'COMPLETED', 'SCHEDULED']);
+    expect((await matchOf(headers, final.id)).homeTeamId).toBeNull();
+    expect((await rubbersOf(headers, final.id)).every((rubber) => rubber.homeTeamId === null)).toBe(true);
+
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    expect((await matchOf(headers, final.id)).homeTeamId).toBe(home.id);
+
+    const whole = await reset(`matches/${tie.id}/reset-result`);
+    expect(whole.status, JSON.stringify(whole.body)).toBe(200);
+    expect(whole.body.data).toMatchObject({ status: 'SCHEDULED', winnerTeamId: null, homeRubbersWon: 0, awayRubbersWon: 0 });
+    expect((await rubbersOf(headers, tie.id)).map((rubber) => [rubber.status, rubber.homeSetsWon])).toEqual([['SCHEDULED', 0], ['SCHEDULED', 0], ['SCHEDULED', 0]]);
+    expect((await matchOf(headers, final.id)).homeTeamId).toBeNull();
+
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    const all = await reset(`categories/${categoryId}/reset-results`);
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    expect(all.body.data).toEqual({ reset: 1 });
+  });
+
   it('completes a tie exactly once when its deciding rubbers finish at the same moment', async () => {
     const { headers, communityId } = await organiser('ties-race@example.test');
     const { tournamentId, categoryId, squads } = await teamNormalCategory(headers, communityId, { squads: 4, knockout: true });
@@ -3034,6 +3070,11 @@ describe('TEAM RELAY integration', { timeout: 30_000 }, () => {
     const [persisted] = await connection.db.select().from(matches).where(eq(matches.id, match.id));
     await request(app).post(`/api/v1/admin/brackets/${persisted!.bracketId}/recompute`).set(f.auth).send({ reason: 'Rebuild' }).expect(409);
     expect(await details(f.auth, final.id)).toEqual(advanced);
+    // Erasing the result takes the segments and the finalist with it.
+    await request(app).post(`/api/v1/admin/matches/${match.id}/reset-result`).set({ ...f.auth, 'Idempotency-Key': randomUUID() }).send({ reason: 'test' }).expect(200);
+    expect((await details(f.auth, match.id)).relay).toMatchObject({ homeScore: 0, awayScore: 0, state: { status: 'READY', segments: [] } });
+    const emptied = await details(f.auth, final.id);
+    expect([emptied.homeTeamId, emptied.awayTeamId]).not.toContain(match.homeTeamId);
   });
   it('preserves retirement scores and produces walkovers without synthetic segments', async () => {
     const f = await relayFixture(true); const rows = await fixtures(f); const semis = rows.filter((row) => row.roundNumber === 1);
@@ -3727,14 +3768,14 @@ describe('order of play import and match desk', () => {
     expect(none.body.data).toEqual({ reset: 0 });
   });
 
-  it('refuses to erase results of a category drawn in the app', async () => {
+  it('finds nothing to erase in a category drawn in the app and not yet played', async () => {
     const admin = await seedMember('ADMIN', `noreset-${randomUUID()}@example.test`);
     const headers = bearer((await login(admin.email, admin.password)).token);
     const tournament = await request(app).post('/api/v1/admin/tournaments').set(headers).send({ name: 'App draw', slug: `app-${randomUUID().slice(0, 8)}`, communityId: admin.communityId });
     const category = await request(app).post(`/api/v1/admin/tournaments/${tournament.body.data.id}/categories`).set(headers).send({ name: 'Kelas A', code: 'KA', discipline: 'SINGLES', format: 'GROUP_KNOCKOUT', configuration: DEFAULT_EXAMPLE_CONFIGURATION });
-    const refused = await request(app).post(`/api/v1/admin/categories/${category.body.data.id}/reset-results`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' });
-    expect(refused.status).toBe(409);
-    expect(refused.body.error.code).toBe('INVALID_STATE_TRANSITION');
+    const none = await request(app).post(`/api/v1/admin/categories/${category.body.data.id}/reset-results`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Tes' });
+    expect(none.status).toBe(200);
+    expect(none.body.data).toEqual({ reset: 0 });
   });
 
   it('a later file lists the matches it no longer has, and deletes only the ones picked', async () => {

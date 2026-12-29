@@ -421,7 +421,7 @@ export function CategoryDetailView({ categoryId }: { categoryId: string }) {
                 </Button>
               </CardContent>
             </Card>
-            {imported ? <ResetImportedResultsCard categoryId={category.id} categoryName={category.name} /> : null}
+            <ResetResultsCard categoryId={category.id} categoryName={category.name} imported={imported} />
           </div>
         </TabsContent>
         <TabsContent value="configuration">
@@ -503,21 +503,21 @@ function ImportedScheduleNotice({ tournamentId, part }: { tournamentId: string; 
 }
 
 /**
- * Undoes a test run on an imported category: every played match goes back to not
- * played, as imported. Registrations, teams, rules and the schedule stay.
+ * Undoes a test run on a category: every played match goes back to not played.
+ * Registrations, teams, rules, the draw and the schedule stay.
  */
-function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: string; categoryName: string }) {
+function ResetResultsCard({ categoryId, categoryName, imported }: { categoryId: string; categoryName: string; imported: boolean }) {
   const { api } = useAuth();
   const mutation = useAdminMutation();
   const [done, setDone] = useState<string | null>(null);
   return (
     <Card className="min-w-0 overflow-hidden rounded-3xl border-red-200 shadow-sm lg:col-start-2">
       <CardHeader className="border-b border-red-100 bg-red-50/60 p-5">
-        <CardTitle className="flex items-center gap-2 text-base"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />Bersihkan partai impor</CardTitle>
+        <CardTitle className="flex items-center gap-2 text-base"><RotateCcw aria-hidden="true" className="size-5 text-red-700" />{imported ? "Bersihkan partai impor" : "Kosongkan hasil"}</CardTitle>
         <CardDescription>
           Untuk membersihkan tes. Semua partai kategori ini yang sudah dimulai, selesai, atau dibatalkan kembali ke
-          &quot;Terjadwal&quot;: skor, live score, pemenang, dan panggilan lapangan dihapus. Pendaftar, tim, aturan, dan
-          jadwal impor tetap. Tutup dulu halaman skor di HP wasit.
+          &quot;Terjadwal&quot;: skor, live score, pemenang, dan panggilan lapangan dihapus. Pendaftar, tim, aturan,
+          undian, dan jadwal tetap. Bagan gugur yang sudah dibuat dari klasemen grup tidak diubah. Tutup dulu halaman skor di HP wasit.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-3 p-5">
@@ -536,7 +536,7 @@ function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: st
             if (result) setDone(result.reset === 0 ? "Tidak ada partai yang sudah dimainkan; tidak ada yang diubah." : `${result.reset} partai dikosongkan hasilnya dan kembali ke antrean meja panggil.`);
           }}
         />
-        <div className="space-y-2 border-t border-red-100 pt-3">
+        {imported ? <div className="space-y-2 border-t border-red-100 pt-3">
           <p className="text-xs leading-relaxed text-slate-600">
             Impor pertama salah dan ingin mengulang dari nol? Hapus semua partai yang belum dimulai, lalu impor file yang benar.
             Partai yang sedang atau sudah dimainkan tetap ada; kosongkan hasilnya dulu bila ikut mau dihapus.
@@ -556,7 +556,7 @@ function ResetImportedResultsCard({ categoryId, categoryName }: { categoryId: st
               if (result) setDone(result.removed === 0 ? "Tidak ada partai yang belum dimulai; tidak ada yang dihapus." : `${result.removed} partai yang belum dimulai dihapus.`);
             }}
           />
-        </div>
+        </div> : null}
         <Feedback error={mutation.error} success={done} />
       </CardContent>
     </Card>
