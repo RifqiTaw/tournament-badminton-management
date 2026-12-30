@@ -597,6 +597,16 @@ export const adminApi = {
           { method: "PUT", body: { matchIds }, headers: idempotentHeaders(), auth: true },
         )
       ).data,
+    /** Removes a stage's draw or bracket and its matches, so it can be made again. */
+    reset: async (api: ApiClient, stageId: string, reason: string) =>
+      (
+        await api.request(`/admin/stages/${stageId}/reset`, adminStageSchema, {
+          method: "POST",
+          body: { reason, force: true },
+          headers: idempotentHeaders(),
+          auth: true,
+        })
+      ).data,
     groups: (api: ApiClient, stageId: string) =>
       api.collection(`/admin/stages/${stageId}/groups`, groupSchema, {
         auth: true,

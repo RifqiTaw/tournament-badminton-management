@@ -599,6 +599,17 @@ describe('end-to-end competition flow', () => {
     const champion = await request(app).get(`/api/v1/public/categories/${categoryId}/champion`);
     expect(champion.status).toBe(200);
     expect(champion.body.data.championTeamId).toBe(knockoutMatch.homeTeamId);
+
+    // A test run thrown away: the bracket first, then the groups, and the draw can be made again.
+    const reset = (stageId: string) => request(app).post(`/api/v1/admin/stages/${stageId}/reset`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Data tes', force: true });
+    const categoryStatus = async () => (await connection.db.select({ status: tournamentCategories.status }).from(tournamentCategories).where(eq(tournamentCategories.id, categoryId)))[0]!.status;
+    expect((await reset(groupStageId)).status).toBe(409);
+    expect((await reset(knockoutStageId)).status).toBe(200);
+    expect(await categoryStatus()).toBe('GROUP_STAGE');
+    expect((await reset(groupStageId)).status).toBe(200);
+    expect(await categoryStatus()).toBe('REGISTRATION');
+    expect((await request(app).get('/api/v1/admin/matches').query({ categoryId }).set(headers)).body.data).toEqual([]);
+    await request(app).post(`/api/v1/admin/stages/${groupStageId}/activate`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ drawSeed: 9 }).expect(200);
   });
 
   it('lets an organiser hand-place groups and bracket slots without changing the configured draw', async () => {
@@ -1411,6 +1422,13 @@ describe('TEAM NORMAL ties (Phase 12.5)', { timeout: 30_000 }, () => {
     const all = await reset(`categories/${categoryId}/reset-results`);
     expect(all.status, JSON.stringify(all.body)).toBe(200);
     expect(all.body.data).toEqual({ reset: 1 });
+
+    // The whole bracket of ties, partai and all, can be thrown away too.
+    await playRubber(headers, rubbers[0]!.id, 'HOME');
+    const [fixture] = await connection.db.select({ stageId: matches.stageId }).from(matches).where(eq(matches.id, tie.id));
+    const thrown = await request(app).post(`/api/v1/admin/stages/${fixture!.stageId}/reset`).set({ ...headers, 'Idempotency-Key': randomUUID() }).send({ reason: 'Data tes', force: true });
+    expect(thrown.status, JSON.stringify(thrown.body)).toBe(200);
+    expect(await connection.db.select().from(matches).where(eq(matches.categoryId, categoryId))).toEqual([]);
   });
 
   it('completes a tie exactly once when its deciding rubbers finish at the same moment', async () => {

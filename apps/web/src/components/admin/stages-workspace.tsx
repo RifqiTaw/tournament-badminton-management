@@ -14,7 +14,7 @@ import { Check, GitBranch, GripVertical, LayoutGrid, Shuffle, Trophy, Wand2, X }
 import Link from "next/link";
 import { useState, type DragEvent, type ReactNode } from "react";
 
-import { ConfirmAction } from "@/components/admin/confirm-action";
+import { ConfirmAction, ReasonAction } from "@/components/admin/confirm-action";
 import { Feedback, errorMessage } from "@/components/admin/feedback";
 import { FixtureOrderEditor } from "@/components/admin/fixture-order-editor";
 import { selectClassName } from "@/components/admin/form-field";
@@ -187,6 +187,7 @@ export function StagesWorkspace({
               category={category}
               stage={stage}
               teams={teams}
+              knockoutStarted={stages.some((other) => other.sequence > stage.sequence && other.status !== "PENDING")}
               onChanged={() => resource.reload()}
             />
           ) : (
@@ -234,6 +235,34 @@ function StageHeader({
   );
 }
 
+/** Throws a drawn stage away, e.g. a test run, so it can be drawn again. */
+function ResetStage({ api, category, stage, onChanged }: { api: ApiClient; category: AdminCategoryDetail; stage: AdminStage; onChanged: () => Promise<unknown> }) {
+  const mutation = useAdminMutation();
+  const group = stage.type === "GROUP";
+  const what = group ? "undian grup" : "bagan";
+  return (
+    <div className="space-y-3 rounded-2xl border border-red-200 bg-red-50/50 p-4">
+      <p className="text-xs leading-relaxed text-slate-600">
+        Salah undi atau hanya data tes? Reset {what}: semua pertandingan babak ini beserta skor, jadwal, dan lapangannya
+        dihapus. Tim dan pendaftar tetap, dan bisa diedit sebelum diundi lagi.
+      </p>
+      <ReasonAction
+        label={`Reset ${what}`}
+        title={`Reset ${what} ${category.name}?`}
+        description="Yang dihapus tidak bisa dikembalikan. Tutup dulu halaman skor di HP wasit. Alasannya dicatat di log."
+        variant="destructive"
+        confirmText={category.name}
+        pending={mutation.pending}
+        onConfirm={async (reason) => {
+          const result = await mutation.run(() => adminApi.stages.reset(api, stage.id, reason), `${group ? "Undian grup" : "Bagan"} direset.`);
+          if (result) await onChanged();
+        }}
+      />
+      <Feedback error={mutation.error} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Group stage
 // ---------------------------------------------------------------------------
@@ -243,12 +272,14 @@ function GroupStagePanel({
   category,
   stage,
   teams,
+  knockoutStarted,
   onChanged,
 }: {
   api: ApiClient;
   category: AdminCategoryDetail;
   stage: AdminStage;
   teams: AdminTeam[];
+  knockoutStarted: boolean;
   onChanged: () => Promise<unknown>;
 }) {
   const mutation = useAdminMutation();
@@ -334,6 +365,11 @@ function GroupStagePanel({
           <EmptyState title="Belum ada grup" />
         )}
         <Feedback error={mutation.error} />
+        {stage.status === "PENDING" ? null : knockoutStarted ? (
+          <p className="text-xs text-slate-500">Untuk mengulang undian grup, reset dulu babak gugur di bawah.</p>
+        ) : (
+          <ResetStage api={api} category={category} stage={stage} onChanged={onChanged} />
+        )}
       </CardContent>
     </Card>
   );
@@ -854,6 +890,7 @@ function KnockoutStagePanel({
             (bracket.error ? errorMessage(bracket.error) : null)
           }
         />
+        {stage.status === "PENDING" ? null : <ResetStage api={api} category={category} stage={stage} onChanged={onChanged} />}
       </CardContent>
     </Card>
   );

@@ -20,6 +20,7 @@ import {
   matchFromPersistence,
   matchSets,
   relayStates,
+  standingsSnapshots,
   type Transaction,
   stages,
   teams,
@@ -323,6 +324,9 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const locked = await transaction.select().from(stages).where(eq(stages.id, stageId)).for('update');
         const before = locked[0];
         if (before === undefined) fail('NOT_FOUND', 'Babak tidak ditemukan');
+        const others = await transaction.select({ sequence: stages.sequence, type: stages.type, status: stages.status }).from(stages).where(and(eq(stages.categoryId, before.categoryId), ne(stages.id, stageId)));
+        // A later stage is drawn from this one's results, so it goes first.
+        if (others.some((stage) => stage.sequence > before.sequence && stage.status !== 'PENDING')) fail('INVALID_STATE_TRANSITION', 'Reset dulu babak sesudahnya, baru babak ini');
         const matchRows = await transaction.select({ status: matches.status }).from(matches).where(eq(matches.stageId, stageId));
         const status = unwrapDomain(transitionStage(before.status, { type: 'reset', reason: input.reason, force: input.force }, {
           previousStageComplete: true,
@@ -336,6 +340,11 @@ export function createStageService(context: ApplicationContext, standings: Stand
         const changed = await transaction.update(stages).set({ status, configSnapshot: null, activatedAt: null, completedAt: null, updatedAt: context.now().toISOString() }).where(eq(stages.id, stageId)).returning();
         const after = changed[0];
         if (after === undefined) fail('INTERNAL_ERROR', 'Gagal memperbarui babak');
+        await transaction.delete(standingsSnapshots).where(eq(standingsSnapshots.categoryId, before.categoryId));
+        // Back to where the category was before this stage, so it can be edited and drawn again.
+        const earlier = others.find((stage) => stage.status !== 'PENDING');
+        const categoryStatus = earlier === undefined ? 'REGISTRATION' : earlier.type === 'GROUP' ? 'GROUP_STAGE' : 'KNOCKOUT_STAGE';
+        await transaction.update(tournamentCategories).set({ status: categoryStatus, updatedAt: context.now().toISOString() }).where(eq(tournamentCategories.id, before.categoryId));
         const category = await loadCategory(before.categoryId);
         await writeAudit(context, transaction, actor, { action: 'RESET', entityType: 'STAGE', entityId: stageId, tournamentId: category.tournamentId, categoryId: before.categoryId, beforeState: before, afterState: after, reason: input.reason, requestId });
         return stageDto(after);
